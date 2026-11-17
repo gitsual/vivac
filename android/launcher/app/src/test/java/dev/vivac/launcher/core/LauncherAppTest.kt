@@ -12,6 +12,7 @@ import android.graphics.Canvas
 import androidx.compose.ui.graphics.toArgb
 import dev.vivac.launcher.theme.Ink
 import androidx.activity.ComponentActivity
+import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.SemanticsMatcher
@@ -30,6 +31,7 @@ import androidx.compose.ui.test.swipeUp
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import dev.vivac.launcher.apps.InstalledApp
 import dev.vivac.launcher.campamento.PhoneFacts
+import dev.vivac.launcher.campamento.Placed
 import dev.vivac.launcher.petate.AppShortcut
 import dev.vivac.launcher.widgets.WidgetOption
 import org.junit.Assert.assertEquals
@@ -53,11 +55,11 @@ class LauncherAppTest {
     private val widgets = FakeWidgets()
     private val drawn = mutableListOf<Int>()
     private val views = object : WidgetViews {
-        override fun heightDp(id: Int, rows: Int) = if (rows > 0) rows * 90 else 120
-        override fun view(context: Context, id: Int, widthDp: Float, rows: Int, onLongPress: () -> Unit): View {
+        override fun view(context: Context, id: Int, onLongPress: () -> Unit): View {
             drawn += id
             return TextView(context).apply { text = "w$id"; setOnLongClickListener { onLongPress(); true } }
         }
+        override fun resize(view: View, widthDp: Float, heightDp: Float) = Unit
     }
     private lateinit var launcher: Launcher
 
@@ -168,7 +170,7 @@ class LauncherAppTest {
         show()
         compose.onNodeWithText("LA CORDADA").performTouchInput { longClick() }
         compose.onNodeWithText("Activar puntos de aviso").assertExists()
-        compose.onNodeWithText("Añadir widget").tap()
+        compose.onNodeWithText("Añadir widget aquí").tap()
         compose.onNodeWithText("1 widgets de tus apps").assertExists()
         compose.onNodeWithText("2 × 2").assertExists()
         compose.onNodeWithText("Reloj").tap()
@@ -238,24 +240,33 @@ class LauncherAppTest {
     @Test
     fun `a widget's card resizes it, sends it to a new ladera and takes it away`() {
         widgets.placed = mutableMapOf(1 to "Reloj", 2 to "Música")
+        widgets.cells[2] = 4 to 2
         store.values["widgets"] = "1,2"
         show()
         compose.runOnUiThread { launcher.openWidgetMenu(2) }
         compose.onNodeWithText("Música").assertExists()
         compose.onNodeWithText("2 filas").assertExists()
+        compose.onNodeWithText("4 columnas").assertExists()
+        compose.onNodeWithContentDescription("Más ancho").assertIsNotEnabled()
         compose.onNodeWithContentDescription("Más alto").tap()
         compose.onNodeWithText("3 filas").assertExists()
+        compose.onNodeWithContentDescription("Más estrecho").tap()
+        compose.onNodeWithText("3 columnas").assertExists()
+        assertEquals(Placed(2, 3, 3), launcher.board.placed(2))
+        compose.onNodeWithContentDescription("Más bajo").tap()
+        compose.onNodeWithText("2 filas").assertExists()
         compose.onNodeWithText("Antes").tap()
         assertEquals(listOf(2, 1), launcher.board.ids)
         compose.onNodeWithText("Ladera nueva").tap()
         compose.waitForIdle()
-        assertEquals(1, launcher.page)
+        assertEquals(1, launcher.currentPage)
         compose.onNodeWithText("LADERA 1").assertExists()
         compose.onNodeWithContentDescription("Ladera 1, página 2 de 2").assertExists()
         compose.runOnUiThread { launcher.openWidgetMenu(2) }
         compose.onNodeWithText("Quitar del campamento").tap()
         assertEquals(listOf(1), launcher.board.ids)
-        assertEquals(1, launcher.board.pages)
+        // Laderas stay until you take them away from their menu, so you can fill them again.
+        assertEquals(2, launcher.board.pages.size)
     }
 
     @Test
@@ -330,5 +341,27 @@ class LauncherAppTest {
         show()
         carry("Organic Maps", centre("CAMPAMENTO"))
         assertEquals(listOf("app.organicmaps"), launcher.home.pinned)
+    }
+
+    @Test
+    fun `apps on a ladera's grid are carried onto each other to reorder them`() {
+        store.values["board"] = "|@app.organicmaps,@com.android.settings"
+        show()
+        compose.runOnUiThread { launcher.showPage(1) }
+        compose.waitForIdle()
+        carry("Ajustes", centre("Organic Maps"))
+        assertEquals(listOf("com.android.settings", "app.organicmaps"), launcher.board.pages[1].apps)
+        assertEquals(emptyList<String>(), actions.calls)
+    }
+
+    @Test
+    fun `an empty ladera takes an app carried from the dock`() {
+        store.values["board"] = "|"
+        show()
+        compose.runOnUiThread { launcher.showPage(1) }
+        compose.waitForIdle()
+        carry("Termux", centre("Ladera vacía · mantén pulsado para añadir un widget"))
+        assertEquals(listOf("com.termux"), launcher.board.pages[1].apps)
+        assertEquals(false, "com.termux" in launcher.shownDock())
     }
 }

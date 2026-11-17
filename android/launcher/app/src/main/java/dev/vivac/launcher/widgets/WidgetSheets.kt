@@ -10,7 +10,7 @@ import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.sp
-import dev.vivac.launcher.campamento.WidgetSize
+import dev.vivac.launcher.campamento.Grid
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -68,20 +68,46 @@ private fun VivacSheet(onDismiss: () -> Unit, content: @Composable () -> Unit) {
     }
 }
 
-/** Long press on the Campamento's background: add a widget, or take one away. */
+/** What the long-press menu knows about the page it was opened from. */
+data class PageMenu(
+    /** The page's place: 0 is the Campamento, 1 onwards the laderas. */
+    val page: Int,
+    val placed: List<PlacedWidget>,
+    /** How many apps are on it. */
+    val apps: Int = 0,
+) {
+    val title: String get() = pageName(page)
+    /** Only laderas can be taken away, never the Campamento. */
+    val removable: Boolean get() = page > 0
+}
+
+/** Long press on a home page's background: widgets for this page, the laderas themselves, and dots. */
 @Composable
 fun CampMenuSheet(
-    placed: List<PlacedWidget>,
+    page: PageMenu,
     dotsAllowed: Boolean,
     onAdd: () -> Unit,
+    onNewPage: () -> Unit,
+    onRemovePage: () -> Unit,
+    onEdit: () -> Unit,
     onRemove: (Int) -> Unit,
     onAllowDots: () -> Unit,
     onDismiss: () -> Unit,
 ) {
     VivacSheet(onDismiss) {
-        Text("Campamento", style = Type.section, modifier = Modifier.padding(bottom = 8.dp).semantics { heading() })
-        Row52("Añadir widget", Glyph.PLUS, Ink.accentText, onAdd)
-        placed.forEach { w -> Row52("Quitar «${w.label}»", Glyph.SQUARE, Color(0xFFBD6161)) { onRemove(w.id) } }
+        Text(page.title, style = Type.section, modifier = Modifier.padding(bottom = 8.dp).semantics { heading() })
+        Row52("Añadir widget aquí", Glyph.PLUS, Ink.accentText, onAdd)
+        Row52("Nueva ladera", Glyph.LADERA, Ink.accentText, onNewPage)
+        if (page.placed.isNotEmpty()) Row52("Ordenar widgets", Glyph.GRID, Ink.accentText, onEdit)
+        if (page.removable) {
+            Row52("Quitar esta ladera", Glyph.LADERA, REMOVE, onRemovePage)
+            Text(
+                removalNote(page.placed.size, page.apps),
+                style = Type.small,
+                modifier = Modifier.padding(start = 12.dp, end = 12.dp, bottom = 4.dp),
+            )
+        }
+        page.placed.forEach { w -> Row52("Quitar «${w.label}»", Glyph.SQUARE, REMOVE) { onRemove(w.id) } }
         if (!dotsAllowed) {
             Row52("Activar puntos de aviso", Glyph.DOT, Ink.accentText, onAllowDots)
             Text(
@@ -92,6 +118,20 @@ fun CampMenuSheet(
         }
     }
 }
+
+/** What else goes when a ladera is taken away: its widgets do, its apps stay in the Petate. */
+internal fun removalNote(widgets: Int, apps: Int): String {
+    val gone = when (widgets) {
+        0 -> null
+        1 -> "Se quita también su widget."
+        else -> "Se quitan también sus $widgets widgets."
+    }
+    val kept = if (apps > 0) "Sus apps siguen en el petate." else null
+    return listOfNotNull(gone, kept).joinToString(" ").ifEmpty { "Está vacía." }
+}
+
+/** The colour of taking something away. */
+private val REMOVE = Color(0xFFBD6161)
 
 @Composable
 fun WidgetPickerSheet(options: List<WidgetOption>, onPick: (WidgetOption) -> Unit, onDismiss: () -> Unit) {
@@ -146,18 +186,19 @@ private fun Row52(label: String, glyph: String, glyphColor: Color, onClick: () -
 fun pageName(page: Int) = if (page == 0) "Campamento" else "Ladera $page"
 
 /**
- * Long press on a widget: its card. Height in rows, its place among the things on its page, which page it
+ * Long press on a widget: its card. Its size in cells, its place among the things on its page, which page it
  * is on (or a new ladera), and taking it away.
  */
 @Composable
 fun WidgetMenuSheet(
     label: String,
+    cols: Int,
     rows: Int,
     page: Int,
     pages: Int,
     first: Boolean,
     last: Boolean,
-    onResize: (Int) -> Unit,
+    onResize: (cols: Int, rows: Int) -> Unit,
     onShift: (Int) -> Unit,
     onMove: (Int) -> Unit,
     onRemove: () -> Unit,
@@ -167,12 +208,23 @@ fun WidgetMenuSheet(
         Text("WIDGET · ${pageName(page).uppercase()}", style = Type.cota.copy(fontSize = 10.sp))
         Text(label, style = Type.title.copy(fontSize = 26.sp, lineHeight = 30.sp), modifier = Modifier.padding(bottom = 10.dp).semantics { heading() })
 
+        Caption("ANCHURA")
+        Stepper(
+            value = if (cols == 1) "1 columna" else "$cols columnas",
+            less = "Más estrecho" to (cols > 1),
+            more = "Más ancho" to (cols < Grid.COLUMNS),
+            onLess = { onResize(cols - 1, rows) },
+            onMore = { onResize(cols + 1, rows) },
+        )
+
         Caption("ALTURA")
-        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            Step(Glyph.MINUS, "Más bajo", enabled = rows > 1) { onResize(-1) }
-            Text(if (rows == 1) "1 fila" else "$rows filas", style = Type.figure.copy(fontSize = 20.sp), modifier = Modifier.weight(1f), textAlign = TextAlign.Center)
-            Step(Glyph.PLUS, "Más alto", enabled = rows < WidgetSize.MAX_ROWS) { onResize(+1) }
-        }
+        Stepper(
+            value = if (rows == 1) "1 fila" else "$rows filas",
+            less = "Más bajo" to (rows > 1),
+            more = "Más alto" to (rows < Grid.MAX_ROWS),
+            onLess = { onResize(cols, rows - 1) },
+            onMore = { onResize(cols, rows + 1) },
+        )
 
         Caption("ORDEN EN LA PÁGINA")
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -189,6 +241,16 @@ fun WidgetMenuSheet(
         Box(Modifier.padding(top = 14.dp)) {
             Row52("Quitar del campamento", Glyph.SQUARE, Ink.accentText, onRemove)
         }
+    }
+}
+
+/** One size, in words, between its minus and plus steps; each step is named for TalkBack and dims at the limit. */
+@Composable
+private fun Stepper(value: String, less: Pair<String, Boolean>, more: Pair<String, Boolean>, onLess: () -> Unit, onMore: () -> Unit) {
+    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+        Step(Glyph.MINUS, less.first, enabled = less.second, onClick = onLess)
+        Text(value, style = Type.figure.copy(fontSize = 20.sp), modifier = Modifier.weight(1f), textAlign = TextAlign.Center)
+        Step(Glyph.PLUS, more.first, enabled = more.second, onClick = onMore)
     }
 }
 
