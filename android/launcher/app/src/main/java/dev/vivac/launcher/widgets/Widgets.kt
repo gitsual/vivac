@@ -8,10 +8,11 @@ import android.appwidget.AppWidgetProviderInfo
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
-import android.os.Build
 import android.os.Bundle
 import android.os.Process
 import android.util.SizeF
+import android.view.View
+import dev.vivac.launcher.campamento.Grid
 import dev.vivac.launcher.campamento.WidgetSize
 import dev.vivac.launcher.core.WidgetHost
 import java.text.Collator
@@ -79,28 +80,25 @@ class Widgets(private val activity: Activity) : WidgetHost {
 
     override fun label(id: Int): String = manager.getAppWidgetInfo(id)?.loadLabel(activity.packageManager)?.toString() ?: "widget"
 
-    override fun defaultRows(id: Int): Int = WidgetSize.rowsOf(heightDp(id))
-
-    /** Drawn height: the rows you chose ([rows] > 0), else the widget's own. */
-    fun heightDp(id: Int, rows: Int = 0): Int {
-        val info = manager.getAppWidgetInfo(id) ?: return WidgetSize.MIN_DP
-        return WidgetSize.heightDp((info.minHeight / density).toInt(), targetRows(info), rows)
+    override fun defaultCells(id: Int): Pair<Int, Int> {
+        val info = manager.getAppWidgetInfo(id) ?: return Grid.COLUMNS to 1
+        return Grid.defaultCells(targetColumns(info), targetRows(info), (info.minHeight / density).toInt())
     }
 
-    /** The live view of a placed widget at the size it is drawn, so responsive widgets lay out right; a held finger calls [onLongPress]. */
-    fun view(context: Context, id: Int, widthDp: Float, rows: Int, onLongPress: () -> Unit): AppWidgetHostView? {
+    /** The live view of a placed widget, or null when its app is gone; a held finger on it calls [onLongPress]. */
+    fun view(context: Context, id: Int, onLongPress: () -> Unit): AppWidgetHostView? {
         val info = manager.getAppWidgetInfo(id) ?: return null
-        val view = host.createView(context, id, info)
-        (view as? WidgetFrame)?.onLongPress = onLongPress
-        val heightDp = heightDp(id, rows).toFloat()
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-            view.updateAppWidgetSize(Bundle(), listOf(SizeF(widthDp, heightDp)))
-        }
-        return view
+        return host.createView(context, id, info).also { (it as? WidgetFrame)?.onLongPress = onLongPress }
     }
 
-    private fun targetColumns(info: AppWidgetProviderInfo) = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) info.targetCellWidth else 0
-    private fun targetRows(info: AppWidgetProviderInfo) = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) info.targetCellHeight else 0
+    /** Tells a widget the size it is drawn at, so responsive widgets lay out for it. Other views are left alone. */
+    fun resize(view: View, widthDp: Float, heightDp: Float) {
+        (view as? AppWidgetHostView)?.updateAppWidgetSize(Bundle(), listOf(SizeF(widthDp, heightDp)))
+    }
+
+    // minSdk is 31 (S): the target cells are always there, 0 when the provider does not say.
+    private fun targetColumns(info: AppWidgetProviderInfo) = info.targetCellWidth
+    private fun targetRows(info: AppWidgetProviderInfo) = info.targetCellHeight
 
     companion object {
         /** Any fixed number; it names vivac's widget host to the system. */

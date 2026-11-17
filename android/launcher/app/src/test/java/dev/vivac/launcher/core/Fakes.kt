@@ -54,8 +54,9 @@ class FakeWidgets : WidgetHost {
     override fun delete(id: Int) { calls += "delete:$id"; placed.remove(id) }
     override fun exists(id: Int) = id in placed
     override fun label(id: Int) = placed[id] ?: "widget"
-    var rows = mutableMapOf<Int, Int>()
-    override fun defaultRows(id: Int) = rows[id] ?: 2
+    /** The size each widget asks for, as Android's provider info would say; full width, one row otherwise. */
+    var cells = mutableMapOf<Int, Pair<Int, Int>>()
+    override fun defaultCells(id: Int) = cells[id] ?: (4 to 1)
     fun bind(id: Int, option: WidgetOption) { placed[id] = option.key }
     /** What Android does when you accept the bind dialog. */
     fun accept(id: Int) { bound[id]?.let { bind(id, it) } }

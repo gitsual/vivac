@@ -1,11 +1,14 @@
 package dev.vivac.launcher.widgets
 
+import android.appwidget.AppWidgetHostView
 import android.appwidget.AppWidgetManager
 import android.appwidget.AppWidgetProviderInfo
 import android.content.ComponentName
 import android.content.pm.ActivityInfo
 import android.content.pm.ApplicationInfo
+import android.os.Bundle
 import android.os.Process
+import android.util.SizeF
 import androidx.activity.ComponentActivity
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import org.junit.Assert.assertEquals
@@ -73,17 +76,17 @@ class WidgetsTest {
     }
 
     @Test
-    fun `a placed widget has a label, a height in rows, a live view, and can be removed`() {
+    fun `a placed widget has a label, a size in cells, a live view, and can be removed`() {
         val widgets = Widgets(activity)
         widgets.startListening()
         manager.addBoundWidget(7, provider("a.clock", "Reloj", rows = 2, configure = true))
         assertTrue(widgets.exists(7))
         assertTrue(widgets.needsConfiguring(7))
         assertEquals("Reloj", widgets.label(7))
-        assertEquals(180, widgets.heightDp(7))
-        assertEquals(2, widgets.defaultRows(7))
-        assertEquals(270, widgets.heightDp(7, rows = 3))
-        assertNotNull(widgets.view(activity, 7, 360f, rows = 3) {})
+        assertEquals(4 to 2, widgets.defaultCells(7))
+        val view = widgets.view(activity, 7) {}
+        assertNotNull(view)
+        widgets.resize(view!!, 180f, 90f)
         widgets.requestConfigure(7)
         widgets.delete(7)
         widgets.stopListening()
@@ -95,8 +98,30 @@ class WidgetsTest {
         assertFalse(widgets.exists(99))
         assertFalse(widgets.needsConfiguring(99))
         assertEquals("widget", widgets.label(99))
-        assertEquals(72, widgets.heightDp(99))
-        assertNull(widgets.view(activity, 99, 360f, rows = 0) {})
+        assertEquals(4 to 1, widgets.defaultCells(99))
+        assertNull(widgets.view(activity, 99) {})
+    }
+
+    @Test
+    fun `a widget without target cells gets full width and rows enough for its minimum height`() {
+        val widgets = Widgets(activity)
+        manager.addBoundWidget(8, provider("b.notes", "Notas").apply {
+            targetCellWidth = 0
+            targetCellHeight = 0
+            minHeight = (110 * density).toInt()
+        })
+        assertEquals(4 to 2, widgets.defaultCells(8))
+    }
+
+    @Test
+    fun `a widget view is told the size it is drawn at, a placeholder is left alone`() {
+        var told: List<SizeF>? = null
+        val view = object : AppWidgetHostView(activity) {
+            override fun updateAppWidgetSize(newOptions: Bundle, sizes: List<SizeF>) { told = sizes }
+        }
+        Widgets(activity).resize(view, 180f, 90f)
+        assertEquals(listOf(SizeF(180f, 90f)), told)
+        Widgets(activity).resize(android.widget.Space(activity), 180f, 90f)
     }
 
     private fun touch(view: android.view.View, action: Int, x: Float = 20f, y: Float = 20f) =
@@ -104,7 +129,7 @@ class WidgetsTest {
 
     private fun placedView(onLongPress: () -> Unit): android.view.View {
         manager.addBoundWidget(7, provider("a.clock", "Reloj"))
-        return Widgets(activity).view(activity, 7, 360f, rows = 0, onLongPress)!!.apply { layout(0, 0, 400, 200) }
+        return Widgets(activity).view(activity, 7, onLongPress)!!.apply { layout(0, 0, 400, 200) }
     }
 
     @Test
