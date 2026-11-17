@@ -19,7 +19,7 @@ object WidgetSize {
     const val MAX_DP = 420
 
     /** Roughly the row height of a stock launcher grid on a Pixel. */
-    private const val ROW_DP = 90
+    const val ROW_DP = 90
 
     fun heightDp(minHeightDp: Int, targetRows: Int): Int {
         val wanted = if (targetRows > 0) targetRows * ROW_DP else minHeightDp
