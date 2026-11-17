@@ -1,18 +1,14 @@
 package dev.vivac.launcher.campamento
 
-import android.content.Context
-import android.view.View
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.runtime.key
 import androidx.compose.runtime.remember
 import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
 import androidx.compose.ui.input.nestedscroll.NestedScrollSource
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.Velocity
-import androidx.compose.ui.viewinterop.AndroidView
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -20,7 +16,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -91,29 +87,13 @@ fun CampamentoScreen(
     onOpenSettings: () -> Unit,
     onOpenAbout: () -> Unit,
     onShowNotifications: () -> Unit,
-    widgetIds: List<Int>,
-    widgetHeightDp: (Int) -> Int,
-    widgetView: (Context, Int, Float) -> View?,
+    /** The Campamento's widgets, on the home-screen grid. */
+    widgets: @Composable () -> Unit,
     onCampMenu: () -> Unit,
 ) {
-    val onSwipe: (Swipe) -> Unit = { s ->
-        when (s) {
-            Swipe.DOWN -> onShowNotifications()
-            Swipe.UP -> onOpenPetate(false)
-            Swipe.NONE -> Unit
-        }
-    }
-    val density = LocalDensity.current.density
-    // Drags the middle area could not scroll (already at its top or bottom) still count as swipes.
-    val leftovers = remember { SwipeLeftovers(density, onSwipe) }
-    Box(
-        Modifier
-            .fillMaxSize()
-            .background(Ink.deep)
-            .swipes(onSwipe)
-            .pointerInput(Unit) { detectTapGestures(onLongPress = { onCampMenu() }) },
-    ) {
-        Contours(Modifier.fillMaxSize(), color = Ink.surface)
+    val onSwipe = campSwipes(onShowNotifications, onOpenPetate)
+    val leftovers = rememberSwipeLeftovers(onSwipe)
+    CampGround(onSwipe, onCampMenu) {
         Beam(Modifier.fillMaxSize())
         Column(
             Modifier
@@ -132,7 +112,7 @@ fun CampamentoScreen(
                 verticalArrangement = Arrangement.spacedBy(16.dp),
             ) {
                 FactsStrip(facts, onOpenAbout)
-                widgetIds.forEach { id -> WidgetCard(id, widgetHeightDp(id), widgetView) }
+                widgets()
                 Via(apps, home.pinned, onOpenApp, onAppMenu)
             }
             SearchPill { onOpenPetate(true) }
@@ -141,25 +121,37 @@ fun CampamentoScreen(
     }
 }
 
-/** A placed widget, drawn by its app inside a vivac card shape. */
+/** Down pulls the notification shade, up opens the Petate: the same on every home screen. */
+internal fun campSwipes(onShowNotifications: () -> Unit, onOpenPetate: (search: Boolean) -> Unit): (Swipe) -> Unit = { s ->
+    when (s) {
+        Swipe.DOWN -> onShowNotifications()
+        Swipe.UP -> onOpenPetate(false)
+        Swipe.NONE -> Unit
+    }
+}
+
+/** Drags a scroll area could not use (already at its top or bottom) still count as swipes. */
 @Composable
-private fun WidgetCard(id: Int, heightDp: Int, widgetView: (Context, Int, Float) -> View?) {
-    BoxWithConstraints(
+internal fun rememberSwipeLeftovers(onSwipe: (Swipe) -> Unit): NestedScrollConnection {
+    val density = LocalDensity.current.density
+    return remember { SwipeLeftovers(density, onSwipe) }
+}
+
+/**
+ * The night ground every home screen stands on, with its contour lines: vertical swipes anywhere,
+ * and a long press on the background for the screen's menu.
+ */
+@Composable
+internal fun CampGround(onSwipe: (Swipe) -> Unit, onLongPress: () -> Unit, content: @Composable BoxScope.() -> Unit) {
+    Box(
         Modifier
-            .fillMaxWidth()
-            .height(heightDp.dp)
-            .clip(RoundedCornerShape(24.dp))
-            .background(Ink.surface)
-            .border(1.dp, Ink.field, RoundedCornerShape(24.dp)),
+            .fillMaxSize()
+            .background(Ink.deep)
+            .swipes(onSwipe)
+            .pointerInput(Unit) { detectTapGestures(onLongPress = { onLongPress() }) },
     ) {
-        val width = maxWidth.value
-        // key(id): a new widget id must get a fresh host view, never a recycled one.
-        key(id) {
-            AndroidView(
-                factory = { ctx -> widgetView(ctx, id, width) ?: android.widget.Space(ctx) },
-                modifier = Modifier.fillMaxSize(),
-            )
-        }
+        Contours(Modifier.fillMaxSize(), color = Ink.surface)
+        content()
     }
 }
 

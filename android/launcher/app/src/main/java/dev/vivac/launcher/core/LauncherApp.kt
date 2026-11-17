@@ -9,26 +9,47 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.togetherWith
 import androidx.compose.runtime.Composable
 import dev.vivac.launcher.campamento.CampamentoScreen
+import dev.vivac.launcher.campamento.HomePager
+import dev.vivac.launcher.campamento.WidgetDeck
 import dev.vivac.launcher.campamento.PhoneFacts
 import dev.vivac.launcher.petate.AppMenuSheet
 import dev.vivac.launcher.petate.PetateScreen
 import dev.vivac.launcher.widgets.CampMenuSheet
+import dev.vivac.launcher.widgets.PageMenu
 import dev.vivac.launcher.widgets.PlacedWidget
 import dev.vivac.launcher.widgets.WidgetPickerSheet
 
-/** How placed widgets are drawn: their height and their live view (Android's AppWidgetHostView in production). */
+/** How placed widgets are drawn: their live view (Android's AppWidgetHostView in production), told its size. */
 interface WidgetViews {
-    fun heightDp(id: Int): Int
-    fun view(context: Context, id: Int, widthDp: Float): View?
+    fun view(context: Context, id: Int): View?
+    fun resize(view: View, widthDp: Float, heightDp: Float)
 }
 
 /** The whole launcher on screen, driven by [launcher]. */
 @Composable
 fun LauncherApp(launcher: Launcher, stamp: String, facts: PhoneFacts, actions: Actions, widgetViews: WidgetViews) {
-    BackHandler(enabled = launcher.screen == Screen.PETATE) { launcher.back() }
+    BackHandler(enabled = launcher.screen == Screen.PETATE || launcher.editing) { launcher.back() }
     AnimatedContent(launcher.screen, transitionSpec = { fadeIn() togetherWith fadeOut() }, label = "screen") { current ->
         when (current) {
-            Screen.CAMPAMENTO -> CampamentoScreen(
+            Screen.CAMPAMENTO -> HomePager(
+                board = launcher.board,
+                currentPage = launcher.currentPage,
+                deck = WidgetDeck(
+                    view = widgetViews::view,
+                    resizeView = widgetViews::resize,
+                    label = launcher::widgetLabel,
+                    editing = launcher.editing,
+                    pageCount = launcher.board.pages.size,
+                    onResize = launcher::resizeWidget,
+                    onShift = launcher::shiftWidget,
+                    onRemove = launcher::removeWidget,
+                ),
+                onPageShown = launcher::showPage,
+                onPageMenu = launcher::openCampMenu,
+                onShowNotifications = actions::showNotifications,
+                onOpenPetate = launcher::openPetate,
+                onDoneEditing = launcher::finishEditing,
+            ) { widgets -> CampamentoScreen(
                 stamp = stamp,
                 facts = facts,
                 apps = launcher.visibleApps(),
@@ -39,11 +60,9 @@ fun LauncherApp(launcher: Launcher, stamp: String, facts: PhoneFacts, actions: A
                 onOpenSettings = actions::systemSettings,
                 onOpenAbout = actions::securityUpdates,
                 onShowNotifications = actions::showNotifications,
-                widgetIds = launcher.board.pages[0].ids,
-                widgetHeightDp = widgetViews::heightDp,
-                widgetView = widgetViews::view,
+                widgets = widgets,
                 onCampMenu = { launcher.openCampMenu(0) },
-            )
+            ) }
             Screen.PETATE -> PetateScreen(
                 apps = launcher.apps,
                 hidden = launcher.home.hidden.toSet(),
@@ -54,11 +73,18 @@ fun LauncherApp(launcher: Launcher, stamp: String, facts: PhoneFacts, actions: A
             )
         }
     }
-    if (launcher.campMenu != null) {
+    launcher.campMenu?.let { page ->
         CampMenuSheet(
-            placed = launcher.placedWidgets().map { PlacedWidget(it.id, it.label) },
+            page = PageMenu(
+                title = if (page == 0) "Campamento" else "Pantalla ${page + 1}",
+                removable = page > 0,
+                placed = launcher.placedWidgets().map { PlacedWidget(it.id, it.label) },
+            ),
             dotsAllowed = actions.dotsAllowed(),
             onAdd = launcher::showPicker,
+            onNewPage = launcher::newPage,
+            onRemovePage = { launcher.removePage(page) },
+            onEdit = launcher::startEditing,
             onRemove = launcher::removeWidget,
             onAllowDots = launcher::allowDots,
             onDismiss = launcher::dismissCampMenu,

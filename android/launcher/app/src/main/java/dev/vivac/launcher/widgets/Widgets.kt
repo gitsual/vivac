@@ -8,10 +8,10 @@ import android.appwidget.AppWidgetProviderInfo
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
-import android.os.Build
 import android.os.Bundle
 import android.os.Process
 import android.util.SizeF
+import android.view.View
 import dev.vivac.launcher.campamento.Grid
 import dev.vivac.launcher.campamento.WidgetSize
 import dev.vivac.launcher.core.WidgetHost
@@ -83,24 +83,20 @@ class Widgets(private val activity: Activity) : WidgetHost {
         return Grid.defaultCells(targetColumns(info), targetRows(info), (info.minHeight / density).toInt())
     }
 
-    fun heightDp(id: Int): Int {
-        val info = manager.getAppWidgetInfo(id) ?: return WidgetSize.MIN_DP
-        return WidgetSize.heightDp((info.minHeight / density).toInt(), targetRows(info))
-    }
-
-    /** The live view of a placed widget, told the size it is drawn at so responsive widgets lay out right. */
-    fun view(context: Context, id: Int, widthDp: Float): AppWidgetHostView? {
+    /** The live view of a placed widget, or null when its app is gone. */
+    fun view(context: Context, id: Int): AppWidgetHostView? {
         val info = manager.getAppWidgetInfo(id) ?: return null
-        val view = host.createView(context, id, info)
-        val heightDp = heightDp(id).toFloat()
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-            view.updateAppWidgetSize(Bundle(), listOf(SizeF(widthDp, heightDp)))
-        }
-        return view
+        return host.createView(context, id, info)
     }
 
-    private fun targetColumns(info: AppWidgetProviderInfo) = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) info.targetCellWidth else 0
-    private fun targetRows(info: AppWidgetProviderInfo) = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) info.targetCellHeight else 0
+    /** Tells a widget the size it is drawn at, so responsive widgets lay out for it. Other views are left alone. */
+    fun resize(view: View, widthDp: Float, heightDp: Float) {
+        (view as? AppWidgetHostView)?.updateAppWidgetSize(Bundle(), listOf(SizeF(widthDp, heightDp)))
+    }
+
+    // minSdk is 31 (S): the target cells are always there, 0 when the provider does not say.
+    private fun targetColumns(info: AppWidgetProviderInfo) = info.targetCellWidth
+    private fun targetRows(info: AppWidgetProviderInfo) = info.targetCellHeight
 
     companion object {
         /** Any fixed number; it names vivac's widget host to the system. */

@@ -53,8 +53,8 @@ class LauncherAppTest {
     private val widgets = FakeWidgets()
     private val drawn = mutableListOf<Int>()
     private val views = object : WidgetViews {
-        override fun heightDp(id: Int) = 120
-        override fun view(context: Context, id: Int, widthDp: Float): View { drawn += id; return TextView(context).apply { text = "w$id" } }
+        override fun view(context: Context, id: Int): View { drawn += id; return TextView(context).apply { text = "w$id" } }
+        override fun resize(view: View, widthDp: Float, heightDp: Float) = Unit
     }
     private lateinit var launcher: Launcher
 
@@ -165,7 +165,7 @@ class LauncherAppTest {
         show()
         compose.onNodeWithText("LA CORDADA").performTouchInput { longClick() }
         compose.onNodeWithText("Activar puntos de aviso").assertExists()
-        compose.onNodeWithText("Añadir widget").tap()
+        compose.onNodeWithText("Añadir widget aquí").tap()
         compose.onNodeWithText("1 widgets de tus apps").assertExists()
         compose.onNodeWithText("2 × 2").assertExists()
         compose.onNodeWithText("Reloj").tap()

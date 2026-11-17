@@ -6,6 +6,7 @@ import android.content.IntentFilter
 import android.content.Intent
 import android.content.pm.LauncherApps
 import android.os.Bundle
+import android.view.View
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
@@ -63,8 +64,8 @@ class MainActivity : ComponentActivity() {
         watcher = source.watch { refresh() }
         refresh()
         val views = object : WidgetViews {
-            override fun heightDp(id: Int) = widgets.heightDp(id)
-            override fun view(context: Context, id: Int, widthDp: Float) = widgets.view(context, id, widthDp)
+            override fun view(context: Context, id: Int) = widgets.view(context, id)
+            override fun resize(view: View, widthDp: Float, heightDp: Float) = widgets.resize(view, widthDp, heightDp)
         }
 
         setContent {

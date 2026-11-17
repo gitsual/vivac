@@ -119,7 +119,7 @@ class MainActivityTest {
     fun `a widget waits for the bind dialog and is placed when it is accepted`() {
         val activity = start()
         compose.onNodeWithText("LA CORDADA").performTouchInput { longClick() }
-        compose.onNodeWithText("Añadir widget").performSemanticsAction(SemanticsActions.OnClick)
+        compose.onNodeWithText("Añadir widget aquí").performSemanticsAction(SemanticsActions.OnClick)
         compose.onNodeWithText("Reloj").performSemanticsAction(SemanticsActions.OnClick)
         val asked = shadowOf(activity).nextStartedActivityForResult
         assertEquals(Widgets.REQ_BIND, asked.requestCode)
@@ -140,7 +140,7 @@ class MainActivityTest {
         }
         start()
         compose.onNodeWithText("LA CORDADA").performTouchInput { longClick() }
-        compose.onNodeWithText("Añadir widget").performSemanticsAction(SemanticsActions.OnClick)
+        compose.onNodeWithText("Añadir widget aquí").performSemanticsAction(SemanticsActions.OnClick)
         compose.onNodeWithText("Reloj").performSemanticsAction(SemanticsActions.OnClick)
         // Robolectric does not record the settings screen (Android opens it through an IntentSender),
         // so the check is the effect: nothing is placed until that screen answers OK.

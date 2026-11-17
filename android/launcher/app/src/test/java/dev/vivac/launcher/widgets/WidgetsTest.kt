@@ -1,11 +1,14 @@
 package dev.vivac.launcher.widgets
 
+import android.appwidget.AppWidgetHostView
 import android.appwidget.AppWidgetManager
 import android.appwidget.AppWidgetProviderInfo
 import android.content.ComponentName
 import android.content.pm.ActivityInfo
 import android.content.pm.ApplicationInfo
+import android.os.Bundle
 import android.os.Process
+import android.util.SizeF
 import androidx.activity.ComponentActivity
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import org.junit.Assert.assertEquals
@@ -75,9 +78,10 @@ class WidgetsTest {
         assertTrue(widgets.exists(7))
         assertTrue(widgets.needsConfiguring(7))
         assertEquals("Reloj", widgets.label(7))
-        assertEquals(180, widgets.heightDp(7))
         assertEquals(4 to 2, widgets.defaultCells(7))
-        assertNotNull(widgets.view(activity, 7, 360f))
+        val view = widgets.view(activity, 7)
+        assertNotNull(view)
+        widgets.resize(view!!, 180f, 90f)
         widgets.requestConfigure(7)
         widgets.delete(7)
         widgets.stopListening()
@@ -89,9 +93,8 @@ class WidgetsTest {
         assertFalse(widgets.exists(99))
         assertFalse(widgets.needsConfiguring(99))
         assertEquals("widget", widgets.label(99))
-        assertEquals(72, widgets.heightDp(99))
         assertEquals(4 to 1, widgets.defaultCells(99))
-        assertNull(widgets.view(activity, 99, 360f))
+        assertNull(widgets.view(activity, 99))
     }
 
     @Test
@@ -103,5 +106,16 @@ class WidgetsTest {
             minHeight = (110 * density).toInt()
         })
         assertEquals(4 to 2, widgets.defaultCells(8))
+    }
+
+    @Test
+    fun `a widget view is told the size it is drawn at, a placeholder is left alone`() {
+        var told: List<SizeF>? = null
+        val view = object : AppWidgetHostView(activity) {
+            override fun updateAppWidgetSize(newOptions: Bundle, sizes: List<SizeF>) { told = sizes }
+        }
+        Widgets(activity).resize(view, 180f, 90f)
+        assertEquals(listOf(SizeF(180f, 90f)), told)
+        Widgets(activity).resize(android.widget.Space(activity), 180f, 90f)
     }
 }

@@ -58,20 +58,47 @@ private fun VivacSheet(onDismiss: () -> Unit, content: @Composable () -> Unit) {
     }
 }
 
-/** Long press on the Campamento's background: add a widget, or take one away. */
+/** What the long-press menu knows about the page it was opened from. */
+data class PageMenu(
+    /** "Campamento" for the first page, "Pantalla N" for the others. */
+    val title: String,
+    /** Only pages after the Campamento can be taken away. */
+    val removable: Boolean,
+    val placed: List<PlacedWidget>,
+)
+
+/** Long press on a home screen's background: widgets for this screen, screens themselves, and dots. */
 @Composable
 fun CampMenuSheet(
-    placed: List<PlacedWidget>,
+    page: PageMenu,
     dotsAllowed: Boolean,
     onAdd: () -> Unit,
+    onNewPage: () -> Unit,
+    onRemovePage: () -> Unit,
+    onEdit: () -> Unit,
     onRemove: (Int) -> Unit,
     onAllowDots: () -> Unit,
     onDismiss: () -> Unit,
 ) {
     VivacSheet(onDismiss) {
-        Text("Campamento", style = Type.section, modifier = Modifier.padding(bottom = 8.dp).semantics { heading() })
-        Row52("Añadir widget", Glyph.PLUS, Ink.accentText, onAdd)
-        placed.forEach { w -> Row52("Quitar «${w.label}»", Glyph.SQUARE, Color(0xFFBD6161)) { onRemove(w.id) } }
+        Text(page.title, style = Type.section, modifier = Modifier.padding(bottom = 8.dp).semantics { heading() })
+        Row52("Añadir widget aquí", Glyph.PLUS, Ink.accentText, onAdd)
+        Row52("Nueva pantalla", PAGES, Ink.accentText, onNewPage)
+        if (page.placed.isNotEmpty()) Row52("Ordenar widgets", Glyph.GRID, Ink.accentText, onEdit)
+        if (page.removable) {
+            Row52("Quitar esta pantalla", PAGES, REMOVE, onRemovePage)
+            val count = page.placed.size
+            Text(
+                when (count) {
+                    0 -> "Está vacía."
+                    1 -> "Se quita también su widget."
+                    else -> "Se quitan también sus $count widgets."
+                },
+                style = Type.small,
+                modifier = Modifier.padding(start = 12.dp, end = 12.dp, bottom = 4.dp),
+            )
+        }
+        page.placed.forEach { w -> Row52("Quitar «${w.label}»", Glyph.SQUARE, REMOVE) { onRemove(w.id) } }
         if (!dotsAllowed) {
             Row52("Activar puntos de aviso", Glyph.DOT, Ink.accentText, onAllowDots)
             Text(
@@ -82,6 +109,12 @@ fun CampMenuSheet(
         }
     }
 }
+
+/** The colour of taking something away. */
+private val REMOVE = Color(0xFFBD6161)
+
+/** Two screens, one behind the other. */
+private const val PAGES = "M4 7h11v13H4z M8 4h12v13"
 
 @Composable
 fun WidgetPickerSheet(options: List<WidgetOption>, onPick: (WidgetOption) -> Unit, onDismiss: () -> Unit) {
