@@ -1,18 +1,14 @@
 package dev.vivac.launcher.campamento
 
-import android.content.Context
-import android.view.View
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.runtime.key
 import androidx.compose.runtime.remember
 import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
 import androidx.compose.ui.input.nestedscroll.NestedScrollSource
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.Velocity
-import androidx.compose.ui.viewinterop.AndroidView
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -20,7 +16,6 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -48,6 +43,10 @@ import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.snapshotFlow
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.ui.text.style.TextAlign
+import dev.vivac.launcher.widgets.pageName
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -95,13 +94,14 @@ fun CampamentoScreen(
     onOpenSettings: () -> Unit,
     onOpenAbout: () -> Unit,
     onShowNotifications: () -> Unit,
-    board: WidgetBoard,
+    board: Board,
     page: Int,
     onPage: (Int) -> Unit,
-    widgetHeightDp: (id: Int, rows: Int) -> Int,
-    widgetView: (Context, id: Int, widthDp: Float, rows: Int, onLongPress: () -> Unit) -> View?,
-    onWidgetMenu: (Int) -> Unit,
+    /** Live widget views and what holding, resizing and moving them does. */
+    deck: WidgetDeck,
+    /** Long press on the background: the menu of the page in view. */
     onCampMenu: () -> Unit,
+    onDoneEditing: () -> Unit,
 ) {
     val onSwipe: (Swipe) -> Unit = { s ->
         when (s) {
@@ -129,14 +129,14 @@ fun CampamentoScreen(
                 .padding(horizontal = 24.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp),
         ) {
-            Header(if (page == 0) "CAMPAMENTO" else "LADERA $page", onOpenSettings)
-            val pager = rememberPagerState(initialPage = page) { board.pages }
+            Header(pageName(page).uppercase(), onOpenSettings)
+            val pages by rememberUpdatedState(board.pages)
+            val settled by rememberUpdatedState(onPage)
+            val pager = rememberPagerState(initialPage = page) { pages.size }
             // The launcher decides the page (home, a widget sent elsewhere); a swipe tells it where you went.
             LaunchedEffect(page) { if (pager.currentPage != page) pager.animateScrollToPage(page) }
-            LaunchedEffect(pager) { snapshotFlow { pager.settledPage }.collect(onPage) }
-            val card: @Composable (Placed) -> Unit = { w ->
-                WidgetCard(w.id, w.rows, widgetHeightDp(w.id, w.rows), widgetView) { onWidgetMenu(w.id) }
-            }
+            LaunchedEffect(pager) { snapshotFlow { pager.settledPage }.collect { settled(it) } }
+            val shelf = AppShelf(apps, onOpenApp, onAppMenu)
             HorizontalPager(pager, Modifier.weight(1f), pageSpacing = 24.dp, verticalAlignment = Alignment.Top) { p ->
                 Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(14.dp)) {
                     if (p == 0) Clock(stamp)
@@ -149,62 +149,28 @@ fun CampamentoScreen(
                     ) {
                         if (p == 0) {
                             FactsStrip(facts, onOpenAbout)
-                            board.onPage(0).filterIsInstance<Placed>().forEach { card(it) }
+                            PageGrid(pages[0], 0, deck, shelf)
                             Via(apps, home.pinned, onOpenApp, onAppMenu)
+                        } else if (pages[p].items.isEmpty()) {
+                            Text(
+                                "Ladera vacía · mantén pulsado para añadir un widget",
+                                style = Type.small,
+                                textAlign = TextAlign.Center,
+                                modifier = Modifier.fillMaxWidth().padding(top = 48.dp, start = 24.dp, end = 24.dp),
+                            )
                         } else {
-                            Ladera(board.onPage(p), apps, card, onOpenApp, onAppMenu)
+                            PageGrid(pages[p], p, deck, shelf)
+                            Text("Mantén pulsado un widget o una app para traerlos a esta ladera.", style = Type.small)
                         }
                     }
                 }
             }
-            if (board.pages > 1) PageDots(board.pages, page)
+            if (pages.size > 1) PageDots(pages.size, page)
             SearchPill { onOpenPetate(true) }
             DockCard(apps, home.dock, onOpenApp, onAppMenu) { onOpenPetate(false) }
         }
+        if (deck.editing) EditBar(onDoneEditing, Modifier.align(Alignment.TopCenter))
     }
-}
-
-/**
- * A ladera: what you put there, in order. Widgets as cards, apps in rows of four between them.
- */
-@Composable
-private fun Ladera(items: List<Item>, apps: List<InstalledApp>, card: @Composable (Placed) -> Unit, onOpenApp: (String) -> Unit, onAppMenu: (String) -> Unit) {
-    val byPackage = apps.associateBy { it.packageName }
-    // Consecutive apps form one block, so they share rows; each widget is a block of its own.
-    val blocks = mutableListOf<Any>()
-    items.forEach { item ->
-        when (item) {
-            is Placed -> blocks += item
-            is Shelved -> {
-                val app = byPackage[item.packageName] ?: return@forEach
-                @Suppress("UNCHECKED_CAST")
-                (blocks.lastOrNull() as? MutableList<InstalledApp>)?.add(app) ?: blocks.add(mutableListOf(app))
-            }
-        }
-    }
-    blocks.forEach { block ->
-        if (block is Placed) card(block)
-        else {
-            @Suppress("UNCHECKED_CAST")
-            (block as List<InstalledApp>).chunked(4).forEach { row ->
-                Row(Modifier.fillMaxWidth()) {
-                    row.forEach { app ->
-                        AppTile(
-                            label = app.label,
-                            background = Ink.surface,
-                            border = Ink.field,
-                            onClick = { onOpenApp(app.packageName) },
-                            onLongClick = { onAppMenu(app.packageName) },
-                            dot = app.packageName in LocalDots.current,
-                            modifier = Modifier.weight(1f),
-                        ) { AppFace(app, Ink.tileTones[Pack.toneIndex(app, Ink.tileTones.size)]) }
-                    }
-                    repeat(4 - row.size) { Spacer(Modifier.weight(1f)) }
-                }
-            }
-        }
-    }
-    Text("Mantén pulsado un widget o una app para traerlos a esta ladera.", style = Type.small)
 }
 
 /** Where you are: the Campamento's mark and one per ladera; the current one is a coral bar. */
@@ -223,34 +189,6 @@ private fun PageDots(pages: Int, current: Int) {
                     .width(if (p == current) 18.dp else 6.dp)
                     .clip(RoundedCornerShape(3.dp))
                     .background(if (p == current) Ink.primary else Ink.borderControl),
-            )
-        }
-    }
-}
-
-/** A placed widget, drawn by its app inside a vivac card shape; holding it opens its card. */
-@Composable
-private fun WidgetCard(
-    id: Int,
-    rows: Int,
-    heightDp: Int,
-    widgetView: (Context, Int, Float, Int, () -> Unit) -> View?,
-    onLongPress: () -> Unit,
-) {
-    BoxWithConstraints(
-        Modifier
-            .fillMaxWidth()
-            .height(heightDp.dp)
-            .clip(RoundedCornerShape(24.dp))
-            .background(Ink.surface)
-            .border(1.dp, Ink.field, RoundedCornerShape(24.dp)),
-    ) {
-        val width = maxWidth.value
-        // key(id, rows): a new widget, or a new size, gets a fresh host view laid out for it.
-        key(id, rows) {
-            AndroidView(
-                factory = { ctx -> widgetView(ctx, id, width, rows, onLongPress) ?: android.widget.Space(ctx) },
-                modifier = Modifier.fillMaxSize(),
             )
         }
     }

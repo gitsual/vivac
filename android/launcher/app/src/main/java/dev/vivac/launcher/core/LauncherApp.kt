@@ -10,25 +10,26 @@ import androidx.compose.animation.togetherWith
 import androidx.compose.runtime.Composable
 import dev.vivac.launcher.campamento.CampamentoScreen
 import dev.vivac.launcher.campamento.PhoneFacts
+import dev.vivac.launcher.campamento.WidgetDeck
 import dev.vivac.launcher.petate.AppMenuSheet
 import dev.vivac.launcher.petate.PetateScreen
 import dev.vivac.launcher.widgets.CampMenuSheet
+import dev.vivac.launcher.widgets.PageMenu
 import dev.vivac.launcher.widgets.PlacedWidget
 import dev.vivac.launcher.widgets.WidgetPickerSheet
 import dev.vivac.launcher.widgets.WidgetMenuSheet
 
-/** How placed widgets are drawn: their height and their live view (Android's AppWidgetHostView in production). */
+/** How placed widgets are drawn: their live view (Android's AppWidgetHostView in production), told its size. */
 interface WidgetViews {
-    /** Drawn height for [rows] (0: the widget's own size). */
-    fun heightDp(id: Int, rows: Int): Int
     /** The live view; holding a finger on it calls [onLongPress]. */
-    fun view(context: Context, id: Int, widthDp: Float, rows: Int, onLongPress: () -> Unit): View?
+    fun view(context: Context, id: Int, onLongPress: () -> Unit): View?
+    fun resize(view: View, widthDp: Float, heightDp: Float)
 }
 
 /** The whole launcher on screen, driven by [launcher]. */
 @Composable
 fun LauncherApp(launcher: Launcher, stamp: String, facts: PhoneFacts, actions: Actions, widgetViews: WidgetViews) {
-    BackHandler(enabled = launcher.screen == Screen.PETATE) { launcher.back() }
+    BackHandler(enabled = launcher.screen == Screen.PETATE || launcher.editing) { launcher.back() }
     AnimatedContent(launcher.screen, transitionSpec = { fadeIn() togetherWith fadeOut() }, label = "screen") { current ->
         when (current) {
             Screen.CAMPAMENTO -> CampamentoScreen(
@@ -43,12 +44,21 @@ fun LauncherApp(launcher: Launcher, stamp: String, facts: PhoneFacts, actions: A
                 onOpenAbout = actions::securityUpdates,
                 onShowNotifications = actions::showNotifications,
                 board = launcher.board,
-                page = launcher.page,
+                page = launcher.currentPage,
                 onPage = launcher::showPage,
-                widgetHeightDp = widgetViews::heightDp,
-                widgetView = widgetViews::view,
-                onWidgetMenu = launcher::openWidgetMenu,
-                onCampMenu = launcher::openCampMenu,
+                deck = WidgetDeck(
+                    view = widgetViews::view,
+                    resizeView = widgetViews::resize,
+                    label = launcher::widgetLabel,
+                    editing = launcher.editing,
+                    pageCount = launcher.board.pages.size,
+                    onResize = launcher::resizeWidget,
+                    onShift = launcher::shiftWidget,
+                    onRemove = launcher::removeWidget,
+                    onMenu = launcher::openWidgetMenu,
+                ),
+                onCampMenu = { launcher.openCampMenu() },
+                onDoneEditing = launcher::finishEditing,
             )
             Screen.PETATE -> PetateScreen(
                 apps = launcher.apps,
@@ -60,11 +70,18 @@ fun LauncherApp(launcher: Launcher, stamp: String, facts: PhoneFacts, actions: A
             )
         }
     }
-    if (launcher.campMenu) {
+    launcher.campMenu?.let { page ->
         CampMenuSheet(
-            placed = launcher.placedWidgets().map { PlacedWidget(it.id, it.label) },
+            page = PageMenu(
+                page = page,
+                placed = launcher.placedWidgets().map { PlacedWidget(it.id, it.label) },
+                apps = launcher.board.pages[page].apps.size,
+            ),
             dotsAllowed = actions.dotsAllowed(),
             onAdd = launcher::showPicker,
+            onNewPage = launcher::newPage,
+            onRemovePage = { launcher.removePage(page) },
+            onEdit = launcher::startEditing,
             onRemove = launcher::removeWidget,
             onAllowDots = launcher::allowDots,
             onDismiss = launcher::dismissCampMenu,
@@ -75,16 +92,18 @@ fun LauncherApp(launcher: Launcher, stamp: String, facts: PhoneFacts, actions: A
     }
     launcher.widgetMenu?.let { id ->
         val placed = launcher.board.placed(id) ?: return@let
-        val onPage = launcher.board.onPage(placed.page)
+        val page = launcher.board.pageOf(id)
+        val onPage = launcher.board.pages[page].items
         WidgetMenuSheet(
-            label = launcher.placedWidgets().firstOrNull { it.id == id }?.label ?: "widget",
-            rows = launcher.widgetRows(id),
-            page = placed.page,
-            pages = launcher.board.pages,
+            label = launcher.widgetLabel(id),
+            cols = placed.cols,
+            rows = placed.rows,
+            page = page,
+            pages = launcher.board.pages.size,
             first = onPage.firstOrNull() == placed,
             last = onPage.lastOrNull() == placed,
-            onResize = { launcher.resizeWidget(id, it) },
-            onShift = { launcher.shiftWidget(id, it) },
+            onResize = { cols, rows -> launcher.resizeWidget(id, cols, rows) },
+            onShift = { launcher.reorderWidget(id, it) },
             onMove = { launcher.moveWidget(id, it) },
             onRemove = { launcher.removeWidget(id) },
             onDismiss = launcher::dismissWidgetMenu,
