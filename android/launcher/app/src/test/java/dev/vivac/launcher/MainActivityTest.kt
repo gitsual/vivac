@@ -126,7 +126,7 @@ class MainActivityTest {
         // The id survives the activity being recreated while the dialog is open.
         scenario.recreate()
         result(Widgets.REQ_BIND, Activity.RESULT_OK)
-        assertEquals(asked.intent.getIntExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, -2).toString(), prefs.getString("widgets", null))
+        assertEquals("${asked.intent.getIntExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, -2)}:4:1", prefs.getString("board", null))
     }
 
     @Test
@@ -144,9 +144,9 @@ class MainActivityTest {
         compose.onNodeWithText("Reloj").performSemanticsAction(SemanticsActions.OnClick)
         // Robolectric does not record the settings screen (Android opens it through an IntentSender),
         // so the check is the effect: nothing is placed until that screen answers OK.
-        assertEquals(null, prefs.getString("widgets", null))
+        assertEquals("", prefs.getString("board", null))
         result(Widgets.REQ_CONFIGURE, Activity.RESULT_OK)
-        assertEquals(1, prefs.getString("widgets", null).orEmpty().split(",").filter { it.isNotBlank() }.size)
+        assertEquals(1, prefs.getString("board", null).orEmpty().split(",").filter { it.isNotBlank() }.size)
         compose.onNodeWithText("LA CORDADA").assertExists()
     }
 
@@ -154,7 +154,7 @@ class MainActivityTest {
     fun `results for anything else are ignored`() {
         start()
         result(42, Activity.RESULT_OK)
-        assertEquals(null, prefs.getString("widgets", null))
+        assertEquals("", prefs.getString("board", null))
     }
 
     @Test

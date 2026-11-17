@@ -1,6 +1,9 @@
 package dev.vivac.launcher.core
 
 import dev.vivac.launcher.apps.InstalledApp
+import dev.vivac.launcher.campamento.Board
+import dev.vivac.launcher.campamento.Page
+import dev.vivac.launcher.campamento.Placed
 import dev.vivac.launcher.petate.AppShortcut
 import dev.vivac.launcher.petate.MenuEntry
 import dev.vivac.launcher.widgets.WidgetOption
@@ -124,12 +127,13 @@ class LauncherTest {
         val l = launcher()
         l.openCampMenu()
         l.showPicker()
-        assertFalse(l.campMenu)
+        assertNull(l.campMenu)
         assertEquals(listOf(clock), l.picker)
+        widgets.cells[1] = 2 to 2
         l.addWidget(clock)
         assertNull(l.picker)
-        assertEquals(listOf(1), l.board.ids)
-        assertEquals("1", store.values["widgets"])
+        assertEquals(listOf(Placed(1, 2, 2)), l.board.pages[0].widgets)
+        assertEquals("1:2:2", store.values["board"])
     }
 
     @Test
@@ -186,7 +190,7 @@ class LauncherTest {
         assertEquals(listOf(1, 2), l.board.ids)
         l.openCampMenu()
         l.removeWidget(1)
-        assertFalse(l.campMenu)
+        assertNull(l.campMenu)
         assertEquals(listOf(2), l.board.ids)
         assertEquals(listOf("delete:1"), widgets.calls)
         assertEquals(listOf(PlacedLabel(2, "b")), l.placedWidgets())
@@ -197,7 +201,7 @@ class LauncherTest {
         val l = launcher()
         l.openCampMenu()
         l.allowDots()
-        assertFalse(l.campMenu)
+        assertNull(l.campMenu)
         assertEquals(listOf("notificationAccess"), actions.calls)
     }
 
@@ -209,7 +213,7 @@ class LauncherTest {
         assertEquals(Screen.CAMPAMENTO, l.screen)
         assertFalse(l.back())
         l.openMenu("com.termux"); l.dismissMenu(); assertNull(l.menu)
-        l.openCampMenu(); l.dismissCampMenu(); assertFalse(l.campMenu)
+        l.openCampMenu(); l.dismissCampMenu(); assertNull(l.campMenu)
         widgets.offered = listOf(clock); l.showPicker(); l.dismissPicker(); assertNull(l.picker)
     }
 
@@ -247,5 +251,170 @@ class LauncherTest {
         l.openMenu("app.organicmaps")
         l.pick(MenuEntry.Hide(false))
         assertEquals(listOf("com.termux"), l.visibleRecent())
+    }
+
+    @Test
+    fun `the old flat widget list moves onto the Campamento at full width and is stored the new way`() {
+        widgets.placed = mutableMapOf(1 to "a", 2 to "b")
+        widgets.cells = mutableMapOf(1 to (2 to 2), 2 to (4 to 3))
+        store.values["widgets"] = "1,2,3"
+        val l = launcher()
+        assertEquals(Board(listOf(Page(listOf(Placed(1, 4, 2), Placed(2, 4, 3))))), l.board)
+        assertEquals("1:4:2,2:4:3", store.values["board"])
+    }
+
+    @Test
+    fun `the stored pages win over the old list, and gone widgets are dropped from every page`() {
+        widgets.placed = mutableMapOf(1 to "a", 3 to "c")
+        store.values += mapOf("board" to "1:2:2|2:1:1,3:1:1|", "widgets" to "9")
+        val l = launcher()
+        assertEquals(listOf(Page(listOf(Placed(1, 2, 2))), Page(listOf(Placed(3, 1, 1))), Page()), l.board.pages)
+    }
+
+    @Test
+    fun `a new screen is added from the camp menu and shown`() {
+        val l = launcher()
+        l.openCampMenu(0)
+        l.newPage()
+        assertNull(l.campMenu)
+        assertEquals(2, l.board.pages.size)
+        assertEquals(1, l.currentPage)
+        assertEquals("|", store.values["board"])
+    }
+
+    @Test
+    fun `the camp menu adds widgets to the page it was opened from`() {
+        widgets.offered = listOf(clock)
+        widgets.cells[1] = 3 to 2
+        store.values["board"] = "|"
+        val l = launcher()
+        l.openCampMenu(1)
+        assertEquals(1, l.campMenu)
+        assertEquals(1, l.currentPage)
+        l.showPicker()
+        l.addWidget(clock)
+        assertEquals(listOf(Page(), Page(listOf(Placed(1, 3, 2)))), l.board.pages)
+    }
+
+    @Test
+    fun `the camp menu lists the widgets of its own page`() {
+        widgets.placed = mutableMapOf(1 to "Reloj", 2 to "Tiempo")
+        store.values["board"] = "1:4:1|2:2:2"
+        val l = launcher()
+        l.openCampMenu(1)
+        assertEquals(listOf(PlacedLabel(2, "Tiempo")), l.placedWidgets())
+        l.dismissCampMenu()
+        l.showPage(0)
+        assertEquals(listOf(PlacedLabel(1, "Reloj")), l.placedWidgets())
+    }
+
+    @Test
+    fun `removing a screen frees its widgets and shows the one before it, the Campamento stays`() {
+        widgets.placed = mutableMapOf(1 to "a", 2 to "b", 3 to "c")
+        store.values["board"] = "1:4:1|2:2:2,3:1:1|"
+        val l = launcher()
+        l.openCampMenu(1)
+        l.removePage(1)
+        assertNull(l.campMenu)
+        assertEquals(listOf("delete:2", "delete:3"), widgets.calls)
+        assertEquals(listOf(Page(listOf(Placed(1, 4, 1))), Page()), l.board.pages)
+        assertEquals(0, l.currentPage)
+        assertEquals("1:4:1|", store.values["board"])
+        l.removePage(0)
+        assertEquals(2, l.board.pages.size)
+        assertEquals(listOf("delete:2", "delete:3"), widgets.calls)
+    }
+
+    @Test
+    fun `showing a page stays within the pages there are`() {
+        store.values["board"] = "|"
+        val l = launcher()
+        l.showPage(5)
+        assertEquals(1, l.currentPage)
+        l.showPage(-1)
+        assertEquals(0, l.currentPage)
+    }
+
+    @Test
+    fun `edit mode resizes and moves widgets between pages, following them, and back leaves it`() {
+        widgets.placed = mutableMapOf(1 to "a", 2 to "b")
+        store.values["board"] = "1:4:1,2:2:2|"
+        val l = launcher()
+        l.openCampMenu(0)
+        l.startEditing()
+        assertTrue(l.editing)
+        assertNull(l.campMenu)
+        l.resizeWidget(2, 3, 9)
+        assertEquals(Placed(2, 3, 6), l.board.pages[0].widgets[1])
+        assertEquals("1:4:1,2:3:6|", store.values["board"])
+        l.shiftWidget(2, +1)
+        assertEquals(listOf(Placed(2, 3, 6)), l.board.pages[1].widgets)
+        assertEquals(1, l.currentPage)
+        // Past the last page nothing moves: no screen is made on the fly.
+        l.shiftWidget(2, +1)
+        assertEquals(2, l.board.pages.size)
+        assertEquals(1, l.currentPage)
+        l.shiftWidget(2, -1)
+        assertEquals(listOf(1, 2), l.board.pages[0].ids)
+        assertEquals(0, l.currentPage)
+        assertTrue(l.back())
+        assertFalse(l.editing)
+        l.startEditing()
+        l.finishEditing()
+        assertFalse(l.editing)
+    }
+
+    @Test
+    fun `removing a widget in edit mode keeps editing`() {
+        widgets.placed = mutableMapOf(1 to "a")
+        store.values["board"] = "1:4:1"
+        val l = launcher()
+        l.startEditing()
+        l.removeWidget(1)
+        assertTrue(l.editing)
+        assertEquals(listOf("delete:1"), widgets.calls)
+        assertTrue(l.board.ids.isEmpty())
+    }
+
+    @Test
+    fun `home pressed goes back to the Campamento page and out of edit mode`() {
+        store.values["board"] = "|"
+        val l = launcher()
+        l.showPage(1)
+        l.startEditing()
+        l.onHomePressed()
+        assertEquals(0, l.currentPage)
+        assertFalse(l.editing)
+    }
+
+    @Test
+    fun `the page a widget is waiting for survives the activity being recreated`() {
+        widgets.allowed = false
+        widgets.offered = listOf(clock)
+        store.values["board"] = "|"
+        val l = launcher()
+        l.openCampMenu(1)
+        l.showPicker()
+        l.addWidget(clock)
+        assertEquals(1, l.pendingPage)
+        val again = Launcher(source, store, actions, widgets, pendingWidget = l.pendingWidget, pendingPage = l.pendingPage).also { it.refresh() }
+        widgets.accept(1)
+        again.onWidgetResult(WidgetStep.BIND, ok = true)
+        assertEquals(listOf(1), again.board.pages[1].ids)
+    }
+
+    @Test
+    fun `a widget whose screen went away while it was set up lands on the last screen`() {
+        widgets.allowed = false
+        widgets.offered = listOf(clock)
+        store.values["board"] = "||"
+        val l = launcher()
+        l.openCampMenu(2)
+        l.showPicker()
+        l.addWidget(clock)
+        l.removePage(2)
+        widgets.accept(1)
+        l.onWidgetResult(WidgetStep.BIND, ok = true)
+        assertEquals(listOf(1), l.board.pages[1].ids)
     }
 }

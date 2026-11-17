@@ -41,4 +41,6 @@ interface WidgetHost {
     fun delete(id: Int)
     fun exists(id: Int): Boolean
     fun label(id: Int): String
+    /** The cells a newly placed widget spans, columns to rows, as its provider asks. */
+    fun defaultCells(id: Int): Pair<Int, Int>
 }

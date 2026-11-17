@@ -39,10 +39,10 @@ fun LauncherApp(launcher: Launcher, stamp: String, facts: PhoneFacts, actions: A
                 onOpenSettings = actions::systemSettings,
                 onOpenAbout = actions::securityUpdates,
                 onShowNotifications = actions::showNotifications,
-                widgetIds = launcher.board.ids,
+                widgetIds = launcher.board.pages[0].ids,
                 widgetHeightDp = widgetViews::heightDp,
                 widgetView = widgetViews::view,
-                onCampMenu = launcher::openCampMenu,
+                onCampMenu = { launcher.openCampMenu(0) },
             )
             Screen.PETATE -> PetateScreen(
                 apps = launcher.apps,
@@ -54,7 +54,7 @@ fun LauncherApp(launcher: Launcher, stamp: String, facts: PhoneFacts, actions: A
             )
         }
     }
-    if (launcher.campMenu) {
+    if (launcher.campMenu != null) {
         CampMenuSheet(
             placed = launcher.placedWidgets().map { PlacedWidget(it.id, it.label) },
             dotsAllowed = actions.dotsAllowed(),

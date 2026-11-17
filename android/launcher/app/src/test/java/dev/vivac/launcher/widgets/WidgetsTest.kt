@@ -76,6 +76,7 @@ class WidgetsTest {
         assertTrue(widgets.needsConfiguring(7))
         assertEquals("Reloj", widgets.label(7))
         assertEquals(180, widgets.heightDp(7))
+        assertEquals(4 to 2, widgets.defaultCells(7))
         assertNotNull(widgets.view(activity, 7, 360f))
         widgets.requestConfigure(7)
         widgets.delete(7)
@@ -89,6 +90,18 @@ class WidgetsTest {
         assertFalse(widgets.needsConfiguring(99))
         assertEquals("widget", widgets.label(99))
         assertEquals(72, widgets.heightDp(99))
+        assertEquals(4 to 1, widgets.defaultCells(99))
         assertNull(widgets.view(activity, 99, 360f))
+    }
+
+    @Test
+    fun `a widget without target cells gets full width and rows enough for its minimum height`() {
+        val widgets = Widgets(activity)
+        manager.addBoundWidget(8, provider("b.notes", "Notas").apply {
+            targetCellWidth = 0
+            targetCellHeight = 0
+            minHeight = (110 * density).toInt()
+        })
+        assertEquals(4 to 2, widgets.defaultCells(8))
     }
 }

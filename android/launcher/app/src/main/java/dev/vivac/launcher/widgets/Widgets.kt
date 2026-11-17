@@ -12,6 +12,7 @@ import android.os.Build
 import android.os.Bundle
 import android.os.Process
 import android.util.SizeF
+import dev.vivac.launcher.campamento.Grid
 import dev.vivac.launcher.campamento.WidgetSize
 import dev.vivac.launcher.core.WidgetHost
 import java.text.Collator
@@ -76,6 +77,11 @@ class Widgets(private val activity: Activity) : WidgetHost {
     override fun exists(id: Int): Boolean = manager.getAppWidgetInfo(id) != null
 
     override fun label(id: Int): String = manager.getAppWidgetInfo(id)?.loadLabel(activity.packageManager)?.toString() ?: "widget"
+
+    override fun defaultCells(id: Int): Pair<Int, Int> {
+        val info = manager.getAppWidgetInfo(id) ?: return Grid.COLUMNS to 1
+        return Grid.defaultCells(targetColumns(info), targetRows(info), (info.minHeight / density).toInt())
+    }
 
     fun heightDp(id: Int): Int {
         val info = manager.getAppWidgetInfo(id) ?: return WidgetSize.MIN_DP

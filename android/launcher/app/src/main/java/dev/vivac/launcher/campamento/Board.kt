@@ -120,3 +120,20 @@ object Grid {
     /** The length of [n] cells with the gaps between them. */
     fun span(n: Int, cellDp: Float, gapDp: Float): Float = n * cellDp + (n - 1) * gapDp
 }
+
+/** How tall a widget is drawn, and how its size reads in the picker. */
+object WidgetSize {
+    const val MIN_DP = 72
+    const val MAX_DP = 420
+
+    /** Roughly the row height of a stock launcher grid on a Pixel. */
+    const val ROW_DP = 90
+
+    fun heightDp(minHeightDp: Int, targetRows: Int): Int {
+        val wanted = if (targetRows > 0) targetRows * ROW_DP else minHeightDp
+        return wanted.coerceIn(MIN_DP, MAX_DP)
+    }
+
+    fun cells(targetColumns: Int, targetRows: Int): String =
+        if (targetColumns > 0 && targetRows > 0) "$targetColumns × $targetRows" else ""
+}

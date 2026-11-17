@@ -32,6 +32,7 @@ import dev.vivac.launcher.widgets.Widgets
 import java.time.LocalDateTime
 
 private const val KEY_PENDING = "pendingWidget"
+private const val KEY_PENDING_PAGE = "pendingPage"
 
 /** Wiring only: Android adapters in, [Launcher] decides, [LauncherApp] draws. */
 class MainActivity : ComponentActivity() {
@@ -51,7 +52,14 @@ class MainActivity : ComponentActivity() {
         source = AndroidAppSource(this)
         actions = AppActions(this)
         widgets = Widgets(this)
-        launcher = Launcher(source, PrefsStore(getSharedPreferences("home", MODE_PRIVATE)), actions, widgets, savedInstanceState?.getInt(KEY_PENDING, -1) ?: -1)
+        launcher = Launcher(
+            source,
+            PrefsStore(getSharedPreferences("home", MODE_PRIVATE)),
+            actions,
+            widgets,
+            pendingWidget = savedInstanceState?.getInt(KEY_PENDING, -1) ?: -1,
+            pendingPage = savedInstanceState?.getInt(KEY_PENDING_PAGE, 0) ?: 0,
+        )
         watcher = source.watch { refresh() }
         refresh()
         val views = object : WidgetViews {
@@ -81,6 +89,7 @@ class MainActivity : ComponentActivity() {
     override fun onSaveInstanceState(outState: Bundle) {
         super.onSaveInstanceState(outState)
         outState.putInt(KEY_PENDING, launcher.pendingWidget)
+        outState.putInt(KEY_PENDING_PAGE, launcher.pendingPage)
     }
 
     /** Android's once-a-minute tick (and clock or time zone changes) refresh the stamp and the facts. */
