@@ -16,14 +16,39 @@ import dev.vivac.launcher.core.Launcher
  * window changes, and of those only the shade's own title.
  */
 class LockService : AccessibilityService() {
-    override fun onServiceConnected() { current = this }
+    private val bar by lazy { OwnBar(this) }
+    private val prefs by lazy { getSharedPreferences("home", Context.MODE_PRIVATE) }
+    private val chosen = android.content.SharedPreferences.OnSharedPreferenceChangeListener { _, key -> if (key == Launcher.KEY_OWN_SHADE) sync() }
+    private val screen = object : android.content.BroadcastReceiver() {
+        override fun onReceive(context: Context, intent: Intent) = sync()
+    }
+
+    override fun onServiceConnected() {
+        current = this
+        prefs.registerOnSharedPreferenceChangeListener(chosen)
+        registerReceiver(screen, android.content.IntentFilter().apply { addAction(Intent.ACTION_SCREEN_OFF); addAction(Intent.ACTION_USER_PRESENT) })
+        sync()
+    }
+
     override fun onUnbind(intent: Intent?): Boolean {
         if (current === this) current = null
+        prefs.unregisterOnSharedPreferenceChangeListener(chosen)
+        runCatching { unregisterReceiver(screen) }
+        bar.hide()
         return super.onUnbind(intent)
     }
 
+    /** vivac's bar covers Android's while you have chosen it and the phone is unlocked. */
+    private fun sync() {
+        if (chose() && !locked()) bar.show() else bar.hide()
+    }
+
+    private fun chose(): Boolean = prefs.getString(Launcher.KEY_OWN_SHADE, null) == "1"
+    private fun locked(): Boolean = getSystemService(android.app.KeyguardManager::class.java).isKeyguardLocked
+
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
-        if (event == null || event.packageName?.toString() != Shade.SYSTEM_UI || !ownShade()) return
+        if (event == null || event.packageName?.toString() != Shade.SYSTEM_UI) return
+        if (!ownShade()) return
         if (!Shade.opened(event.eventType, event.packageName, event.contentChangeTypes, event.text, titles(this))) return
         performGlobalAction(GLOBAL_ACTION_DISMISS_NOTIFICATION_SHADE)
         startActivity(Intent(MainActivity.ACTION_OPEN_AVISOS).setClass(this, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
@@ -32,9 +57,7 @@ class LockService : AccessibilityService() {
     /** Chosen in settings, with Avisos able to show notices, the phone unlocked, and no shade vivac itself asked for. */
     private fun ownShade(): Boolean =
         SystemClock.uptimeMillis() >= quietUntil &&
-            getSharedPreferences("home", Context.MODE_PRIVATE).getString(Launcher.KEY_OWN_SHADE, null) == "1" &&
-            DotsListener.isAllowed(this) &&
-            !getSystemService(android.app.KeyguardManager::class.java).isKeyguardLocked
+            chose() && DotsListener.isAllowed(this) && !locked()
 
     override fun onInterrupt() = Unit
 

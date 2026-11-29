@@ -182,7 +182,7 @@ fun SettingsScreen(state: SettingsState, act: SettingsActions) {
             Section("AVISOS")
             if (!state.dotsAllowed) Action("Activar los puntos de aviso", act.allowDots)
             Toggle("Número de avisos", "En vez del punto, cuántos tiene cada app.", state.counts, act.toggleCounts)
-            Toggle("Avisos en vez de la cortina de Android", "Al bajar la cortina en cualquier app se abre Avisos. Usa el servicio de accesibilidad de vivac, que no lee nada.", state.ownShade, act.toggleOwnShade)
+            Toggle("Barra y avisos de vivac en todas las apps", "La barra de vivac tapa la de Android y, al bajar la cortina, se abre Avisos. Usa el servicio de accesibilidad de vivac, que no lee nada.", state.ownShade, act.toggleOwnShade)
 
             Section("GESTOS")
             GestureRow("Deslizar hacia arriba", state.swipeUp, state.swipeUpApp, state.apps, act.setSwipeUp)
