@@ -153,7 +153,7 @@ async function restoreHidden(wm, ws) {
 // tiles, the only thing on its workspace with depth. Every window new to the
 // window manager in that state joins the tiling instead, on whichever
 // workspace it opened. Only on arrival: one made fullscreen afterwards, with
-// MOD+F, was meant to be.
+// MOD+F, was meant to be. Games are the exception (see games below).
 let knownWindows = null;
 function tileArrivals(wm) {
   const wins = allWindows(wm);
@@ -164,9 +164,35 @@ function tileArrivals(wm) {
   for (const w of wins) {
     if (knownWindows.has(w.id)) continue;
     knownWindows.add(w.id);
-    if (w.state?.type === 'fullscreen') wm.runCommand('set-tiling', w.id);
+    if (w.state?.type === 'fullscreen' && !isGame(w)) wm.runCommand('set-tiling', w.id);
   }
   if (knownWindows.size > 2000) knownWindows = new Set(wins.map((w) => w.id));
+}
+
+// A game in fullscreen gets the whole monitor: the window manager's fullscreen
+// fills only the work area (the bar's rule), so a game's is turned into the
+// monitor-wide kind, and the bar hides while the game has the focus (by
+// bin/vivac-bar.ps1: Zebar puts a lowered top_most widget back on top within
+// a second, and its own hide() never answers). Keyed by process, as GlazeWM
+// names it (no extension).
+const games = new Set(['bg3', 'bg3_dx11']);
+const isGame = (w) => games.has((w.processName || '').toLowerCase());
+// Asked once per window: the output comes back several times before the
+// window manager's answer does.
+const barScript = `-NoProfile -NonInteractive -ExecutionPolicy Bypass -File ${config.repo}\\bin\\vivac-bar.ps1`;
+let hiddenForGame = false;
+let widened = null;
+function giveWayToGames(wm) {
+  const w = wm.focusedContainer;
+  const game = w?.type === 'window' && isGame(w) && w.state?.type === 'fullscreen';
+  if (!game) widened = null;
+  if (game && w.state.maximized && widened !== w.id) {
+    widened = w.id;
+    wm.runCommand('set-fullscreen --maximized=false', w.id);
+  }
+  if (game === hiddenForGame) return;
+  hiddenForGame = game;
+  zebar.shellSpawn('powershell.exe', `${barScript} ${game ? '-Hide' : '-Show'}`);
 }
 
 let lastWs;
@@ -596,6 +622,7 @@ function draw() {
   const out = providers.outputMap;
   if (out.glazewm) {
     tileArrivals(out.glazewm);
+    giveWayToGames(out.glazewm);
     restoreOnArrival(out.glazewm);
     drawWorkspaces(out.glazewm);
     drawTitle(out.glazewm);

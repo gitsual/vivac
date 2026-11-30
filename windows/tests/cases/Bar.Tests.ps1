@@ -122,5 +122,19 @@ Case 'every label the panels read is one the deploy hands over' {
         }
     }
 }
+Case 'the bar may hide and show itself for a game, and nothing else of vivac-bar.ps1' {
+    $root = Get-RepoRoot
+    $pack = [IO.File]::ReadAllText((Join-Path $root 'static\zebar\vivac\zpack.json')) | ConvertFrom-Json
+    $grants = @($pack.widgets | Where-Object { $_.name -eq 'bar' } | ForEach-Object { $_.privileges.shellCommands } | Where-Object { $_.program -eq 'powershell.exe' })
+    $allowed = { param($a) @($grants | Where-Object { $a -cmatch $_.argsRegex }).Count -gt 0 }
+    $base = '-NoProfile -NonInteractive -ExecutionPolicy Bypass -File C:\vivac\windows\bin\vivac-bar.ps1'
+    foreach ($ok in "$base -Hide", "$base -Show") { Assert-True (& $allowed $ok) "not granted: $ok" }
+    foreach ($no in "$base", "$base -Hide -Show", "$base -Hide; calc", "$base -Kill", "-NoProfile -NonInteractive -ExecutionPolicy Bypass -File C:\x\bin\other.ps1 -Hide") {
+        Assert-True (-not (& $allowed $no)) "granted: $no"
+    }
+    $bar = [IO.File]::ReadAllText((Join-Path $root 'static\zebar\vivac\bar.js'))
+    Assert-True ($bar -match 'vivac-bar\.ps1') 'bar.js does not call vivac-bar.ps1'
+    Assert-True (Test-Path -LiteralPath (Join-Path $root 'bin\vivac-bar.ps1')) 'bin\vivac-bar.ps1 is missing'
+}
 
 Complete-Cases

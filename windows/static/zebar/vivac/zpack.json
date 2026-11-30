@@ -46,6 +46,10 @@
             "argsRegex": "^-NoProfile -NonInteractive -ExecutionPolicy Bypass -File \\S+\\\\bin\\\\vivac-phone\\.ps1 -Status$"
           },
           {
+            "program": "powershell.exe",
+            "argsRegex": "^-NoProfile -NonInteractive -ExecutionPolicy Bypass -File \\S+\\\\bin\\\\vivac-bar\\.ps1 (-Hide|-Show)$"
+          },
+          {
             "program": "nvidia-smi",
             "argsRegex": "^--query-gpu=temperature\\.gpu,utilization\\.gpu --format=csv,noheader,nounits$"
           },
