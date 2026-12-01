@@ -29,7 +29,10 @@ class DotsListener : NotificationListenerService() {
         AndroidNotices.publish(emptyList())
         AndroidNotices.publishPlaying(null)
     }
-    override fun onNotificationPosted(sbn: StatusBarNotification?) = recount()
+    override fun onNotificationPosted(sbn: StatusBarNotification?) {
+        arrived = android.os.SystemClock.uptimeMillis()
+        recount()
+    }
     override fun onNotificationRemoved(sbn: StatusBarNotification?) = recount()
 
     private fun recount() {
@@ -183,6 +186,9 @@ class DotsListener : NotificationListenerService() {
     companion object {
         /** The listener while Android keeps it connected; the shade acts through it. */
         @Volatile internal var connected: DotsListener? = null
+
+        /** When the last notification came in, on the uptime clock: Android may be showing its banner right after. */
+        @Volatile internal var arrived = Long.MIN_VALUE / 2
 
         /** A notification's "reply" action: the one that takes free text. */
         private fun replyAction(n: Notification): Notification.Action? =

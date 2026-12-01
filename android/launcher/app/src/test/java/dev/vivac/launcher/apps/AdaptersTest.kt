@@ -293,6 +293,13 @@ class AdaptersTest {
         LockService.perform(dev.vivac.launcher.core.GlobalAction.QUICK_SETTINGS)
         pull()
         assertFalse(replaced())
+        org.robolectric.shadows.ShadowSystemClock.advanceBy(java.time.Duration.ofSeconds(3))
+        DotsListener.arrived = android.os.SystemClock.uptimeMillis()
+        pull()
+        assertFalse("a banner dropping in for a new notification is not you pulling the shade", replaced())
+        org.robolectric.shadows.ShadowSystemClock.advanceBy(java.time.Duration.ofSeconds(2))
+        pull()
+        assertTrue(replaced())
         LockService.titles = Shade::titles
     }
 

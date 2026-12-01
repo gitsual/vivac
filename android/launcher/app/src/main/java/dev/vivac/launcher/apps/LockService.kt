@@ -54,15 +54,22 @@ class LockService : AccessibilityService() {
         startActivity(Intent(MainActivity.ACTION_OPEN_AVISOS).setClass(this, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
     }
 
-    /** Chosen in settings, with Avisos able to show notices, the phone unlocked, and no shade vivac itself asked for. */
+    /**
+     * Chosen in settings, with Avisos able to show notices, the phone unlocked, no shade vivac itself asked for and
+     * no notification just in: that one is Android's banner dropping in, not you pulling the shade down.
+     */
     private fun ownShade(): Boolean =
         SystemClock.uptimeMillis() >= quietUntil &&
+            SystemClock.uptimeMillis() - DotsListener.arrived >= BANNER_MS &&
             chose() && DotsListener.isAllowed(this) && !locked()
 
     override fun onInterrupt() = Unit
 
     companion object {
         private const val QUIET_MS = 2_000L
+
+        /** Android announces a banner that drops in for a new notification exactly as it announces the shade. */
+        private const val BANNER_MS = 1_500L
         private var current: LockService? = null
         private var quietUntil = 0L
         val running: Boolean get() = current != null
