@@ -9,10 +9,14 @@ copied. Nothing here keeps state NetworkManager does not.
 from __future__ import annotations
 
 import json
+import math
 import os
 import re
 import subprocess
 import sys
+import threading
+import time
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -30,9 +34,56 @@ def _nm(*args: str, timeout: int = 15) -> tuple[int, str]:
         return 1, str(e)
 
 
-def _out(*args: str) -> str:
-    rc, text = _nm(*args)
-    return text if rc == 0 else ""
+# Every nmcli costs about 100 ms of start-up, and the panel asks some thirty
+# things. So the panel (KEEP > 0) keeps what it has read and reads side by
+# side; the bar and the tests (KEEP = 0) read live every time. A reader that
+# sets _fresh.since takes nothing read before that moment.
+KEEP = 0.0
+_READS: dict[tuple[str, ...], tuple[float, str]] = {}
+_LOCKS: dict[tuple[str, ...], threading.Lock] = {}
+_fresh = threading.local()
+
+
+def _out(*args: str, timeout: int = 15) -> str:
+    if not KEEP:
+        rc, text = _nm(*args, timeout=timeout)
+        return text if rc == 0 else ""
+    since = getattr(_fresh, "since", 0.0)
+    with _LOCKS.setdefault(args, threading.Lock()):  # two askers of one thing: one nmcli
+        hit = _READS.get(args)
+        if hit and hit[0] >= since and time.monotonic() - hit[0] < KEEP:
+            return hit[1]
+        rc, text = _nm(*args, timeout=timeout)
+        text = text if rc == 0 else ""
+        _READS[args] = (time.monotonic(), text)
+        return text
+
+
+def _together(jobs: list) -> list:
+    """Run reads side by side, each one as fresh as its caller wants."""
+    if len(jobs) < 2:
+        return [job() for job in jobs]
+    since = getattr(_fresh, "since", 0.0)
+
+    def run(job):
+        _fresh.since = since
+        return job()
+    with ThreadPoolExecutor(max_workers=8) as pool:
+        return list(pool.map(run, jobs))
+
+
+def prefetch(live: bool = False) -> None:
+    """Read all the panel shows, at once. live: nothing kept from before."""
+    was = getattr(_fresh, "since", 0.0)
+    if live:
+        _fresh.since = time.monotonic()
+    try:
+        devs = devices()
+        _together([dual, radio_on,
+                   *[lambda d=d.name: networks(d) for d in devs if d.kind == "wifi"],
+                   *[lambda d=d.name: _ip(d) for d in devs if d.up and d.kind in ("wifi", "ethernet")]])
+    finally:
+        _fresh.since = was
 
 
 def split_terse(line: str) -> list[str]:
@@ -72,13 +123,43 @@ def devices() -> list[Device]:
     return out
 
 
-def networks(dev: str) -> list[Network]:
-    """Visible networks, one per SSID: the one in use first, then by signal."""
-    known = {split_terse(l)[0] for l in _out("-t", "-f", "NAME,TYPE", "connection", "show").splitlines()
-             if len(split_terse(l)) > 1 and "wireless" in split_terse(l)[1]}
+def wifi_profiles(dev: str) -> list[tuple[str, str]]:
+    """Compatible (UUID, SSID) pairs, active first, then autoconnect priority.
+
+    Connection IDs are user labels, not SSIDs. Never select another adapter's
+    profile or let `device wifi connect` silently reuse an arbitrary old one.
+    """
+    profiles = []
+    rows = [f for f in map(split_terse, _out("-t", "-f", "UUID,TYPE,DEVICE", "connection", "show").splitlines())
+            if len(f) >= 3 and f[1] in ("wifi", "802-11-wireless")]
+    detail = _together([lambda u=f[0]: _out(
+        "-g", "connection.interface-name,802-11-wireless.ssid,connection.autoconnect-priority",
+        "connection", "show", "uuid", u) for f in rows])
+    for f, text in zip(rows, detail):
+        values = text.splitlines()
+        if len(values) < 3 or values[0] not in ("", "--", dev):
+            continue
+        try:
+            priority = int(values[2])
+        except ValueError:
+            priority = 0
+        profiles.append((f[2] == dev, priority, f[0], values[1]))
+    profiles.sort(key=lambda p: (p[0], p[1]), reverse=True)
+    return [(uuid, ssid) for _, _, uuid, ssid in profiles]
+
+
+def networks(dev: str, rescan: bool = False) -> list[Network]:
+    """Visible networks, one per SSID: the one in use first, then by signal.
+
+    Without rescan this is what NetworkManager remembers, and at once. While
+    connected it does not scan on its own, so that memory ages down to the
+    network in use; rescan waits for a real scan, which takes a USB adapter
+    about twelve seconds, and leaves NetworkManager's memory fresh."""
+    known = {ssid for _, ssid in wifi_profiles(dev)}
     best: dict[str, Network] = {}
     for line in _out("-t", "-f", "IN-USE,SSID,SECURITY,SIGNAL,CHAN,FREQ", "device", "wifi", "list",
-                     "ifname", dev, "--rescan", "no").splitlines():
+                     "ifname", dev, "--rescan", "yes" if rescan else "no",
+                     timeout=SCAN_TIMEOUT if rescan else 15).splitlines():
         f = split_terse(line)
         if len(f) < 6 or not f[1]:
             continue
@@ -90,25 +171,142 @@ def networks(dev: str) -> list[Network]:
     return sorted(best.values(), key=lambda n: (not n.in_use, -n.signal, n.ssid.lower()))
 
 
+# A scan takes the radio off its channel for a moment, so the panel asks for
+# one when it opens only if the last one is older than this, whichever panel
+# window asked for it.
+SCAN_EVERY, SCAN_TIMEOUT = 60, 40
+
+
+def _scan_stamp() -> Path:
+    return Path(os.environ.get("XDG_RUNTIME_DIR") or "/tmp") / "vivac-net-scan"
+
+
+def scan_due(now: float | None = None) -> bool:
+    try:
+        last = float(_scan_stamp().read_text())
+    except (OSError, ValueError):
+        return True
+    now = time.time() if now is None else now
+    return not 0 <= now - last < SCAN_EVERY
+
+
+def scan_done(now: float | None = None) -> None:
+    try:
+        _scan_stamp().write_text(str(time.time() if now is None else now))
+    except OSError:
+        pass
+
+
 def needs_password(n: Network) -> bool:
     return n.security not in ("", "None") and not n.known
 
 
-def rescan(dev: str) -> None:
-    _nm("device", "wifi", "rescan", "ifname", dev)
+
+# The signal map: a half dial with the machine at the bottom centre and one dot
+# per network, nearer the stronger its signal. Wi-Fi gives no direction, so a
+# dot's bearing comes from its name and never moves between two drawings.
+# windows/lib/NetIcons.psm1 (Get-NetSignalMap) places the dots the same way.
+MAP_W, MAP_H, MAP_RINGS, MAP_LIMIT = 396, 88, (40, 70, 100), 12
+# Enlarged, to work from it: the same dial this many times the size, with room
+# for more networks and for a name beside the strongest ones.
+MAP_BIG_H, MAP_BIG_SCALE, MAP_BIG_LIMIT, MAP_BIG_NAMES = 206, 1.9, 30, 10
+
+
+@dataclass(frozen=True)
+class MapDot:
+    ssid: str
+    signal: int
+    in_use: bool
+    x: float
+    y: float
+
+
+@dataclass(frozen=True)
+class SignalMap:
+    w: int
+    h: int
+    cx: float
+    cy: float
+    rings: tuple[int, ...]
+    dots: tuple[MapDot, ...]
+
+
+def _fnv1a(text: str) -> int:
+    h = 0x811C9DC5
+    for b in text.encode("utf-8"):
+        h = ((h ^ b) * 0x01000193) & 0xFFFFFFFF
+    return h
+
+
+def signal_map(nets: list[Network], w: int = MAP_W, h: int = MAP_H, big: bool = False) -> SignalMap:
+    """Where each network's dot goes: 25 px from the machine at full signal,
+    100 px at none, on a bearing that keeps it inside the drawing. The big
+    map is the same dial scaled, so a network keeps its bearing."""
+    scale, limit = (MAP_BIG_SCALE, MAP_BIG_LIMIT) if big else (1.0, MAP_LIMIT)
+    if big:
+        h = MAP_BIG_H
+    cx, cy = w / 2, h - 4.0
+    low = math.radians(12)
+    dots = []
+    for n in nets[:limit]:
+        r = scale * (100 - 0.75 * max(0, min(100, n.signal)))
+        high = math.asin(min(1.0, (cy - 8) / r))
+        key = _fnv1a(n.ssid)
+        angle = low + ((key >> 1) % 1000) / 999 * (high - low)
+        side = -1 if key & 1 else 1
+        dots.append(MapDot(n.ssid, n.signal, n.in_use,
+                           round(cx + side * r * math.cos(angle), 1), round(cy - r * math.sin(angle), 1)))
+    return SignalMap(w, h, cx, cy, tuple(round(r * scale) for r in MAP_RINGS), tuple(dots))
+
+
+def name_spots(m: SignalMap, width_of, limit: int = MAP_BIG_NAMES) -> list[tuple[MapDot, str, float, float]]:
+    """Where the names of the enlarged map go: (dot, text, x, baseline) for the
+    strongest networks, the one in use first. Neighbours crowd near the centre
+    at full signal, so a name is written only where it sits on no other name or dot:
+    right of its dot, else left of it, else nowhere (the tooltip still says)."""
+    spots = []
+    taken = [(o.x - 7, o.y - 7, o.x + 7, o.y + 7) for o in m.dots]
+    for d in m.dots:
+        if len(spots) >= limit:
+            break
+        text = d.ssid if len(d.ssid) <= 18 else d.ssid[:17] + "\u2026"
+        width = width_of(text)
+        for x in (d.x + 11, d.x - 11 - width):
+            box = (x - 2, d.y - 9, x + width + 2, d.y + 5)
+            if box[0] < 4 or box[2] > m.w - 4 or box[1] < 2:
+                continue
+            # The network in use is always named; the others make way for it.
+            if not d.in_use and any(box[0] < t[2] and t[0] < box[2] and box[1] < t[3] and t[1] < box[3] for t in taken):
+                continue
+            taken.append(box)
+            spots.append((d, text, x, d.y + 3.5))
+            break
+    return spots
+
+
+def dot_at(m: SignalMap, x: float, y: float, reach: float = 10) -> MapDot | None:
+    """The dot under a point of the map, the nearest within reach."""
+    near = min(m.dots, key=lambda d: math.hypot(d.x - x, d.y - y), default=None)
+    return near if near and math.hypot(near.x - x, near.y - y) <= reach else None
 
 
 def connect(ssid: str, dev: str, password: str = "") -> str | None:
-    """Join a network. A known profile is brought up; None when it worked,
-    else why not (a stale profile is deleted so a new password can retry)."""
-    if not password:
-        rc, why = _nm("connection", "up", "id", ssid, "ifname", dev)
-        if rc == 0:
-            return None
-    args = ["device", "wifi", "connect", ssid]
-    if password:
-        args += ["password", password]
-    rc, why = _nm(*args, "ifname", dev, timeout=40)
+    """Activate the matching profile, explicitly saving a replacement password."""
+    uuid = next((u for u, s in wifi_profiles(dev) if s == ssid), None)
+    if uuid:
+        if password:
+            rc, why = _nm("connection", "modify", "uuid", uuid,
+                          "802-11-wireless-security.psk", password,
+                          "802-11-wireless-security.psk-flags", "0",
+                          "connection.autoconnect", "yes")
+            if rc:
+                return why.strip() or "Could not save Wi-Fi credentials"
+        rc, why = _nm("connection", "up", "uuid", uuid, "ifname", dev, timeout=90)
+    else:
+        args = ["device", "wifi", "connect", ssid]
+        if password:
+            args += ["password", password]
+        rc, why = _nm(*args, "ifname", dev, timeout=90)
     return None if rc == 0 else why.strip().splitlines()[-1] if why.strip() else "failed"
 
 
@@ -176,7 +374,7 @@ def dual() -> Dual | None:
     if not all(k in c for k in ("INT_DEV", "INT_CON", "ALFA_DEV", "ALFA_CON")):
         return None
     d = Dual(metrics=(int(c.get("METRIC_PRIMARY", 600)), int(c.get("METRIC_BACKUP", 700))))
-    for label, dev, con in (("int", c["INT_DEV"], c["INT_CON"]), ("alfa", c["ALFA_DEV"], c["ALFA_CON"])):
+    def adapter(label, dev, con):
         a = Adapter(label, dev, con, _state(dev))
         if a.state == "connected":
             for line in _out("-t", "-f", "IN-USE,SIGNAL", "device", "wifi", "list", "ifname", dev,
@@ -184,10 +382,12 @@ def dual() -> Dual | None:
                 f = split_terse(line)
                 if f[0] == "*":
                     a.signal = int(f[1] or 0)
-            a.ip = _out("-g", "IP4.ADDRESS", "device", "show", dev).strip().splitlines()[0:1] and \
-                _out("-g", "IP4.ADDRESS", "device", "show", dev).strip().splitlines()[0] or ""
-        d.adapters.append(a)
-    ma, mb = _metric(c["INT_CON"]), _metric(c["ALFA_CON"])
+            a.ip = (_out("-g", "IP4.ADDRESS", "device", "show", dev).strip().splitlines() or [""])[0]
+        return a
+    one, two, ma, mb = _together([lambda: adapter("int", c["INT_DEV"], c["INT_CON"]),
+                                  lambda: adapter("alfa", c["ALFA_DEV"], c["ALFA_CON"]),
+                                  lambda: _metric(c["INT_CON"]), lambda: _metric(c["ALFA_CON"])])
+    d.adapters += [one, two]
     d.primary = "alfa" if mb < ma else "int"
     route = _route_dev()
     for a in d.adapters:  # what the kernel really uses beats what the profiles ask for
@@ -297,9 +497,14 @@ def tab_for(args: list[str]) -> str:
 
 
 def main(*args: str) -> int:
-    import threading
+    # The reads start now and run while GTK loads: the panel opens drawn.
+    global KEEP
+    KEEP = 30.0
+    first = threading.Thread(target=prefetch, daemon=True)
+    first.start()
 
     from .kit import SETTINGS, T, gtk_kit
+    from .draw import rgb
 
     k = gtk_kit()
     Gtk, GLib = k.Gtk, k.GLib
@@ -310,7 +515,8 @@ def main(*args: str) -> int:
     provider.load_from_string(_css(panel.p))
     Gtk.StyleContext.add_provider_for_display(k.Gdk.Display.get_default(), provider,
                                               Gtk.STYLE_PROVIDER_PRIORITY_USER + 1)
-    st = {"tab": tab_for(list(args)), "root": None, "ask": None, "err": "", "busy": False, "sig": None}
+    st = {"tab": tab_for(list(args)), "root": None, "ask": None, "err": "", "busy": False, "sig": None,
+          "big": False, "scanning": False, "reading": False}
 
     def clear(box):
         c = box.get_first_child()
@@ -322,6 +528,7 @@ def main(*args: str) -> int:
     def bg(fn, then=None):
         def work():
             r = fn()
+            prefetch(live=True)
             GLib.idle_add(lambda: (then(r) if then else None, fill(True), False)[2])
         st["busy"] = True
         threading.Thread(target=work, daemon=True).start()
@@ -418,7 +625,10 @@ def main(*args: str) -> int:
         if carrying or wifis:
             scan_dev = (carrying or wifis[0]).name
             nets = nets or networks(scan_dev)
-            body.append(k.section(T("net.available"), len(nets)))
+            head = k.section(T("net.available"), len(nets))
+            if st["scanning"]:
+                head.append(k.badge(T("net.scanning"), "info"))
+            body.append(head)
             lst = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
             for n in nets:
                 lst.append(net_row(n, scan_dev))
@@ -429,7 +639,89 @@ def main(*args: str) -> int:
                 e.add_css_class("net-err")
                 lst.append(e)
             body.append(k.scroller(lst, 300))
+            if on and nets:
+                body.prepend(map_area(nets, scan_dev))
         return body
+
+    # The map is a control too: a press enlarges it, and on the enlarged one a
+    # press on a dot does what its row in the list does, anywhere else folds
+    # it back. The list stays the keyboard's way to the same networks.
+    def map_area(nets, dev):
+        m = signal_map(nets, big=st["big"])
+        by_ssid = {n.ssid: n for n in nets}
+        label = T("net.map", len(m.dots)) + " \u00b7 " + T("net.map.fold" if st["big"] else "net.map.grow")
+        area = Gtk.DrawingArea(content_width=m.w, content_height=m.h, hexpand=True,
+                               accessible_role=Gtk.AccessibleRole.IMG, has_tooltip=True)
+        area.update_property([Gtk.AccessibleProperty.LABEL], [label])
+        p = panel.p
+
+        def draw(_area, cr, w, h):
+            ox = (w - m.w) / 2
+            cr.new_sub_path()
+            for cx_, cy_, a in ((w - 10, 10, -90), (w - 10, h - 10, 0), (10, h - 10, 90), (10, 10, 180)):
+                cr.arc(cx_, cy_, 10, math.radians(a), math.radians(a + 90))
+            cr.close_path()
+            cr.set_source_rgba(*rgb(p["surface"]))
+            cr.fill_preserve()
+            cr.clip()
+            cr.translate(ox, 0)
+            cr.set_line_width(1)
+            for r, alpha in zip(m.rings, (0.22, 0.15, 0.10)):
+                cr.set_source_rgba(*rgb(p["text"], alpha))
+                cr.arc(m.cx, m.cy, r, math.pi, 2 * math.pi)
+                cr.stroke()
+            for d in m.dots:
+                if d.in_use:
+                    cr.set_source_rgba(*rgb(p["accent"]))
+                    cr.set_line_width(1.5)
+                    cr.move_to(m.cx, m.cy)
+                    cr.line_to(d.x, d.y)
+                    cr.stroke()
+            grow = 1.5 if st["big"] else 1
+            for d in reversed(m.dots):
+                cr.set_source_rgba(*rgb(p["accent"] if d.in_use else p["textSecondary"], 1 if d.in_use else 0.75))
+                cr.arc(d.x, d.y, (4.5 if d.in_use else 3) * grow, 0, 2 * math.pi)
+                cr.fill()
+            if st["big"]:
+                cr.set_font_size(10)
+                for d, name, x, y in name_spots(m, lambda t: cr.text_extents(t).x_advance):
+                    cr.set_source_rgba(*rgb(p["text"] if d.in_use else p["textSecondary"]))
+                    cr.move_to(x, y)
+                    cr.show_text(name)
+            cr.set_source_rgba(*rgb(p["text"]))
+            cr.arc(m.cx, m.cy, 3.5, 0, 2 * math.pi)
+            cr.fill()
+
+        def tip(widget, x, y, _keyboard, tooltip):
+            hit = dot_at(m, x - (widget.get_width() - m.w) / 2, y)
+            tooltip.set_text(f"{hit.ssid} \u00b7 {hit.signal} %" if hit else label)
+            return True
+
+        def press(_gesture, _n, x, y):
+            hit = dot_at(m, x - (area.get_width() - m.w) / 2, y) if st["big"] else None
+            if hit and hit.ssid in by_ssid:
+                activate(by_ssid[hit.ssid], dev)
+            else:
+                st["big"] = not st["big"]
+                fill(True)
+
+        area.set_draw_func(draw)
+        area.connect("query-tooltip", tip)
+        area.set_cursor_from_name("pointer")
+        click = Gtk.GestureClick()
+        click.connect("released", press)
+        area.add_controller(click)
+        return area
+
+    def activate(n, dev):
+        if n.in_use:
+            return
+        if needs_password(n):
+            st["ask"] = None if st["ask"] == n.ssid else n.ssid
+            fill(True)
+        else:
+            bg(lambda: connect(n.ssid, dev), lambda why: st.update(
+                err=why or "", ask=n.ssid if why and n.security != "None" else None))
 
     def net_row(n, dev):
         lock = Gtk.Label(label=GLYPH_LOCK if n.security != "None" else "")
@@ -438,16 +730,7 @@ def main(*args: str) -> int:
         end.append(lock)
         sub = (f"{GLYPH_CHECK} {T('net.connected')}" if n.in_use else
                (T("net.saved") if n.known else T("net.protected", n.security) if n.security != "None" else T("net.open")))
-
-        def go():
-            if n.in_use:
-                return
-            if needs_password(n):
-                st["ask"] = None if st["ask"] == n.ssid else n.ssid
-                fill(True)
-            else:
-                bg(lambda: connect(n.ssid, dev), lambda why: st.update(err=why or ""))
-        return k.row(GLYPH_WIFI, n.ssid, sub, end=end, selected=n.in_use, on_activate=go)
+        return k.row(GLYPH_WIFI, n.ssid, sub, end=end, selected=n.in_use, on_activate=lambda: activate(n, dev))
 
     def pw_box(n, dev):
         box = Gtk.Box(spacing=8)
@@ -512,16 +795,55 @@ def main(*args: str) -> int:
         root.append(wifi_body(devs) if st["tab"] == "wifi" else eth_body(devs))
         return True
 
+    # The rest of the networks: a real scan, in the background, when the panel
+    # opens (if the last one is not fresh), once a minute while it stays open,
+    # and at once on F5. The list is drawn again when the scan is back, never
+    # under a password being typed.
+    def scan(force=False):
+        if st["scanning"] or not (force or scan_due()) or not radio_on():
+            return
+        wifis = [x.name for x in devices() if x.kind == "wifi" and x.state not in ("unmanaged", "unavailable")]
+        if not wifis:
+            return
+
+        def work():
+            for dev in wifis:
+                networks(dev, rescan=True)
+            scan_done()
+            prefetch(live=True)
+            GLib.idle_add(lambda: (st.update(scanning=False),
+                                   fill(True) if not st["ask"] and not st["busy"] else None, False)[2])
+        st["scanning"] = True
+        threading.Thread(target=work, daemon=True).start()
+
+    # What changed outside the panel: read off the interface's thread, drawn
+    # only if something is different. The interface never waits for nmcli.
+    def refresh():
+        if st["reading"] or st["busy"] or st["ask"]:
+            return
+
+        def work():
+            prefetch(live=True)
+            GLib.idle_add(lambda: (st.update(reading=False),
+                                   fill() if not st["busy"] and not st["ask"] else None, False)[2])
+        st["reading"] = True
+        threading.Thread(target=work, daemon=True).start()
+
+    def tick():
+        scan()
+        refresh()
+        return True
+
     def build(_panel):
         root = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
         root.set_margin_top(12)
         st["root"] = root
+        first.join(5)
+        scan()
         fill(True)
-        GLib.timeout_add_seconds(4, lambda: fill() if not st["busy"] and not st["ask"] else True)
+        GLib.timeout_add_seconds(4, tick)
         key = Gtk.EventControllerKey()
-        key.connect("key-pressed", lambda _c, kv, *_: (
-            (threading.Thread(target=lambda: [rescan(x.name) for x in devices() if x.kind == "wifi"], daemon=True).start(),
-             GLib.timeout_add_seconds(2, lambda: (fill(True), False)[1])) and True) if kv == 0xffc2 else False)
+        key.connect("key-pressed", lambda _c, kv, *_: (scan(force=True), fill(True), True)[2] if kv == 0xffc2 else False)
         GLib.idle_add(lambda: (panel.window.add_controller(key) if panel.window else None, False)[1])
         return root
 
