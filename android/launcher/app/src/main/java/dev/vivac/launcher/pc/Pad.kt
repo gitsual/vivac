@@ -46,6 +46,35 @@ object Pad {
         return if (parts.size == 3 && code != null && code >= 0 && size != null && size in 1..MAX_APK) Offer.Apk(code, size) else Offer.Bad
     }
 
+    /** The biggest picture of a window taken from the computer. */
+    const val MAX_IMAGE = 2 * 1024 * 1024
+
+    /** Asks for a picture of one window; it answers `i ADDR <bytes>` and the JPEG, or `i ADDR none`. */
+    fun imageRequest(addr: String) = "i? $addr"
+
+    private val ADDRESS = Regex("0x[0-9a-f]{1,16}")
+    private val NATIVE_KINDS = setOf("snap", "ws", "meta")
+
+    /** Tells a line from the computer apart. Anything it does not know is [Inbound.Unknown], never an error. */
+    fun inbound(line: String): Inbound = when {
+        line == PONG -> Inbound.Pong
+        line.startsWith("uv ") -> Inbound.Version(version(line) ?: Fetch.Failed)
+        line == "u" || line.startsWith("u ") -> Inbound.Update(offer(line) ?: Offer.Bad)
+        line == "i" || line.startsWith("i ") -> image(line)
+        line.startsWith("n ") -> line.split(' ', limit = 3).let { p ->
+            if (p.size == 3 && p[1] in NATIVE_KINDS && p[2].isNotEmpty()) Inbound.Native(p[1], p[2]) else Inbound.Unknown
+        }
+        else -> Inbound.Unknown
+    }
+
+    private fun image(line: String): Inbound {
+        val p = line.split(' ')
+        if (p.size != 3 || !ADDRESS.matches(p[1])) return Inbound.Bad
+        if (p[2] == "none") return Inbound.Image(p[1], null)
+        val n = p[2].toIntOrNull()
+        return if (n != null && n in 1..MAX_IMAGE) Inbound.Image(p[1], n) else Inbound.Bad
+    }
+
     /** Asks only which launcher build the computer holds: one line back, no file. Cheap enough to ask every minute. */
     const val VERSION = "uv?"
 
@@ -59,6 +88,21 @@ object Pad {
         if (rest == "none") return Fetch.None
         return rest.toLongOrNull()?.takeIf { it >= 0 }?.let { Fetch.Version(it) } ?: Fetch.Failed
     }
+}
+
+/** What a line from the computer is, by its first word. [Bad] promised bytes it cannot honour; [Unknown] is ignored. */
+sealed interface Inbound {
+    data object Pong : Inbound
+    /** An answer to [Pad.UPDATE]; an [Offer.Apk] has its bytes straight after the line. */
+    data class Update(val offer: Offer) : Inbound
+    /** An answer to [Pad.VERSION]. */
+    data class Version(val fetch: Fetch) : Inbound
+    /** A window's picture: [size] bytes of JPEG follow, or none (null) when it could not be taken. */
+    data class Image(val addr: String, val size: Int?) : Inbound
+    /** A workspaces message: [kind] is `snap`, `ws` or `meta`, [json] the rest of the line. */
+    data class Native(val kind: String, val json: String) : Inbound
+    data object Bad : Inbound
+    data object Unknown : Inbound
 }
 
 /** What the computer says it has for [Pad.UPDATE]. */

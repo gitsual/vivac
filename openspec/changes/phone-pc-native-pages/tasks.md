@@ -60,9 +60,9 @@ Chain strategy: pending
 - [x] Verify: `./gradlew testDebugUnitTest koverVerifyDebug`. Commit: `feat(launcher): native page slot and lazy VNC`. NOTE: pager order is now [pad][native][screen][camp] per the approved design (ids unchanged: pad -1, screen -2, native -3).
 
 ## Phase 4: S3a duplex reader
-- [ ] 4.1 RED `PcLinkTest` with a scripted `FakeConn`: an unsolicited `n` between pongs keeps the link; `u?` with APK bytes; `i` frame completes `pendingImages`; unknown lines ignored.
-- [ ] 4.2 GREEN `PcLink.kt`: reader and writer in a `coroutineScope`, `lastIn` > 3x keep-alive throws; `Pad.inbound()` classifier.
-- [ ] Verify: `./gradlew testDebugUnitTest koverVerify`. Commit: `refactor(launcher): duplex PcLink reader`. Lands before any `n` line.
+- [x] 4.1 RED `PcLinkTest` with a scripted `FakeConn`: an unsolicited `n` between pongs keeps the link; `u?` with APK bytes; `i` frame completes `pendingImages`; unknown lines ignored.
+- [x] 4.2 GREEN `PcLink.kt`: reader and writer in a `coroutineScope`, `lastIn` > 3x keep-alive throws; `Pad.inbound()` classifier.
+- [x] Verify: `./gradlew testDebugUnitTest koverVerifyDebug`. Commit: `refactor(launcher): duplex PcLink reader`. Lands before any `n` line.
 
 ## Phase 5: S3b PC native feed (main)
 - [ ] 5.1 RED `test_hypr_ipc.sh`: `closewindow`/`movetoworkspacesilent` are gated in Lua and bad addresses give rc 2. GREEN `linux/lib/hypr-ipc.sh`.

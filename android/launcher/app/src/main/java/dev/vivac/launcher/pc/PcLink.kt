@@ -5,6 +5,7 @@ import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.channels.BufferOverflow
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.currentCoroutineContext
@@ -12,7 +13,10 @@ import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.selects.onTimeout
 import kotlinx.coroutines.selects.select
+import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharedFlow
+import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.isActive
@@ -24,6 +28,8 @@ import java.io.IOException
 import java.net.InetSocketAddress
 import java.net.Socket
 import java.net.SocketTimeoutException
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.atomic.AtomicReference
 
 /** One open line to the computer. Blocking; a broken line throws [IOException]. */
 interface Conn {
@@ -56,7 +62,10 @@ class PcLink(
     private val dialer: Dialer,
     private val io: CoroutineDispatcher = Dispatchers.IO,
     private val backoff: Backoff = Backoff(),
+    /** How often the cable's line is pinged when nothing else is sent; any line coming in counts as a sign of life. */
     private val keepAliveMs: Long = 2000,
+    /** The same over the network, where every ping costs data. */
+    private val netKeepAliveMs: Long = 15_000,
     private val dialMs: Int = 800,
     /** How long an update may take, from asking to the last byte. */
     private val updateMs: Long = 60_000,
@@ -68,16 +77,10 @@ class PcLink(
 ) {
     private val live = MutableStateFlow<PcState>(PcState.Offline)
     val state: StateFlow<PcState> = live.asStateFlow()
-    /** Everything written to the computer goes through here and is written by [serve] alone, so nothing interleaves. */
+    /** Everything written to the computer goes through here and is written by the writer alone, so nothing interleaves. */
     private val outbox = Channel<Out>(Channel.UNLIMITED)
 
-    /** One order; with a [reply], [read] takes the computer's answer to it off the line (null: out of step). */
-    private class Out(
-        val line: String,
-        val bytes: ByteArray? = null,
-        val reply: CompletableDeferred<Fetch>? = null,
-        val read: (suspend (Conn) -> Fetch?)? = null,
-    )
+    private class Out(val line: String, val bytes: ByteArray? = null)
 
     /** Ends whatever wait the loop is in: the network changed, or the policy did. */
     private val wake = Channel<Unit>(Channel.CONFLATED)
@@ -85,9 +88,18 @@ class PcLink(
     @Volatile private var denied = false
     /** The switch was turned off, so the line says goodbye as it closes; a stop for any other reason stays silent. */
     @Volatile private var goodbye = false
+    /** Set when an answer was given up on: a late one would arrive out of step, so the line goes. */
+    @Volatile private var dropLine = false
 
-    /** The update request [serve] is answering now, failed if the line drops under it. */
-    @Volatile private var answering: CompletableDeferred<Fetch>? = null
+    /** The requests waiting for their answer; the reader completes them, a dropped line fails them. */
+    private val pendingUpdate = AtomicReference<CompletableDeferred<Fetch>?>(null)
+    private val pendingVersion = AtomicReference<CompletableDeferred<Fetch>?>(null)
+    private val pendingImages = ConcurrentHashMap<String, CompletableDeferred<ByteArray?>>()
+
+    private val news = MutableSharedFlow<String>(extraBufferCapacity = 64, onBufferOverflow = BufferOverflow.DROP_OLDEST)
+
+    /** What the computer sends about its workspaces, unasked: `snap {json}`, `ws {json}` or `meta {json}`. */
+    val nativeLines: SharedFlow<String> = news.asSharedFlow()
 
     /** Sends [line] to the computer; dropped while it is not there, never kept for later. */
     fun send(line: String) = post(Out(line))
@@ -103,23 +115,40 @@ class PcLink(
     }
 
     /**
-     * Asks the computer for the launcher build it holds ([Pad.UPDATE]), in order with every other order. The APK comes
-     * whole in memory (a few MB; simpler than a temp file and nothing else needs it on disk). [Fetch.Failed] when the
-     * computer is not there, the line drops, or the answer takes longer than [updateMs].
+     * Asks the computer for the launcher build it holds ([Pad.UPDATE]). The APK comes whole in memory (a few MB;
+     * simpler than a temp file and nothing else needs it on disk). [Fetch.Failed] when the computer is not there, the
+     * line drops, or the answer takes longer than [updateMs]; a late answer would be out of step, so the line goes.
      */
-    suspend fun fetchUpdate(): Fetch {
-        if (live.value !is PcState.Online) return Fetch.Failed
-        val reply = CompletableDeferred<Fetch>()
-        post(Out(Pad.UPDATE, reply = reply, read = ::receiveUpdate))
-        return withTimeoutOrNull(updateMs) { reply.await() } ?: Fetch.Failed
-    }
+    suspend fun fetchUpdate(): Fetch = ask(pendingUpdate, Pad.UPDATE, updateMs, Fetch.Failed) ?: Fetch.Failed
 
     /** Asks only which build the computer holds ([Pad.VERSION]): [Fetch.Version], [Fetch.None] or [Fetch.Failed]. */
-    suspend fun fetchVersion(): Fetch {
-        if (live.value !is PcState.Online) return Fetch.Failed
+    suspend fun fetchVersion(): Fetch = ask(pendingVersion, Pad.VERSION, versionMs, Fetch.Failed) ?: Fetch.Failed
+
+    /** A JPEG of one window ([Pad.imageRequest]), or null when the computer has none, is not there, or does not answer. */
+    suspend fun fetchImage(addr: String): ByteArray? {
+        if (live.value !is PcState.Online) return null
+        val reply = CompletableDeferred<ByteArray?>()
+        if (pendingImages.putIfAbsent(addr, reply) != null) return null
+        try {
+            post(Out(Pad.imageRequest(addr)))
+            if (live.value !is PcState.Online) return null
+            return withTimeoutOrNull(updateMs) { reply.await() } ?: run { dropLine = !reply.isCompleted; null }
+        } finally {
+            pendingImages.remove(addr, reply)
+        }
+    }
+
+    private suspend fun ask(slot: AtomicReference<CompletableDeferred<Fetch>?>, line: String, ms: Long, none: Fetch): Fetch? {
+        if (live.value !is PcState.Online) return none
         val reply = CompletableDeferred<Fetch>()
-        post(Out(Pad.VERSION, reply = reply, read = ::receiveVersion))
-        return withTimeoutOrNull(versionMs + updateMs) { reply.await() } ?: Fetch.Failed
+        if (!slot.compareAndSet(null, reply)) return none
+        try {
+            post(Out(line))
+            if (live.value !is PcState.Online) return none
+            return withTimeoutOrNull(ms) { reply.await() } ?: run { dropLine = true; none }
+        } finally {
+            slot.compareAndSet(reply, null)
+        }
     }
 
     /** The user switched the link off: the line, if there is one, says `L off` as it closes. Call before cancelling [run]. */
@@ -175,7 +204,7 @@ class PcLink(
                     backoff.reset()
                     live.value = online
                     try {
-                        serve(conn)
+                        serve(conn, if (online.route == Route.USB) keepAliveMs else netKeepAliveMs)
                     } catch (_: IOException) {
                     } finally {
                         if (goodbye) say(conn, Pad.link(false))
@@ -199,11 +228,12 @@ class PcLink(
         goodbye = false
     }
 
-    /** No answer is coming on a dropped line: whoever waits for an update hears so now, not at the timeout. */
+    /** No answer is coming on a dropped line: whoever waits for one hears so now, not at the timeout. */
     private fun failWaiting() {
-        answering?.complete(Fetch.Failed)
-        answering = null
-        while (true) (outbox.tryReceive().getOrNull() ?: break).reply?.complete(Fetch.Failed)
+        pendingUpdate.getAndSet(null)?.complete(Fetch.Failed)
+        pendingVersion.getAndSet(null)?.complete(Fetch.Failed)
+        for (addr in pendingImages.keys.toList()) pendingImages.remove(addr)?.complete(null)
+        while (outbox.tryReceive().isSuccess) Unit
     }
 
     /** A line to [target], or null when nobody is there; a refusal by Android itself is remembered in [denied]. */
@@ -230,22 +260,58 @@ class PcLink(
         return null
     }
 
+    /**
+     * One line, two halves: the reader takes in every line the computer sends, whenever it sends it, and the writer
+     * puts out the orders and a ping after [keepAliveMs] of its own silence. Anything coming in is a sign of life; a
+     * line silent for three keep-alives is dead. Any failure on either half ends the line.
+     */
     @OptIn(ExperimentalCoroutinesApi::class)
-    private suspend fun serve(conn: Conn) {
+    private suspend fun serve(conn: Conn, keepAliveMs: Long) {
+        dropLine = false
+        coroutineScope {
+            launch { read(conn, maxOf(3 * keepAliveMs, MIN_SILENCE_MS)) }
+            launch {
+                while (true) {
+                    // select, not a timeout around receive: that can lose an order that arrives just as the timeout fires.
+                    val out = select<Out?> { outbox.onReceive { it }; onTimeout(keepAliveMs) { null } }
+                    if (dropLine) throw IOException("an answer was given up on")
+                    if (out == null) { conn.writeLine(Pad.PING); continue }
+                    conn.writeLine(out.line)
+                    out.bytes?.let(conn::writeBytes)
+                }
+            }
+        }
+    }
+
+    private suspend fun read(conn: Conn, silenceMs: Long) {
+        var lastIn = System.nanoTime()
         while (true) {
-            // select, not a timeout around receive: that can lose an order that arrives just as the timeout fires.
-            val out = select<Out?> { outbox.onReceive { it }; onTimeout(keepAliveMs) { null } }
-            if (out == null) {
-                conn.writeLine(Pad.PING)
-                if (conn.readLine() != Pad.PONG) return
+            currentCoroutineContext().ensureActive()
+            if (dropLine) throw IOException("an answer was given up on")
+            val line = conn.readLine()
+            val now = System.nanoTime()
+            if (line == null) {
+                if ((now - lastIn) / 1_000_000 > silenceMs) throw IOException("the computer went quiet")
                 continue
             }
-            answering = out.reply
-            conn.writeLine(out.line)
-            out.bytes?.let(conn::writeBytes)
-            val reply = out.reply ?: continue
-            reply.complete(out.read?.invoke(conn) ?: return) // no sense or no answer: out of step, so the line goes
-            answering = null
+            lastIn = now
+            when (val m = Pad.inbound(line)) {
+                Inbound.Pong, Inbound.Unknown -> Unit
+                Inbound.Bad -> throw IOException("a line that makes no sense: $line")
+                is Inbound.Version -> pendingVersion.getAndSet(null)?.complete(m.fetch)
+                is Inbound.Update -> when (val offer = m.offer) {
+                    Offer.None -> pendingUpdate.getAndSet(null)?.complete(Fetch.None)
+                    Offer.Bad -> throw IOException("a garbled update header")
+                    // Nobody asked: its bytes would be read as lines, so the line goes.
+                    is Offer.Apk -> (pendingUpdate.getAndSet(null) ?: throw IOException("an update nobody asked for"))
+                        .complete(Fetch.Apk(offer.versionCode, conn.readBytes(offer.size)))
+                }
+                is Inbound.Image -> {
+                    val bytes = m.size?.let { conn.readBytes(it) } // read in any case: the line must stay in step
+                    pendingImages.remove(m.addr)?.complete(bytes)
+                }
+                is Inbound.Native -> news.tryEmit("${m.kind} ${m.json}")
+            }
         }
     }
 
@@ -264,17 +330,9 @@ class PcLink(
         return null
     }
 
-    /** Reads the answer to [Pad.VERSION]: one line. Null when none comes in time; a nonsense answer is [Fetch.Failed]. */
-    private suspend fun receiveVersion(conn: Conn): Fetch? {
-        val deadline = System.nanoTime() + versionMs * 1_000_000
-        while (System.nanoTime() < deadline) {
-            currentCoroutineContext().ensureActive()
-            return Pad.version(conn.readLine()) ?: continue
-        }
-        return null
-    }
-
-    private companion object { const val BYE_MS = 500L }
+    private companion object { const val BYE_MS = 500L
+        /** The least a line may be silent before it counts as dead: shorter keep-alives (tests) would flap on a busy machine. */
+        const val MIN_SILENCE_MS = 300L }
 }
 
 /**

@@ -28,7 +28,14 @@ class FakeConn(vararg answers: String, private val failWrites: Boolean = false) 
         if (line == Pad.PING && pongs) replies += Pad.PONG
         if (line == Pad.UPDATE) onUpdate?.let { replies.addAll(it) }
         if (line == Pad.VERSION) onVersion?.let { replies.add(it) }
+        if (line.startsWith("i? ")) onImage?.invoke(line.removePrefix("i? "))?.let { replies.addAll(it) }
     }
+
+    /** The computer speaking unasked: a line it was not asked for. */
+    fun push(line: String) { replies += line }
+
+    /** What it answers to a picture request for an address: these lines, then [apk]'s bytes for whoever reads them. */
+    @Volatile var onImage: ((String) -> List<String>)? = null
 
     /** What it answers to [Pad.VERSION]. */
     @Volatile var onVersion: String? = null
@@ -69,7 +76,7 @@ class PcLinkTest {
         io = Dispatchers.Default, backoff = backoff, keepAliveMs = 20, updateMs = updateMs, versionMs = versionMs, net = net, tsOnCell = { tsOnCell },
     )
 
-    private fun <T> running(link: PcLink, body: suspend () -> T): T = runBlocking {
+    private fun <T> running(link: PcLink, body: suspend kotlinx.coroutines.CoroutineScope.() -> T): T = runBlocking {
         val job = launch(Dispatchers.Default) { link.run() }
         try { withTimeout(5000) { body() } } finally { job.cancelAndJoin() }
     }
@@ -353,6 +360,133 @@ class PcLinkTest {
         val usb = FakeConn("OK arch", failWrites = true)
         assertEquals(Fetch.Failed, runBlocking { link { usb }.fetchUpdateOnce() })
         assertTrue(usb.closed)
+    }
+
+    @Test
+    fun `lines the computer sends unasked between pongs keep the link, and reach whoever listens`() {
+        val usb = FakeConn("OK arch")
+        val l = link { usb }
+        val heard = CopyOnWriteArrayList<String>()
+        running(l) {
+            val listener = launch(Dispatchers.Default) { l.nativeLines.collect { heard += it } }
+            l.state.first { it is PcState.Online }
+            kotlinx.coroutines.delay(30) // the listener is subscribed before the computer speaks
+            usb.push("n snap {\"set\":11}")
+            usb.push("zz unknown line")
+            usb.push("n ws {\"id\":12}")
+            while (usb.written.count { it == Pad.PING } < 3 || heard.size < 2) kotlinx.coroutines.delay(5)
+            assertTrue("still online", l.state.value is PcState.Online)
+            listener.cancel()
+        }
+        assertEquals(listOf("snap {\"set\":11}", "ws {\"id\":12}"), heard.toList())
+    }
+
+    @Test
+    fun `any line from the computer counts as alive, even with no pong`() {
+        val usb = FakeConn("OK arch").apply { pongs = false }
+        val l = link { usb }
+        running(l) {
+            l.state.first { it is PcState.Online }
+            repeat(60) { usb.push("n meta {}"); kotlinx.coroutines.delay(10) } // past three keep-alives, with no pong at all
+            assertTrue("online still", l.state.value is PcState.Online)
+            assertTrue(!usb.closed)
+        }
+    }
+
+    @Test
+    fun `an update comes back whole with news in between, and the link goes on`() {
+        val usb = FakeConn("OK arch").apply { onUpdate = listOf("n meta {}", "u 42 5", "n ws {}"); apk = byteArrayOf(1, 2, 3, 4, 5, 6) }
+        val l = link { usb }
+        val got = running(l) { l.state.first { it is PcState.Online }; l.fetchUpdate() }
+        got as Fetch.Apk
+        assertArrayEquals(byteArrayOf(1, 2, 3, 4, 5), got.apk)
+    }
+
+    @Test
+    fun `a picture is asked for by address and comes framed, or says there is none`() {
+        val usb = FakeConn("OK arch").apply {
+            apk = byteArrayOf(9, 8, 7)
+            onImage = { addr -> if (addr == "0xa1") listOf("i 0xa1 3") else listOf("i $addr none") }
+        }
+        val l = link { usb }
+        running(l) {
+            l.state.first { it is PcState.Online }
+            assertArrayEquals(byteArrayOf(9, 8, 7), l.fetchImage("0xa1"))
+            assertEquals(null, l.fetchImage("0xb2"))
+        }
+        assertTrue("i? 0xa1" in usb.written)
+    }
+
+    @Test
+    fun `a picture nobody waits for any more is read and dropped, and the line stays in step`() {
+        val usb = FakeConn("OK arch").apply { apk = byteArrayOf(1, 2) }
+        val l = link { usb }
+        running(l) {
+            l.state.first { it is PcState.Online }
+            usb.push("i 0xdead 2")
+            usb.push("n meta {}")
+            while (usb.rawReads.isEmpty()) kotlinx.coroutines.delay(5)
+            assertEquals(listOf(2), usb.rawReads.toList())
+            assertTrue(l.state.value is PcState.Online)
+        }
+    }
+
+    @Test
+    fun `no picture while offline, none when asked twice for the same window, and a hung-up line fails the wait`() {
+        assertEquals(null, runBlocking { link { null }.fetchImage("0xa1") })
+        val usb = FakeConn("OK arch", failWrites = true)
+        val l = link { if (usb.closed) null else usb }
+        assertEquals(null, running(l) { l.state.first { it is PcState.Online }; l.fetchImage("0xa1") })
+        val quiet = FakeConn("OK arch")
+        val q = link(updateMs = 100) { quiet }
+        running(q) {
+            q.state.first { it is PcState.Online }
+            val first = launch(Dispatchers.Default) { q.fetchImage("0xa1") }
+            kotlinx.coroutines.delay(20)
+            assertEquals(null, q.fetchImage("0xa1"))
+            first.cancel()
+        }
+    }
+
+    @Test
+    fun `a picture frame promising too much, or a nonsense one, breaks the line`() {
+        for (frame in listOf("i 0xa1 ${Pad.MAX_IMAGE + 1}", "i nonsense 3")) {
+            val usb = FakeConn("OK arch")
+            val l = link { if (usb.closed) null else usb }
+            running(l) {
+                l.state.first { it is PcState.Online }
+                usb.push(frame)
+                while (!usb.closed) kotlinx.coroutines.delay(5)
+            }
+        }
+    }
+
+    @Test
+    fun `an update nobody asked for breaks the line rather than leave raw bytes to be read as lines`() {
+        val usb = FakeConn("OK arch")
+        val l = link { if (usb.closed) null else usb }
+        running(l) {
+            l.state.first { it is PcState.Online }
+            usb.push("u 7 3")
+            while (!usb.closed) kotlinx.coroutines.delay(5)
+        }
+    }
+
+    @Test
+    fun `an answer that comes with nobody asking is ignored, and a second ask while one waits fails`() {
+        val usb = FakeConn("OK arch").apply { onVersion = null }
+        val l = link(updateMs = 200, versionMs = 200) { if (usb.closed) null else usb }
+        running(l) {
+            l.state.first { it is PcState.Online }
+            usb.push("uv 5")
+            usb.push("u none")
+            kotlinx.coroutines.delay(30)
+            assertTrue(l.state.value is PcState.Online)
+            val waiting = launch(Dispatchers.Default) { l.fetchVersion() }
+            kotlinx.coroutines.delay(30)
+            assertEquals(Fetch.Failed, l.fetchVersion())
+            waiting.cancel()
+        }
     }
 
     @Test
