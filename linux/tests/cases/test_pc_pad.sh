@@ -61,8 +61,19 @@ cat >"$sandbox/bin/aapt2" <<'FAKE'
 [[ -e "$sandbox_flag" ]] && printf "package: name='dev.vivac.launcher' versionCode='77' versionName='1.7'\n"
 exit 0
 FAKE
+cat >"$sandbox/bin/kitty-fake" <<'FAKE'
+#!/usr/bin/env bash
+# kitty @ --to unix:PATH get-text --extent screen: logs the call, prints the window's text
+# from $sandbox/kitty-text/<socket name> (absent: the window does not answer).
+printf 'kitty %s\n' "$*" >>"$CALLS"
+sock="${3#unix:}"
+src="$KITTY_TEXT/$(basename "$sock")"
+[[ -f "$src" ]] || exit 1
+cat "$src"
+FAKE
 chmod +x "$sandbox/bin"/*
-mkdir -p "$sandbox/apk"
+mkdir -p "$sandbox/apk" "$sandbox/kitty-text"
+export VIVAC_KITTY="$sandbox/bin/kitty-fake" KITTY_TEXT="$sandbox/kitty-text" VIVAC_PAD_TEXT_EVERY=0.3
 head -c 300001 /dev/urandom >"$sandbox/apk/app-release.apk"
 printf '{"version":3,"elements":[{"type":"SINGLE","versionCode":42,"versionName":"1.4"}]}\n' >"$sandbox/apk/output-metadata.json"
 export VIVAC_PAD_APK="$sandbox/apk/app-release.apk" sandbox_flag="$sandbox/aapt-on"
@@ -669,6 +680,72 @@ if s2count() != 0: fail("socket2 still open with no subscriber (%d)" % s2count()
 c = Pad(); c.send("n on"); c.wait(lambda l: l.startswith("n snap ")); c.close(); time.sleep(0.8)
 if s2count() != 0: fail("a dropped client left socket2 open (%d)" % s2count())
 a.close(); b.close()
+
+# 11. Terminal text: while subscribed, the visible text of the kitty windows (those with a kitty
+# socket in XDG_RUNTIME_DIR) of the workspace the phone says it shows, as one "n text" line with the
+# changed windows only; nothing for windows without a socket, nothing resent unchanged, never through a shell.
+def rows(*r):
+    put("clients.json", [{"address": a, "mapped": True, "workspace": {"id": w, "name": str(w)}, "class": c, "title": t, "pid": p} for a, w, c, t, p in r])
+def sock(name):
+    path = sb + "/run/" + name
+    s = socket.socket(socket.AF_UNIX); s.bind(path); return s
+def text(pid, body):
+    open(sb + "/kitty-text/kitty-%s" % pid, "w").write(body)
+def kcalls():
+    return [c for c in open(sb + "/calls").read().splitlines() if c.startswith("kitty ")]
+def texts(pad):
+    return [jn(l) for _, l in pad.lines if l.startswith("n text ")]
+rows(("0xa1", 11, "kitty", "one", 4242), ("0xa2", 13, "firefox", "two", 4243), ("0xa3", 12, "kitty", "three", 4244),
+     ("0xa4", 12, "kitty", "evil", 4245), ("0xa5", 12, "kitty", "dead", 4246), ("0xb1", 3, "kitty", "mine", 4247))
+put("monitors.json", [{"name": "HDMI-A-1", "activeWorkspace": {"id": 3}}, {"name": "VIVAC-PHONE", "activeWorkspace": {"id": 13}}])
+socks = [sock("kitty-4242"), sock("kitty-4244"), sock("kitty-4246"), sock("kitty-4247")]
+os.makedirs(sb + "/outside", exist_ok=True)
+socks.append(socket.socket(socket.AF_UNIX)); socks[-1].bind(sb + "/outside/evil.sock")
+os.symlink(sb + "/outside/evil.sock", sb + "/run/kitty-4245")
+body = "".join("\x1b[31mline %02d\x1b[0m %s\n\n" % (i, "x" * 90 if i == 20 else "") for i in range(30))
+text(4242, body)
+text(4244, "$ make\nbuilt ok\n")
+text(4247, "mine\n")
+open(sb + "/calls", "w").close()
+t = Pad(); t.send("n on")
+t.wait(lambda l: l.startswith("n snap "))
+t.pump(1.0)
+if t.n("text") or kcalls(): fail("text for a workspace without a kitty socket: %r %r" % (t.n("text"), kcalls()))
+t.send("n ws 11")
+tx = texts(t) or [jn(t.wait(lambda l: l.startswith("n text ")))]
+w = {x["a"]: x["l"] for x in tx[0]["t"]}
+if set(w) != {"0xa1"}: fail("text windows: %r" % list(w))
+if len(w["0xa1"]) != 14 or w["0xa1"][-1] != "line 29" or w["0xa1"][0] != "line 16": fail("last 14 non-empty lines: %r" % w["0xa1"])
+if any(len(x) > 60 or "\x1b" in x for x in w["0xa1"]): fail("a line too long or with ANSI: %r" % w["0xa1"])
+if len([l for _, l in t.lines if l.startswith("n text ")][0]) > 1600: fail("text line over the cap")
+if kcalls()[0] != "kitty @ --to unix:%s/run/kitty-4242 get-text --extent screen" % sb: fail("kitty call: %r" % kcalls()[0])
+# Unchanged: not sent again, though it is read again.
+t.pump(1.2)
+if len(t.n("text")) != 1: fail("unchanged text was resent: %d lines" % len(t.n("text")))
+if len(kcalls()) < 2: fail("the text is not read again while subscribed: %r" % kcalls())
+# Changed: sent again, this window only.
+text(4242, "new output\n")
+t.wait(lambda l: l.startswith("n text ") and "new output" in l)
+# Another workspace: its windows only, the pid that is not a socket in the run dir and the symlink out of it never called.
+open(sb + "/calls", "w").close()
+t.send("n ws 12")
+t.wait(lambda l: l.startswith("n text ") and "built ok" in l)
+t.pump(0.8)
+calls = kcalls()
+if any("4242" in c or "4245" in c or "4247" in c for c in calls): fail("kitty called for the wrong window: %r" % calls)
+if not any("kitty-4244" in c for c in calls): fail("no read of the shown workspace: %r" % calls)
+for bad in ("n ws 99", "n ws x", "n ws 0", "n ws -1", "n ws 12; touch /tmp/x", "n ws"):
+    t.send(bad)
+t.pump(0.6)
+mark = len(t.n("text"))
+text(4244, "$ make\nbuilt ok\nagain\n")
+t.wait(lambda l: l.startswith("n text ") and "again" in l)
+# Off: nothing more is read.
+t.send("n off"); time.sleep(0.8)
+open(sb + "/calls", "w").close(); time.sleep(0.9)
+if kcalls(): fail("kitty read with no subscriber: %r" % kcalls())
+t.close()
+for s in socks: s.close()
 print("native feed ok")
 PY
 
