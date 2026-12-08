@@ -1,0 +1,452 @@
+#!/usr/bin/env python3
+"""The phone as this computer's touchpad and keyboard (docs/bridge.md).
+
+  vivac-pc-pad serve   (vivac-pc-pad.service) the line server and the USB route
+  vivac-pc-pad token   print the pairing token, creating it if needed
+  vivac-pc-pad pair    send the pairing broadcast to every phone plugged in
+
+Protocol, UTF-8 lines ending in \\n. The client opens with
+"VIVAC-PAD 1 <token>"; the server answers "OK <hostname>" or "NO" and closes.
+Then: p (answers pong), m DX DY, w DX DY (hi-res wheel units, 120 = a notch),
+b left|right|middle 1|0, c left|right|middle, t TEXT (typed with wtype, so it
+does not depend on the keyboard layout), k ctrl+alt+tab (uinput keys).
+
+It listens on 127.0.0.1 (the phone reaches it through adb reverse over the USB
+cable) and on this computer's Tailscale address, never on 0.0.0.0.
+"""
+import fcntl
+import hmac
+import os
+import secrets
+import shlex
+import socket
+import struct
+import subprocess
+import sys
+import threading
+import time
+
+PORT = int(os.environ.get("VIVAC_PAD_PORT", "8223"))
+ADB = os.environ.get("ADB") or "adb"
+WTYPE = os.environ.get("WTYPE") or "wtype"
+SINK = os.environ.get("VIVAC_PAD_SINK")
+WATCH = float(os.environ.get("VIVAC_PAD_WATCH", "5"))
+TS_CHECK = float(os.environ.get("VIVAC_PAD_TS_CHECK", "30"))
+STATE = os.path.join(os.environ.get("XDG_STATE_HOME") or os.path.expanduser("~/.local/state"), "vivac", "pc-pad")
+CLAMP = 2000
+RECEIVER = "dev.vivac.launcher/.pc.PairReceiver"
+
+EV_SYN, EV_KEY, EV_REL = 0, 1, 2
+SYN_REPORT = 0
+REL = {"REL_X": 0, "REL_Y": 1, "REL_HWHEEL": 6, "REL_WHEEL": 8, "REL_WHEEL_HI_RES": 11, "REL_HWHEEL_HI_RES": 12}
+BUTTONS = {"left": "BTN_LEFT", "right": "BTN_RIGHT", "middle": "BTN_MIDDLE"}
+
+# linux/input-event-codes.h
+KEYS = {
+    "BTN_LEFT": 0x110, "BTN_RIGHT": 0x111, "BTN_MIDDLE": 0x112,
+    "KEY_ESC": 1, "KEY_BACKSPACE": 14, "KEY_TAB": 15, "KEY_ENTER": 28,
+    "KEY_LEFTCTRL": 29, "KEY_LEFTSHIFT": 42, "KEY_LEFTALT": 56, "KEY_SPACE": 57,
+    "KEY_SYSRQ": 99, "KEY_HOME": 102, "KEY_UP": 103, "KEY_PAGEUP": 104,
+    "KEY_LEFT": 105, "KEY_RIGHT": 106, "KEY_END": 107, "KEY_DOWN": 108,
+    "KEY_PAGEDOWN": 109, "KEY_DELETE": 111, "KEY_MUTE": 113, "KEY_VOLUMEDOWN": 114,
+    "KEY_VOLUMEUP": 115, "KEY_LEFTMETA": 125, "KEY_NEXTSONG": 163,
+    "KEY_PLAYPAUSE": 164, "KEY_PREVIOUSSONG": 165,
+    "KEY_F11": 87, "KEY_F12": 88,
+}
+for _i, _c in enumerate("1234567890"):
+    KEYS["KEY_" + _c] = 2 + _i
+for _i, _c in enumerate("QWERTYUIOP"):
+    KEYS["KEY_" + _c] = 16 + _i
+for _i, _c in enumerate("ASDFGHJKL"):
+    KEYS["KEY_" + _c] = 30 + _i
+for _i, _c in enumerate("ZXCVBNM"):
+    KEYS["KEY_" + _c] = 44 + _i
+for _i in range(10):
+    KEYS["KEY_F%d" % (_i + 1)] = 59 + _i
+
+MODIFIERS = {"ctrl": "KEY_LEFTCTRL", "shift": "KEY_LEFTSHIFT", "alt": "KEY_LEFTALT", "super": "KEY_LEFTMETA"}
+NAMES = {
+    "enter": "KEY_ENTER", "esc": "KEY_ESC", "tab": "KEY_TAB", "space": "KEY_SPACE",
+    "backspace": "KEY_BACKSPACE", "delete": "KEY_DELETE", "up": "KEY_UP", "down": "KEY_DOWN",
+    "left": "KEY_LEFT", "right": "KEY_RIGHT", "home": "KEY_HOME", "end": "KEY_END",
+    "pageup": "KEY_PAGEUP", "pagedown": "KEY_PAGEDOWN", "volumeup": "KEY_VOLUMEUP",
+    "volumedown": "KEY_VOLUMEDOWN", "mute": "KEY_MUTE", "playpause": "KEY_PLAYPAUSE",
+    "next": "KEY_NEXTSONG", "previous": "KEY_PREVIOUSSONG", "print": "KEY_SYSRQ",
+}
+NAMES.update({c: "KEY_" + c.upper() for c in "abcdefghijklmnopqrstuvwxyz0123456789"})
+NAMES.update({"f%d" % n: "KEY_F%d" % n for n in range(1, 13)})
+
+# x86_64 ioctl numbers.
+UI_SET_EVBIT, UI_SET_KEYBIT, UI_SET_RELBIT = 0x40045564, 0x40045565, 0x40045566
+UI_DEV_SETUP, UI_DEV_CREATE, UI_DEV_DESTROY = 0x405C5503, 0x5501, 0x5502
+
+_log_lock = threading.Lock()
+
+
+def log(msg):
+    with _log_lock:
+        print("vivac-pc-pad: " + msg, file=sys.stderr, flush=True)
+
+
+class Sink:
+    """Where input events go: a uinput device, or a text file for the tests."""
+
+    def __init__(self):
+        self.lock = threading.Lock()
+        self.fd = None
+        if not SINK:
+            self.fd = os.open("/dev/uinput", os.O_WRONLY | os.O_NONBLOCK)
+            fcntl.ioctl(self.fd, UI_SET_EVBIT, EV_KEY)
+            fcntl.ioctl(self.fd, UI_SET_EVBIT, EV_REL)
+            fcntl.ioctl(self.fd, UI_SET_EVBIT, EV_SYN)
+            for code in KEYS.values():
+                fcntl.ioctl(self.fd, UI_SET_KEYBIT, code)
+            for code in REL.values():
+                fcntl.ioctl(self.fd, UI_SET_RELBIT, code)
+            setup = struct.pack("@HHHH80sI", 0x06, 0x1209, 0x0001, 1, b"vivac-pc-pad", 0)
+            fcntl.ioctl(self.fd, UI_DEV_SETUP, setup)
+            fcntl.ioctl(self.fd, UI_DEV_CREATE)
+
+    def close(self):
+        if self.fd is not None:
+            try:
+                fcntl.ioctl(self.fd, UI_DEV_DESTROY)
+            finally:
+                os.close(self.fd)
+                self.fd = None
+
+    def emit(self, events):
+        """events: [(type, name, value)]; one SYN_REPORT closes the batch."""
+        with self.lock:
+            if SINK:
+                with open(SINK, "a", encoding="utf-8") as f:
+                    for etype, name, value in events:
+                        f.write("%s %s %d\n" % (etype, name, value))
+                    f.write("EV_SYN SYN_REPORT 0\n")
+                return
+            now = time.time()
+            sec, usec = int(now), int((now % 1) * 1e6)
+            blob = b""
+            for etype, name, value in events:
+                if etype == "EV_KEY":
+                    blob += struct.pack("@llHHi", sec, usec, EV_KEY, KEYS[name], value)
+                else:
+                    blob += struct.pack("@llHHi", sec, usec, EV_REL, REL[name], value)
+            blob += struct.pack("@llHHi", sec, usec, EV_SYN, SYN_REPORT, 0)
+            os.write(self.fd, blob)
+
+
+def key_events(combo):
+    """'alt+tab' -> [(name, ...)] press order, or None when a name is unknown."""
+    parts = [p for p in combo.lower().split("+") if p != ""]
+    if not parts:
+        return None
+    mods, keys = [], []
+    for p in parts:
+        if p in MODIFIERS:
+            mods.append(MODIFIERS[p])
+        elif p in NAMES:
+            keys.append(NAMES[p])
+        else:
+            return None
+    if len(keys) > 1:
+        return None
+    return mods, keys
+
+
+def wayland_env():
+    env = dict(os.environ)
+    run = env.get("XDG_RUNTIME_DIR") or "/run/user/%d" % os.getuid()
+    env.setdefault("XDG_RUNTIME_DIR", run)
+    if not env.get("WAYLAND_DISPLAY"):
+        try:
+            socks = sorted(n for n in os.listdir(run) if n.startswith("wayland-") and not n.endswith(".lock"))
+        except OSError:
+            socks = []
+        if socks:
+            env["WAYLAND_DISPLAY"] = socks[0]
+    return env
+
+
+def clamp(n):
+    return max(-CLAMP, min(CLAMP, n))
+
+
+class Client(threading.Thread):
+    def __init__(self, conn, addr, token, sink):
+        super().__init__(daemon=True)
+        self.conn, self.addr, self.token, self.sink = conn, addr, token, sink
+        self.held = set()
+        self.acc = {"x": 0, "y": 0}
+        self.warned = set()
+
+    def warn(self, word, line):
+        if word not in self.warned:
+            self.warned.add(word)
+            log("ignoring line %r from %s" % (line[:60], self.addr[0]))
+
+    def run(self):
+        try:
+            self.conn.settimeout(3)
+            rf = self.conn.makefile("rb")
+            first = rf.readline(512).decode("utf-8", "replace").rstrip("\r\n")
+            parts = first.split(" ")
+            ok = len(parts) == 3 and parts[0] == "VIVAC-PAD" and parts[1] == "1" and hmac.compare_digest(
+                parts[2].encode(), self.token.encode())
+            if not ok:
+                self.conn.sendall(b"NO\n")
+                return
+            self.conn.sendall(("OK %s\n" % socket.gethostname()).encode())
+            self.conn.settimeout(None)
+            self.conn.setsockopt(socket.SOL_SOCKET, socket.SO_KEEPALIVE, 1)
+            while True:
+                raw = rf.readline(8192)
+                if not raw:
+                    break
+                try:
+                    self.handle(raw.decode("utf-8", "replace").rstrip("\r\n"))
+                except Exception as e:  # one bad line never drops the pad
+                    log("line failed: %s" % e)
+        except (OSError, ValueError):
+            pass
+        finally:
+            self.release_held()
+            try:
+                self.conn.close()
+            except OSError:
+                pass
+
+    def release_held(self):
+        for name in sorted(self.held):
+            try:
+                self.sink.emit([("EV_KEY", name, 0)])
+            except OSError:
+                pass
+        self.held.clear()
+
+    def handle(self, line):
+        cmd, _, rest = line.partition(" ")
+        if cmd == "p" and not rest:
+            self.conn.sendall(b"pong\n")
+        elif cmd == "m":
+            dx, dy = self.ints(rest, line)
+            if dx is not None:
+                self.sink.emit([("EV_REL", "REL_X", clamp(dx)), ("EV_REL", "REL_Y", clamp(dy))])
+        elif cmd == "w":
+            dx, dy = self.ints(rest, line)
+            if dx is not None:
+                self.wheel(dx, dy)
+        elif cmd == "b":
+            f = rest.split(" ")
+            if len(f) == 2 and f[0] in BUTTONS and f[1] in ("0", "1"):
+                name = BUTTONS[f[0]]
+                (self.held.add if f[1] == "1" else self.held.discard)(name)
+                self.sink.emit([("EV_KEY", name, int(f[1]))])
+            else:
+                self.warn(cmd, line)
+        elif cmd == "c":
+            if rest in BUTTONS:
+                name = BUTTONS[rest]
+                self.sink.emit([("EV_KEY", name, 1)])
+                self.sink.emit([("EV_KEY", name, 0)])
+            else:
+                self.warn(cmd, line)
+        elif cmd == "t":
+            if rest:
+                self.type_text(rest)
+        elif cmd == "k":
+            self.combo(rest, line)
+        elif line:
+            self.warn(cmd, line)
+
+    def ints(self, rest, line):
+        f = rest.split(" ")
+        try:
+            if len(f) != 2:
+                raise ValueError
+            return int(f[0]), int(f[1])
+        except ValueError:
+            self.warn(line[:1], line)
+            return None, None
+
+    def wheel(self, dx, dy):
+        events = []
+        if dy:
+            events.append(("EV_REL", "REL_WHEEL_HI_RES", dy))
+            self.acc["y"] += dy
+            n = int(self.acc["y"] / 120)
+            self.acc["y"] -= n * 120
+            if n:
+                events.append(("EV_REL", "REL_WHEEL", n))
+        if dx:
+            events.append(("EV_REL", "REL_HWHEEL_HI_RES", dx))
+            self.acc["x"] += dx
+            n = int(self.acc["x"] / 120)
+            self.acc["x"] -= n * 120
+            if n:
+                events.append(("EV_REL", "REL_HWHEEL", n))
+        if events:
+            self.sink.emit(events)
+
+    def combo(self, text, line):
+        parsed = key_events(text)
+        if parsed is None:
+            self.warn("k", line)
+            return
+        mods, keys = parsed
+        for m in mods:
+            self.sink.emit([("EV_KEY", m, 1)])
+        for k in keys:
+            self.sink.emit([("EV_KEY", k, 1)])
+            self.sink.emit([("EV_KEY", k, 0)])
+        for m in reversed(mods):
+            self.sink.emit([("EV_KEY", m, 0)])
+
+    def type_text(self, text):
+        try:
+            subprocess.run([WTYPE, "--", text], env=wayland_env(), timeout=10,
+                           stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=False)
+        except (OSError, subprocess.SubprocessError) as e:
+            log("wtype failed: %s" % e)
+
+
+def tailscale_ip():
+    try:
+        out = subprocess.run(["tailscale", "ip", "-4"], capture_output=True, text=True, timeout=5).stdout
+    except (OSError, subprocess.SubprocessError):
+        return ""
+    ip = out.split("\n")[0].strip()
+    try:
+        socket.inet_aton(ip)
+        return ip if ip.count(".") == 3 else ""
+    except OSError:
+        return ""
+
+
+def read_token():
+    os.makedirs(STATE, mode=0o700, exist_ok=True)
+    os.chmod(STATE, 0o700)
+    path = os.path.join(STATE, "token")
+    if os.path.exists(path):
+        tok = open(path, encoding="ascii").read().strip()
+        if tok:
+            return tok
+    tok = secrets.token_hex(32)
+    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    with os.fdopen(fd, "w", encoding="ascii") as f:
+        f.write(tok + "\n")
+    os.chmod(path, 0o600)
+    return tok
+
+
+def adb(*args):
+    try:
+        r = subprocess.run([ADB, *args], capture_output=True, text=True, timeout=15)
+        return r.returncode, r.stdout
+    except (OSError, subprocess.SubprocessError) as e:
+        log("adb %s failed: %s" % (" ".join(args[:3]), e))
+        return 1, ""
+
+
+def phones():
+    _, out = adb("devices")
+    found = []
+    for line in out.splitlines()[1:]:
+        f = line.split()
+        if len(f) >= 2 and f[1] == "device" and all(c.isalnum() or c in "._:-" for c in f[0]):
+            found.append(f[0])
+    return found
+
+
+def pair_phone(serial, token):
+    cmd = ["-s", serial, "shell", "am", "broadcast", "-a", "dev.vivac.launcher.PC_PAIR", "-n", RECEIVER,
+           "--es", "token", token, "--es", "host", shlex.quote(socket.gethostname())]
+    ts = tailscale_ip()
+    if ts:
+        cmd += ["--es", "wifi", ts]
+    cmd += ["--ei", "port", str(PORT)]
+    code, _ = adb(*cmd)
+    return code == 0
+
+
+def watch_phones(token):
+    paired = set()
+    route = "tcp:%d tcp:%d" % (PORT, PORT)
+    while True:
+        for serial in phones():
+            _, listing = adb("-s", serial, "reverse", "--list")
+            if route not in listing:
+                adb("-s", serial, "reverse", "tcp:%d" % PORT, "tcp:%d" % PORT)
+            if serial not in paired:
+                if pair_phone(serial, token):
+                    paired.add(serial)
+        time.sleep(WATCH)
+
+
+def accept_loop(sock, token, sink):
+    while True:
+        try:
+            conn, addr = sock.accept()
+        except OSError:
+            return
+        Client(conn, addr, token, sink).start()
+
+
+def bind_one(addr, token, sink):
+    sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+    sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+    sock.bind((addr, PORT))
+    sock.listen(8)
+    threading.Thread(target=accept_loop, args=(sock, token, sink), daemon=True).start()
+    log("listening on %s:%d" % (addr, PORT))
+
+
+def serve():
+    token = read_token()
+    sink = Sink()
+    override = os.environ.get("VIVAC_PAD_BIND")
+    bound = set()
+    try:
+        if override:
+            for a in [x.strip() for x in override.split(",") if x.strip()]:
+                if a == "0.0.0.0":
+                    raise SystemExit("vivac-pc-pad: refusing to listen on 0.0.0.0")
+                bind_one(a, token, sink)
+        else:
+            bind_one("127.0.0.1", token, sink)
+        bound.add("127.0.0.1")
+        threading.Thread(target=watch_phones, args=(token,), daemon=True).start()
+        while True:
+            if not override:
+                ts = tailscale_ip()
+                if ts and ts not in bound:
+                    try:
+                        bind_one(ts, token, sink)
+                        bound.add(ts)
+                    except OSError as e:
+                        log("cannot listen on %s: %s" % (ts, e))
+            time.sleep(TS_CHECK)
+    finally:
+        sink.close()
+
+
+def main(argv):
+    cmd = argv[1] if len(argv) > 1 else ""
+    if cmd == "serve":
+        import signal
+        signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))
+        serve()
+    elif cmd == "token":
+        print(read_token())
+    elif cmd == "pair":
+        token = read_token()
+        for serial in phones():
+            print("%s: %s" % (serial, "paired" if pair_phone(serial, token) else "failed"))
+    else:
+        print("usage: vivac-pc-pad serve | token | pair", file=sys.stderr)
+        return 2
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv))

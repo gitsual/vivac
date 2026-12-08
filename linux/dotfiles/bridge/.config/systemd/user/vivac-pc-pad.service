@@ -1,0 +1,12 @@
+[Unit]
+Description=vivac: the phone as this computer's touchpad and keyboard (USB and Tailscale, port 8223)
+After=network-online.target graphical-session.target
+
+[Service]
+Type=simple
+ExecStart=%h/.local/bin/vivac-pc-pad serve
+Restart=on-failure
+RestartSec=5s
+
+[Install]
+WantedBy=default.target
