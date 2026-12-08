@@ -39,7 +39,8 @@ is read on every watch tick for every phone, so a switch flipped while the pad
 is not connected is still seen; a missing or unreadable file changes nothing.
 
 Native workspaces (the phone's own page for workspaces 11-20; docs/bridge.md):
-n on|off subscribes. Nothing is ever sent unasked: only after n on the PC sends
+n on|off subscribes; "n swap" runs vivac-phone-screen swap (the sets trade places; ignored
+with the link off) and the feed then sends a fresh snapshot of the new set. Nothing is ever sent unasked: only after n on the PC sends
 "n snap {json}" (the whole set of ten workspaces, their windows, the one shown
 and the one in focus) and then, as Hyprland's socket2 reports changes, "n ws
 {json}" (one workspace replaced) and "n meta {"shown":N,"focus":"0x.."}". At most
@@ -343,6 +344,10 @@ class Client(threading.Thread):
                 FEED.subscribe(self)
             elif rest == "off":
                 FEED.unsubscribe(self)
+            elif rest == "swap":
+                # The sets trade places; socket2 reports it and the feed sends the new set's snapshot.
+                if not link_is_off():
+                    run_phone_screen("swap")
             else:
                 self.warn(cmd, line)
         elif cmd == "a":

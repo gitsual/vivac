@@ -220,6 +220,11 @@ sleep 0.3
 grep -qxF 'phone-screen on' "$CALLS" || fail "s on: $(tr '\n' '|' <"$CALLS")"
 grep -qxF 'phone-screen off' "$CALLS" || fail "s off: $(tr '\n' '|' <"$CALLS")"
 
+# n swap: the phone asks for the two sets to trade places (phone-screen swap, in the background).
+client 'n swap' >/dev/null
+sleep 0.3
+grep -qxF 'phone-screen swap' "$CALLS" || fail "n swap: $(tr '\n' '|' <"$CALLS")"
+
 # v N + WAV: transcribed by the STT command, typed like t, temp file removed.
 python3 - "$port" "$tok" <<'PY'
 import socket, sys, time
@@ -356,6 +361,9 @@ client 'L off' >/dev/null
 sleep 0.6
 if rg -q '^phone-screen off$' "$CALLS"; then fail "a second L off ran phone-screen off again"; fi
 if rg -q "reverse tcp:|PC_PAIR|am broadcast" "$CALLS"; then fail "a pusher ran with the link off: $(tr '\n' '|' <"$CALLS")"; fi
+client 'n swap' >/dev/null
+sleep 0.3
+if rg -q '^phone-screen swap$' "$CALLS"; then fail "n swap ran with the link off"; fi
 [[ "$(relay "$tok")" == NO ]] || fail "the relay served a screen with the link off"
 "$tool" pair >/dev/null 2>&1 || true
 if rg -q "PC_PAIR" "$CALLS"; then fail "pair broadcast with the link off"; fi
