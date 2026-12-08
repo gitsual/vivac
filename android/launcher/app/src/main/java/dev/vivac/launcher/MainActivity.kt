@@ -52,6 +52,10 @@ class MainActivity : ComponentActivity() {
     /** The computer's screen over VNC (127.0.0.1:5900, adb reverse), kept while vivac is on screen. */
     private val screenSession by lazy { dev.vivac.launcher.pc.ScreenSession(screenDialer(this)) }
     private val pc by lazy { dev.vivac.launcher.pc.PcLink(dev.vivac.launcher.pc.PairReceiver.store(this), pcDialer) }
+    /** Installs the computer's newer build over vivac ("Actualizar desde el ordenador"). */
+    private val apkInstaller by lazy { dev.vivac.launcher.pc.PackageInstallerApk(this) }
+    /** vivac's own versionCode, as Android has it installed. */
+    private val ownVersion by lazy { packageManager.getPackageInfo(packageName, 0).longVersionCode }
     /** One voice note for the computer, recorded on the phone and sent as a WAV over the link. */
     private val voice by lazy { dev.vivac.launcher.pc.VoiceNote(dev.vivac.launcher.pc.AudioRecorder(), send = { pc.voice(it) }) }
 
@@ -79,7 +83,7 @@ class MainActivity : ComponentActivity() {
             val counts by Dots.liveCounts.collectAsState()
             CompositionLocalProvider(LocalDots provides dots, dev.vivac.launcher.apps.LocalCounts provides counts, dev.vivac.launcher.apps.LocalAppIcons provides icons) {
                 val connections by status.live.collectAsState()
-                facts?.let { LauncherApp(launcher, stamp, it, actions, views, drag, connections, pc, screenSession, voice) }
+                facts?.let { LauncherApp(launcher, stamp, it, actions, views, drag, connections, pc, screenSession, voice, installer = apkInstaller, ownVersion = ownVersion) }
             }
         }
     }

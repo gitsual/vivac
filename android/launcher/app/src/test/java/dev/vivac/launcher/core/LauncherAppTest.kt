@@ -24,6 +24,7 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.doubleClick
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.test.performMultiModalInput
 import androidx.compose.ui.test.pinch
@@ -805,6 +806,10 @@ class LauncherAppTest {
         compose.onNodeWithText("Número de avisos").performScrollTo().performClick()
         compose.onNodeWithText("Barra y avisos de vivac en todas las apps").performScrollTo().performClick()
         assertTrue(launcher.ownShade)
+        compose.onNodeWithText("Conexión con el ordenador").performScrollTo().performClick()
+        assertFalse(launcher.pcLinkEnabled)
+        compose.onNodeWithText("Conexión con el ordenador").performScrollTo().performClick()
+        assertTrue(launcher.pcLinkEnabled)
         compose.onAllNodesWithText("Buscar")[0].tap()
         compose.onAllNodesWithText("Nada")[1].tap()
         compose.onNodeWithText("Doble toque apaga la pantalla").performScrollTo().performClick()
@@ -1676,7 +1681,7 @@ class LauncherAppTest {
         assertEquals(Screen.CAMPAMENTO, launcher.screen)
         assertEquals(-1, launcher.page)
         // The phone's screen is asked for, and a voice note goes to the computer.
-        compose.onNode(androidx.compose.ui.test.isToggleable()).performClick()
+        compose.onNode(androidx.compose.ui.test.isToggleable() and androidx.compose.ui.test.hasText("Pantalla del móvil")).performClick()
         compose.waitUntil(3000) { "s on" in conn.written }
         compose.onNodeWithText("Grabar").performClick()
         compose.onNodeWithText("Enviar").performClick()
@@ -1735,5 +1740,81 @@ class LauncherAppTest {
         conn.server.hangUp()
         compose.waitUntil(5000) { !launcher.screenPage }
         assertEquals(0, launcher.page)
+    }
+
+    @Test
+    fun `switching the computer link off stops dialing both links and takes their pages away`() {
+        val pcDials = java.util.concurrent.atomic.AtomicInteger()
+        val screenDials = java.util.concurrent.atomic.AtomicInteger()
+        val conn = dev.vivac.launcher.pc.FakeConn("OK arch")
+        val link = dev.vivac.launcher.pc.PcLink(
+            object : dev.vivac.launcher.pc.PairingStore {
+                override fun load() = dev.vivac.launcher.pc.Pairing("t0k", "arch", null, 8223)
+                override fun save(p: dev.vivac.launcher.pc.Pairing) = Unit
+            },
+            { _, _, _ -> pcDials.incrementAndGet(); conn },
+            probeMs = 5, keepAliveMs = 50,
+        )
+        val rfb = dev.vivac.launcher.pc.FakeRfbConn()
+        rfb.server.feed(dev.vivac.launcher.pc.Wire.hello38(40, 20, "arch"))
+        val session = dev.vivac.launcher.pc.ScreenSession({ screenDials.incrementAndGet(); rfb }, kotlinx.coroutines.Dispatchers.Default, 10)
+        launcher = Launcher(FakeSource(listOf(termux, maps, settings)), store, actions, widgets).also { it.refresh() }
+        compose.setContent { LauncherApp(launcher, "mar 17 nov · 15:48", facts, actions, views, pc = link, screen = session) }
+        compose.waitUntil(5000) { launcher.pcPage && launcher.screenPage }
+        compose.runOnUiThread { launcher.showPage(-1) }
+        compose.waitForIdle()
+        compose.onNodeWithText("Conexión con el ordenador").assertIsDisplayed().performClick()
+        compose.waitUntil(5000) { !launcher.pcPage && !launcher.screenPage }
+        assertFalse(launcher.pcLinkEnabled)
+        assertEquals(0, launcher.page)
+        compose.waitUntil(5000) { conn.closed && rfb.closed }
+        val pcSoFar = pcDials.get()
+        val screenSoFar = screenDials.get()
+        Thread.sleep(300)
+        compose.waitForIdle()
+        assertEquals("no more dialing the touchpad", pcSoFar, pcDials.get())
+        assertEquals("no more dialing the screen", screenSoFar, screenDials.get())
+        assertTrue(link.state.value is dev.vivac.launcher.pc.PcState.Offline)
+        assertTrue(session.state.value is dev.vivac.launcher.pc.ScreenState.Offline)
+        compose.onNodeWithTag("pad").assertDoesNotExist()
+        // Back on, both come back.
+        compose.runOnUiThread { launcher.setPcLinkEnabled(true) }
+        // Polled with a deadline, not one fixed sleep: the dialers run on their own threads. waitForIdle (not
+        // waitUntil) so the paused main looper runs the restarted effects.
+        val deadline = System.nanoTime() + 5_000_000_000
+        val dialing = { pcDials.get() > pcSoFar && screenDials.get() > screenSoFar }
+        while (!dialing() && System.nanoTime() < deadline) { compose.waitForIdle(); Thread.sleep(10) }
+        assertTrue("dialing again once back on", dialing())
+    }
+
+    @Test
+    fun `the computer's newer build installs from settings and from its page, and offline the button waits`() {
+        val conn = dev.vivac.launcher.pc.FakeConn("OK arch").apply { onUpdate = listOf("u 99 3"); apk = byteArrayOf(7, 8, 9) }
+        var reachable = false
+        val link = dev.vivac.launcher.pc.PcLink(
+            object : dev.vivac.launcher.pc.PairingStore {
+                override fun load() = dev.vivac.launcher.pc.Pairing("t0k", "arch", null, 8223)
+                override fun save(p: dev.vivac.launcher.pc.Pairing) = Unit
+            },
+            { _, _, _ -> conn.takeIf { reachable } },
+            probeMs = 5, keepAliveMs = 50,
+        )
+        val installer = dev.vivac.launcher.pc.FakeInstaller()
+        launcher = Launcher(FakeSource(listOf(termux, maps, settings)), store, actions, widgets).also { it.refresh() }
+        compose.setContent { LauncherApp(launcher, "mar 17 nov · 15:48", facts, actions, views, pc = link, installer = installer, ownVersion = 5) }
+        compose.runOnUiThread { launcher.openSettings() }
+        compose.waitForIdle()
+        compose.onNodeWithText("Actualizar desde el ordenador").performScrollTo().assertIsNotEnabled()
+        reachable = true
+        compose.waitUntil(5000) { launcher.pcPage }
+        compose.onNodeWithText("Actualizar desde el ordenador").performScrollTo().assertIsEnabled().performClick()
+        compose.waitUntil(5000) { installer.installed.size == 1 }
+        assertTrue(installer.installed.single().contentEquals(byteArrayOf(7, 8, 9)))
+        assertTrue("say:Instalando la versión 99…" in actions.calls)
+        // The same from the computer's own page.
+        compose.runOnUiThread { launcher.back(); launcher.showPage(-1) }
+        compose.waitForIdle()
+        compose.onNodeWithText("Actualizar desde el ordenador").performClick()
+        compose.waitUntil(5000) { installer.installed.size == 2 }
     }
 }

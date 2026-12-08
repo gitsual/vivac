@@ -49,6 +49,16 @@ android {
     }
 }
 
+// Release builds number themselves: minutes since 2026-01-01 UTC, so every rebuild (committed or not) installs
+// over the last one and the phone can tell the computer's build is newer (it reads output-metadata.json). Fits an
+// Int for thousands of years. Debug keeps versionCode 1, so tests and their caches stay stable.
+androidComponents {
+    onVariants(selector().withBuildType("release")) { variant ->
+        val minutes = providers.provider { (System.currentTimeMillis() / 60_000 - 29_453_760L).toInt() }
+        variant.outputs.forEach { it.versionCode.set(minutes) }
+    }
+}
+
 kover {
     reports {
         filters {

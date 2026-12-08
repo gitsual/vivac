@@ -1,5 +1,6 @@
 package dev.vivac.launcher.core
 
+import kotlinx.coroutines.launch
 import android.content.Context
 import android.view.View
 import androidx.activity.compose.BackHandler
@@ -66,19 +67,27 @@ fun LauncherApp(
     voice: dev.vivac.launcher.pc.VoiceNote? = null,
     /** The microphone's permission; by default Android's, asked at runtime. */
     mic: dev.vivac.launcher.pc.MicPermission? = null,
+    /** Installs the computer's newer build over vivac; absent, no update from the computer. */
+    installer: dev.vivac.launcher.pc.ApkInstaller? = null,
+    /** vivac's own versionCode, compared with the computer's build. */
+    ownVersion: Long = 0,
 ) {
     val micPort = mic ?: dev.vivac.launcher.pc.rememberMicPermission()
     val voicePort = voice?.let { remember(it, micPort) { dev.vivac.launcher.pc.VoicePort(it, micPort, actions::say) } }
     val setScreen: (Boolean) -> Unit = { on -> pc?.screen(on) }
     val lifecycle = androidx.lifecycle.compose.LocalLifecycleOwner.current.lifecycle
-    if (pc != null) androidx.compose.runtime.LaunchedEffect(pc, lifecycle) {
-        lifecycle.repeatOnLifecycle(androidx.lifecycle.Lifecycle.State.STARTED) { pc.run() }
+    if (pc != null) androidx.compose.runtime.LaunchedEffect(pc, lifecycle, launcher.pcLinkEnabled) {
+        // Only while the link is switched on: switching it off cancels run(), which closes the socket.
+        if (launcher.pcLinkEnabled) lifecycle.repeatOnLifecycle(androidx.lifecycle.Lifecycle.State.STARTED) { pc.run() }
     }
     val pcState = pc?.state?.collectAsState()?.value
     val pcOnline = pcState as? dev.vivac.launcher.pc.PcState.Online
+    val updateScope = androidx.compose.runtime.rememberCoroutineScope()
+    val pcUpdate = if (pc != null && installer != null) remember(pc, installer, ownVersion) { dev.vivac.launcher.pc.PcUpdate(ownVersion, pc::fetchUpdate, installer, actions::say) } else null
+    val updateFromPc: (() -> Unit)? = pcUpdate?.let { u -> { updateScope.launch { u.run() } } }
     androidx.compose.runtime.LaunchedEffect(pcOnline != null) { launcher.pcAvailable(pcOnline != null) }
-    if (screen != null) androidx.compose.runtime.LaunchedEffect(screen, lifecycle) {
-        lifecycle.repeatOnLifecycle(androidx.lifecycle.Lifecycle.State.STARTED) { screen.run() }
+    if (screen != null) androidx.compose.runtime.LaunchedEffect(screen, lifecycle, launcher.pcLinkEnabled) {
+        if (launcher.pcLinkEnabled) lifecycle.repeatOnLifecycle(androidx.lifecycle.Lifecycle.State.STARTED) { screen.run() }
     }
     val screenOnline = screen?.state?.collectAsState()?.value is dev.vivac.launcher.pc.ScreenState.Online
     androidx.compose.runtime.LaunchedEffect(screenOnline) { launcher.screenAvailable(screenOnline) }
@@ -160,8 +169,8 @@ fun LauncherApp(
             veil = launcher.veil.alpha,
             onTwoFinger = launcher::onTwoFinger,
             stackOf = launcher::stackOf,
-            screen = screen?.takeIf { screenOnline }?.let { s -> { m -> dev.vivac.launcher.pc.ScreenPage(s, m, voicePort, setScreen) } },
-            pad = pcOnline?.let { online -> { m -> dev.vivac.launcher.pc.PadScreen(online, { line -> pc?.send(line) }, { launcher.showPage(0) }, m, voicePort, screenOnline, setScreen) } },
+            screen = screen?.takeIf { screenOnline }?.let { s -> { m -> dev.vivac.launcher.pc.ScreenPage(s, m, voicePort, setScreen, launcher::setPcLinkEnabled) } },
+            pad = pcOnline?.let { online -> { m -> dev.vivac.launcher.pc.PadScreen(online, { line -> pc?.send(line) }, { launcher.showPage(0) }, m, voicePort, screenOnline, setScreen, launcher::setPcLinkEnabled, updateFromPc, pcUpdate?.busy == true) } },
             onStack = launcher::stackOn,
             onUnstack = launcher::unstack,
             onRemoveWidget = launcher::removeWidget,
@@ -233,7 +242,7 @@ fun LauncherApp(
                 SettingsState(
                     locked = launcher.locked, wallpaper = launcher.showWallpaper, labels = launcher.labels, tintWidgets = launcher.tintWidgets, columns = launcher.columns,
                     dotsAllowed = dotsAllowed, counts = launcher.showCounts, swipeUp = launcher.swipeUp, swipeDown = launcher.swipeDown,
-                    doubleTapLock = launcher.doubleTapLock, ownShade = launcher.ownShade, isHome = actions.isHome(),
+                    doubleTapLock = launcher.doubleTapLock, ownShade = launcher.ownShade, pcLink = launcher.pcLinkEnabled, pcOnline = pcOnline != null && updateFromPc != null, updating = pcUpdate?.busy == true, isHome = actions.isHome(),
                     iconStyle = launcher.iconStyle, iconPack = launcher.iconPack, packs = actions.iconPacks(),
                     contacts = launcher.searchContacts, calendar = launcher.searchCalendar, files = launcher.searchFiles, protectHidden = launcher.protectHidden, veil = launcher.veil, blurSheets = launcher.blurSheets, blurWallpaper = launcher.blurWallpaper, twoFinger = launcher.twoFinger, camps = launcher.camps, currentCamp = launcher.currentCamp,
                     apps = launcher.visibleApps(), swipeUpApp = launcher.swipeUpApp, swipeDownApp = launcher.swipeDownApp,
@@ -243,7 +252,7 @@ fun LauncherApp(
                     paintLock = launcher::paintLockScreen, restoreLock = launcher::restoreLockScreen, toggleProtectHidden = launcher::toggleProtectHidden, toggleFiles = launcher::toggleFiles, chooseVeil = launcher::chooseVeil, useLockAdmin = launcher::useLockAdmin, toggleBlurSheets = launcher::toggleBlurSheets, toggleBlurWallpaper = launcher::toggleBlurWallpaper, saveCamp = launcher::saveCamp, importLayout = launcher::askImport, chooseTwoFinger = launcher::chooseTwoFinger, switchCamp = launcher::switchCamp, deleteCamp = launcher::deleteCamp,
                     toggleLabels = launcher::toggleLabels, toggleTintWidgets = launcher::toggleTintWidgets, setColumns = launcher::chooseColumns, allowDots = launcher::allowDots,
                     toggleCounts = launcher::toggleCounts, setSwipeUp = launcher::chooseSwipeUp, setSwipeDown = launcher::chooseSwipeDown,
-                    toggleDoubleTap = launcher::toggleDoubleTapLock, toggleOwnShade = launcher::toggleOwnShade, backUp = launcher::backUp, restore = launcher::askRestore,
+                    toggleDoubleTap = launcher::toggleDoubleTapLock, toggleOwnShade = launcher::toggleOwnShade, togglePcLink = { launcher.setPcLinkEnabled(!launcher.pcLinkEnabled) }, updateFromPc = { updateFromPc?.invoke() }, backUp = launcher::backUp, restore = launcher::askRestore,
                     becomeHome = launcher::becomeHome, close = { launcher.back() },
                     chooseIcons = launcher::chooseIcons, chooseIconPack = launcher::chooseIconPack,
                     toggleContacts = launcher::toggleContacts, toggleCalendar = launcher::toggleCalendar,

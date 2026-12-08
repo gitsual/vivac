@@ -25,6 +25,31 @@ object Pad {
     /** The computer's name when it took the key, null when it did not answer or refused. */
     fun accepted(reply: String?): String? =
         reply?.takeIf { it.startsWith("OK") }?.removePrefix("OK")?.trim()?.ifEmpty { "ordenador" }
+
+    /** Asks the computer for the launcher build it holds; it answers with an [offer] line (and the APK after it). */
+    const val UPDATE = "u?"
+    /** The biggest APK taken from the computer (the launcher is a few MB). */
+    const val MAX_APK = 256 * 1024 * 1024
+
+    /**
+     * The computer's answer to [UPDATE]: `u none`, or `u <versionCode> <bytes>` with exactly that many bytes after the
+     * line. Null for a line that is not an answer (a late `pong`); [Offer.Bad] for an answer that makes no sense.
+     */
+    fun offer(line: String?): Offer? {
+        if (line == null || (line != "u" && !line.startsWith("u "))) return null
+        val parts = line.split(' ')
+        if (parts.size == 2 && parts[1] == "none") return Offer.None
+        val code = parts.getOrNull(1)?.toLongOrNull()
+        val size = parts.getOrNull(2)?.toIntOrNull()
+        return if (parts.size == 3 && code != null && code >= 0 && size != null && size in 1..MAX_APK) Offer.Apk(code, size) else Offer.Bad
+    }
+}
+
+/** What the computer says it has for [Pad.UPDATE]. */
+sealed interface Offer {
+    data object None : Offer
+    data class Apk(val versionCode: Long, val size: Int) : Offer
+    data object Bad : Offer
 }
 
 enum class Button(val wire: String) { LEFT("left"), RIGHT("right"), MIDDLE("middle") }

@@ -58,6 +58,12 @@ data class SettingsState(
     val swipeDown: Gesture,
     val doubleTapLock: Boolean,
     val ownShade: Boolean = false,
+    /** Whether vivac talks to the computer (touchpad and screen pages). */
+    val pcLink: Boolean = true,
+    /** Whether the computer answers now: updating from it needs it. */
+    val pcOnline: Boolean = false,
+    /** An update from the computer is downloading now. */
+    val updating: Boolean = false,
     val isHome: Boolean,
     val iconStyle: IconStyle = IconStyle.GLYPHS,
     val iconPack: String? = null,
@@ -105,6 +111,8 @@ class SettingsActions(
     val setSwipeDown: (Gesture, String?) -> Unit = { _, _ -> },
     val toggleDoubleTap: () -> Unit = {},
     val toggleOwnShade: () -> Unit = {},
+    val togglePcLink: () -> Unit = {},
+    val updateFromPc: () -> Unit = {},
     val backUp: () -> Unit = {},
     val restore: () -> Unit = {},
     val becomeHome: () -> Unit = {},
@@ -183,6 +191,10 @@ fun SettingsScreen(state: SettingsState, act: SettingsActions) {
             if (!state.dotsAllowed) Action("Activar los puntos de aviso", act.allowDots)
             Toggle("Número de avisos", "En vez del punto, cuántos tiene cada app.", state.counts, act.toggleCounts)
             Toggle("Barra y avisos de vivac en todas las apps", "La barra de vivac tapa la de Android y, al bajar la cortina, se abre Avisos. Usa el servicio de accesibilidad de vivac, que no lee nada.", state.ownShade, act.toggleOwnShade)
+
+            Section("ORDENADOR")
+            Toggle("Conexión con el ordenador", "El touchpad y la pantalla del ordenador, a la izquierda del campamento. Apagada, vivac no lo busca.", state.pcLink, act.togglePcLink)
+            dev.vivac.launcher.pc.UpdateButton(state.updating, state.pcOnline, act.updateFromPc, Modifier.fillMaxWidth())
 
             Section("GESTOS")
             GestureRow("Deslizar hacia arriba", state.swipeUp, state.swipeUpApp, state.apps, act.setSwipeUp)

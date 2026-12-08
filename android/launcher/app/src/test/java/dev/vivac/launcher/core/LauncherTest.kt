@@ -1498,4 +1498,23 @@ class LauncherTest {
         l.screenAvailable(false)
         assertEquals("a ladera is not touched when the screen goes", 1, l.page)
     }
+
+    @Test
+    fun `the computer link is on until switched off, stays off across restarts, and its pages go with it`() {
+        val l = launcher()
+        assertTrue(l.pcLinkEnabled)
+        l.pcAvailable(true)
+        l.screenAvailable(true)
+        l.showPage(Launcher.SCREEN_PAGE)
+        l.setPcLinkEnabled(false)
+        assertFalse(l.pcLinkEnabled)
+        assertFalse(l.pcPage)
+        assertFalse(l.screenPage)
+        assertEquals(0, l.page)
+        l.pcAvailable(true)
+        assertFalse("off, a late answer brings no page back", l.pcPage)
+        assertFalse(launcher().pcLinkEnabled)
+        l.setPcLinkEnabled(true)
+        assertTrue(launcher().pcLinkEnabled)
+    }
 }

@@ -116,7 +116,15 @@ fun VoiceBar(port: VoicePort, modifier: Modifier = Modifier) {
 
 /** "Pantalla del móvil": the phone as the computer's extra screen, on or off. The whole row is the toggle. */
 @Composable
-fun ScreenToggle(on: Boolean, onChange: (Boolean) -> Unit, modifier: Modifier = Modifier) {
+fun ScreenToggle(on: Boolean, onChange: (Boolean) -> Unit, modifier: Modifier = Modifier) = PcToggle("Pantalla del móvil", on, onChange, modifier)
+
+/** "Conexión con el ordenador": the whole link to the computer (touchpad and screen), on or off. */
+@Composable
+fun LinkToggle(on: Boolean, onChange: (Boolean) -> Unit, modifier: Modifier = Modifier) = PcToggle("Conexión con el ordenador", on, onChange, modifier)
+
+/** A big switch row for the computer's pages; the whole row is the toggle. */
+@Composable
+fun PcToggle(label: String, on: Boolean, onChange: (Boolean) -> Unit, modifier: Modifier = Modifier) {
     Row(
         modifier
             .heightIn(min = PC_TOUCH)
@@ -126,7 +134,7 @@ fun ScreenToggle(on: Boolean, onChange: (Boolean) -> Unit, modifier: Modifier = 
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(10.dp),
     ) {
-        Text("Pantalla del móvil", style = Type.label)
+        Text(label, style = Type.label)
         Switch(on, onCheckedChange = null)
     }
 }

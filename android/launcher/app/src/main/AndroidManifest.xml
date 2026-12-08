@@ -18,6 +18,8 @@
     <uses-permission android:name="android.permission.WRITE_SETTINGS" tools:ignore="ProtectedPermissions" />
     <!-- "Desinstalar" opens the system confirmation; Android requires this to send ACTION_DELETE. -->
     <uses-permission android:name="android.permission.REQUEST_DELETE_PACKAGES" />
+    <!-- "Actualizar desde el ordenador": vivac installs the computer's newer build over itself. -->
+    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
 
     <!-- Optional, asked only when you turn on contact or calendar search in vivac's settings. -->
     <uses-permission android:name="android.permission.READ_CONTACTS" />
@@ -134,5 +136,9 @@
                 <action android:name="dev.vivac.launcher.PC_PAIR" />
             </intent-filter>
         </receiver>
+        <!-- Android's verdict on an update from the computer (PackageInstaller's PendingIntent); only Android sends it. -->
+        <receiver
+            android:name=".pc.UpdateReceiver"
+            android:exported="false" />
     </application>
 </manifest>

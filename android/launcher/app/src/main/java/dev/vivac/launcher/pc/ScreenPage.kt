@@ -78,6 +78,8 @@ fun ScreenPage(
     voice: VoicePort? = null,
     /** Turns the phone's screen on or off; off, the session drops and this page goes away. */
     setScreen: (Boolean) -> Unit = {},
+    /** Switches the whole computer link off (or on); null hides the switch. */
+    setLink: ((Boolean) -> Unit)? = null,
 ) {
     val state by session.state.collectAsState()
     val tick by session.frames.collectAsState()
@@ -155,6 +157,7 @@ fun ScreenPage(
                 modifier = Modifier.background(Ink.deep.copy(alpha = 0.7f), RoundedCornerShape(8.dp)).border(1.dp, Ink.ok, RoundedCornerShape(8.dp)).padding(horizontal = 8.dp, vertical = 2.dp),
             )
             ScreenToggle(true, setScreen)
+            setLink?.let { LinkToggle(true, it) }
         }
         Column(
             Modifier.align(Alignment.BottomEnd).padding(horizontal = SCREEN_EDGE, vertical = 8.dp),

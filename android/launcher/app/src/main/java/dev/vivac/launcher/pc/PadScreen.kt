@@ -49,6 +49,12 @@ fun PadScreen(
     /** Whether the phone is the computer's extra screen now (its screen session is online). */
     screenOn: Boolean = false,
     setScreen: (Boolean) -> Unit = {},
+    /** Switches the whole computer link off (or on); null hides the switch. */
+    setLink: ((Boolean) -> Unit)? = null,
+    /** Fetches and installs the computer's launcher build; null hides the button. */
+    update: (() -> Unit)? = null,
+    /** An update is downloading now. */
+    updating: Boolean = false,
 ) {
     val out by rememberUpdatedState(send)
     // Optimistic: the toggle shows what was asked until the session catches up, or for SCREEN_WAIT_MS at most.
@@ -66,6 +72,8 @@ fun PadScreen(
             TextButton(onClick = onLeave, modifier = Modifier.heightIn(min = PC_TOUCH)) { Text("Campamento", style = Type.label.copy(color = Ink.accentText)) }
         }
         ScreenToggle(wanted ?: screenOn, { wanted = it; setScreen(it) }, Modifier.fillMaxWidth())
+        setLink?.let { LinkToggle(true, it, Modifier.fillMaxWidth()) }
+        update?.let { UpdateButton(updating, enabled = true, onClick = it, modifier = Modifier.fillMaxWidth()) }
         val slop = with(androidx.compose.ui.platform.LocalDensity.current) { 8.dp.toPx() }
         val gestures = remember(slop) { PadGestures({ out(it) }, slop) }
         Box(

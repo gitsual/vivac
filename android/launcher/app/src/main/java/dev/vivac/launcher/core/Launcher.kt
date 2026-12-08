@@ -176,9 +176,20 @@ class Launcher(
     /** Whether the computer answers, so its page waits left of the camp. */
     var pcPage by mutableStateOf(false); private set
 
+    /** Whether vivac talks to the computer at all (touchpad and screen); on until you switch it off. */
+    val pcLinkEnabled: Boolean get() = linkOn
+    private var linkOn by mutableStateOf(store.get(KEY_PC_LINK) != "0")
+
+    /** Switches the whole computer link; off, both of its pages go and the camp shows. */
+    fun setPcLinkEnabled(on: Boolean) {
+        linkOn = on
+        store.put(mapOf(KEY_PC_LINK to if (on) "1" else "0"))
+        if (!on) { pcAvailable(false); screenAvailable(false) }
+    }
+
     /** The computer came or went; gone, its page goes too and the camp shows. */
     fun pcAvailable(on: Boolean) {
-        pcPage = on
+        pcPage = on && pcLinkEnabled
         if (!on && page == -1) page = 0
     }
 
@@ -187,7 +198,7 @@ class Launcher(
 
     /** The computer's screen came or went; gone while in view, the camp shows. */
     fun screenAvailable(on: Boolean) {
-        screenPage = on
+        screenPage = on && pcLinkEnabled
         if (!on && page == SCREEN_PAGE) page = 0
     }
     /** The widget whose card is open (after a long press on it). */
@@ -1310,6 +1321,7 @@ class Launcher(
         const val KEY_LOCKED = "locked"
         const val KEY_DOUBLE_TAP = "doubleTapLock"
         const val KEY_OWN_SHADE = "ownShade"
+        const val KEY_PC_LINK = "pcLink"
         const val KEY_WALLPAPER = "wallpaper"
         const val KEY_VEIL = "veil"
         const val KEY_BLUR_SHEETS = "blurSheets"

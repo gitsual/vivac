@@ -26,6 +26,18 @@ class FakeConn(vararg answers: String, private val failWrites: Boolean = false) 
         if (failWrites && written.isNotEmpty()) throw IOException("cable out")
         written += line
         if (line == Pad.PING && pongs) replies += Pad.PONG
+        if (line == Pad.UPDATE) onUpdate?.let { replies.addAll(it) }
+    }
+
+    /** What it answers to [Pad.UPDATE]: these lines, then [apk]'s bytes for whoever reads them. */
+    @Volatile var onUpdate: List<String>? = null
+    @Volatile var apk = ByteArray(0)
+    val rawReads = CopyOnWriteArrayList<Int>()
+
+    override fun readBytes(n: Int): ByteArray {
+        rawReads += n
+        if (n > apk.size) throw IOException("hung up mid-file")
+        return apk.copyOf(n)
     }
 
     val blobs = CopyOnWriteArrayList<ByteArray>()
@@ -39,13 +51,13 @@ class PcLinkTest {
     private val pairing = Pairing(token = "t0k", host = "arch", wifi = "100.1.2.3", port = 8223)
     private val dials = CopyOnWriteArrayList<String>()
 
-    private fun link(paired: Pairing? = pairing, answer: (String) -> Conn?) = PcLink(
+    private fun link(paired: Pairing? = pairing, updateMs: Long = 5000, answer: (String) -> Conn?) = PcLink(
         object : PairingStore {
             override fun load() = paired
             override fun save(p: Pairing) = Unit
         },
         { host, port, _ -> dials += "$host:$port"; answer(host) },
-        io = Dispatchers.Default, probeMs = 5, keepAliveMs = 20,
+        io = Dispatchers.Default, probeMs = 5, keepAliveMs = 20, updateMs = updateMs,
     )
 
     private fun <T> running(link: PcLink, body: suspend () -> T): T = runBlocking {
@@ -168,6 +180,112 @@ class PcLinkTest {
             c.writeLine("v 3"); c.writeBytes(byteArrayOf(1, 2, 3))
             assertArrayEquals("v 3\n".toByteArray() + byteArrayOf(1, 2, 3), got.get(2, TimeUnit.SECONDS))
             c.close(); peer.join(2000)
+        }
+    }
+
+    @Test
+    fun `asked for an update, the header then exactly its bytes come back, and the link goes on in step`() {
+        val usb = FakeConn("OK arch").apply { onUpdate = listOf(Pad.PONG, "u 42 5"); apk = byteArrayOf(1, 2, 3, 4, 5, 6) }
+        val l = link { usb }
+        val got = running(l) {
+            l.state.first { it is PcState.Online }
+            val f = l.fetchUpdate()
+            l.send("c left")
+            while (usb.written.lastIndexOf(Pad.PING) < usb.written.indexOf("c left")) kotlinx.coroutines.delay(5)
+            assertTrue("still online after the file", l.state.value is PcState.Online)
+            f
+        }
+        assertTrue(got is Fetch.Apk); got as Fetch.Apk
+        assertEquals(42L, got.versionCode)
+        assertArrayEquals(byteArrayOf(1, 2, 3, 4, 5), got.apk)
+        assertEquals(listOf(5), usb.rawReads)
+        assertEquals(listOf(Pad.UPDATE, "c left"), usb.written.drop(1).filter { it != Pad.PING })
+    }
+
+    @Test
+    fun `a computer without a version says so`() {
+        val usb = FakeConn("OK arch").apply { onUpdate = listOf("u none") }
+        val l = link { usb }
+        assertEquals(Fetch.None, running(l) { l.state.first { it is PcState.Online }; l.fetchUpdate() })
+        assertTrue(usb.rawReads.isEmpty())
+    }
+
+    @Test
+    fun `offline, there is nobody to ask`() = runBlocking {
+        assertEquals(Fetch.Failed, link { null }.fetchUpdate())
+    }
+
+    @Test
+    fun `silence, a garbled header or a file cut short fail, and drop the line`() {
+        for (answer in listOf(emptyList(), listOf("u x 5"), listOf("u 42 0"), listOf("u 42 9"))) {
+            val usb = FakeConn("OK arch").apply { onUpdate = answer; apk = byteArrayOf(1, 2) }
+            val l = link(updateMs = 300) { if (usb.closed) null else usb }
+            assertEquals("$answer", Fetch.Failed, running(l) { l.state.first { it is PcState.Online }; l.fetchUpdate() })
+            assertTrue("$answer drops the line", usb.closed)
+        }
+    }
+
+    @Test
+    fun `an update asked for as the line drops fails at once`() {
+        val usb = FakeConn("OK arch", failWrites = true)
+        val l = link(updateMs = 60_000) { if (usb.closed) null else usb }
+        val started = System.nanoTime()
+        assertEquals(Fetch.Failed, running(l) { l.state.first { it is PcState.Online }; l.fetchUpdate() })
+        assertTrue("not left waiting for the timeout", System.nanoTime() - started < 4_000_000_000)
+    }
+
+    @Test
+    fun `the update header parses only its two forms`() {
+        assertEquals(Offer.None, Pad.offer("u none"))
+        assertEquals(Offer.Apk(7, 3), Pad.offer("u 7 3"))
+        assertEquals(null, Pad.offer(Pad.PONG))
+        assertEquals(null, Pad.offer(null))
+        for (bad in listOf("u", "u 7", "u x 3", "u 7 x", "u -1 3", "u 7 -3", "u 7 0", "u 7 ${Pad.MAX_APK + 1}", "u 7 3 4")) {
+            assertEquals(bad, Offer.Bad, Pad.offer(bad))
+        }
+    }
+
+    @Test
+    fun `a real socket keeps lines and raw bytes in step, and a line split by a pause is not lost`() {
+        java.net.ServerSocket(0, 1, java.net.InetAddress.getLoopbackAddress()).use { server ->
+            val peer = Thread {
+                server.accept().use { s ->
+                    val o = s.getOutputStream()
+                    o.write("u 7 3\n".toByteArray() + byteArrayOf(10, 0, -1) + "pong\npo".toByteArray()); o.flush()
+                    Thread.sleep(400)
+                    o.write("ng\n".toByteArray() + byteArrayOf(9)); o.flush()
+                    Thread.sleep(400)
+                    o.write(byteArrayOf(8)); o.flush()
+                    s.getInputStream().read() // until the phone hangs up
+                }
+            }.apply { start() }
+            val c = SocketDialer(readMs = 150).dial("127.0.0.1", server.localPort, 500)!!
+            assertEquals("u 7 3", c.readLine())
+            assertArrayEquals(byteArrayOf(10, 0, -1), c.readBytes(3))
+            assertEquals(Pad.PONG, c.readLine())
+            assertEquals("a pause mid-line reads as nothing yet", null, c.readLine())
+            var rest: String? = null
+            while (rest == null) rest = c.readLine()
+            assertEquals(Pad.PONG, rest)
+            assertArrayEquals("a pause mid-file is waited out", byteArrayOf(9, 8), c.readBytes(2))
+            c.close(); peer.join(2000)
+        }
+    }
+
+    @Test
+    fun `a real socket that hangs up or stalls mid-file is a broken line`() {
+        java.net.ServerSocket(0, 1, java.net.InetAddress.getLoopbackAddress()).use { server ->
+            val peer = Thread {
+                server.accept().use { s -> s.getOutputStream().apply { write(byteArrayOf(1)); flush() }; Thread.sleep(600) }
+                server.accept().use { s -> s.getOutputStream().apply { write("x".toByteArray()); flush() } }
+            }.apply { start() }
+            val stalls = SocketDialer(readMs = 100, fileMs = 300).dial("127.0.0.1", server.localPort, 500)!!
+            assertTrue(runCatching { stalls.readBytes(2) }.exceptionOrNull() is IOException)
+            stalls.close()
+            val cut = SocketDialer(readMs = 300).dial("127.0.0.1", server.localPort, 500)!!
+            assertTrue(runCatching { cut.readBytes(2) }.exceptionOrNull() is IOException)
+            assertTrue("hung up: no more lines", runCatching { cut.readLine() }.exceptionOrNull() is IOException)
+            cut.close(); peer.join(2000)
         }
     }
 }

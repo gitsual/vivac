@@ -10,6 +10,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.test.assertHeightIsAtLeast
 import androidx.compose.ui.test.assertIsOff
+import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertIsOn
 import androidx.compose.ui.test.isToggleable
 import androidx.compose.ui.unit.dp
@@ -94,5 +95,17 @@ class PadScreenTest {
         toggle.performClick()
         assertEquals(listOf(true, true, false), asked)
         toggle.assertIsOff()
+    }
+
+    @Test
+    fun `the update button asks the computer, and says it is downloading meanwhile`() {
+        var asked = 0
+        var busy by mutableStateOf(false)
+        compose.setContent { PadScreen(PcState.Online(Route.USB, "arch"), { }, { }, update = { asked++; busy = true }, updating = busy) }
+        compose.onNodeWithText("Actualizar desde el ordenador").assertHeightIsAtLeast(48.dp).performClick()
+        compose.waitForIdle()
+        assertEquals(1, asked)
+        compose.onNodeWithText("Descargando…").assertIsNotEnabled().performClick()
+        assertEquals(1, asked)
     }
 }
