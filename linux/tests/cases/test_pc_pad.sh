@@ -24,7 +24,14 @@ cat >"$sandbox/bin/adb" <<'FAKE'
 if [[ "$*" == devices ]]; then printf 'List of devices attached\nPHONE1\tdevice\nGHOST2\toffline\n'; exit 0; fi
 printf 'adb %s\n' "$*" >>"$CALLS"
 # The phone's pc-link file: PHONEFLAG holds what "cat" prints; absent, cat fails.
-if [[ "$*" == *'shell cat '* ]]; then [[ -f "$PHONEFLAG" ]] && cat "$PHONEFLAG" || exit 1; exit 0; fi
+# CATSLEEP present: the value is read at once but only printed a second later (a stale read).
+if [[ "$*" == *'shell cat '* ]]; then
+	[[ -f "$PHONEFLAG" ]] || exit 1
+	val="$(cat "$PHONEFLAG")"
+	[[ -e "$CATSLEEP" ]] && sleep 1
+	printf '%s\n' "$val"
+	exit 0
+fi
 if [[ "$*" == *'reverse --list' ]]; then
 	grep -q "reverse tcp:$VIVAC_PAD_PORT tcp:$VIVAC_PAD_PORT" "$CALLS" && printf 'UsbFfs tcp:%s tcp:%s\n' "$VIVAC_PAD_PORT" "$VIVAC_PAD_PORT"
 fi
@@ -76,6 +83,7 @@ FAKE
 cat >"$sandbox/bin/pc-windows-fake" <<'FAKE'
 #!/usr/bin/env bash
 printf 'win %s\n' "$*" >>"$CALLS"
+[[ -e "$SLOWWIN" ]] && sleep 3
 if [[ "$1" == capture ]]; then
 	[[ "$2" == 0xdead ]] && exit 1
 	head -c 30000 /dev/zero | tr '\0' 'J'
@@ -122,6 +130,7 @@ port="$(python3 -c 'import socket; s=socket.socket(); s.bind(("127.0.0.1",0)); p
 export PATH="$sandbox/bin:$PATH" CALLS="$sandbox/calls" ADB="$sandbox/bin/adb" WTYPE="$sandbox/bin/wtype"
 export XDG_STATE_HOME="$sandbox/state" VIVAC_PAD_PORT="$port" VIVAC_PAD_BIND=127.0.0.1
 export VIVAC_PAD_SINK="$sandbox/sink" VIVAC_PAD_WATCH=0.2 PHONEFLAG="$sandbox/phoneflag"
+export CATSLEEP="$sandbox/catsleep" SLOWWIN="$sandbox/slowwin" VIVAC_PAD_SEND_TIMEOUT=1
 screen_port="$(python3 -c 'import socket; s=socket.socket(); s.bind(("127.0.0.1",0)); print(s.getsockname()[1])')"
 target_port="$(python3 -c 'import socket; s=socket.socket(); s.bind(("127.0.0.1",0)); print(s.getsockname()[1])')"
 export VIVAC_SCREEN_PORT="$screen_port" VIVAC_SCREEN_BIND=127.0.0.1 VIVAC_SCREEN_TARGET="127.0.0.1:$target_port"
@@ -393,6 +402,40 @@ sleep 0.5
 [[ ! -e "$flag" ]] || fail "link on left the flag"
 sleep 0.6
 
+# W1: a phone-file read that began before an "L off" must not undo it, even when it
+# comes back (stale) saying on after the flag was set: no reverse, no pairing.
+printf 'on\n' >"$PHONEFLAG"
+sleep 0.5
+: >"$CATSLEEP"
+: >"$CALLS"
+for _ in $(seq 60); do rg -q 'shell cat' "$CALLS" && break; sleep 0.05; done
+sleep 0.15
+printf 'off\n' >"$PHONEFLAG"
+client 'L off' >/dev/null
+: >"$CALLS"
+sleep 2.5
+rm -f "$CATSLEEP"
+[[ -e "$flag" ]] || fail "a stale phone read cleared the flag set by L off"
+if rg -q "reverse tcp:|PC_PAIR" "$CALLS"; then fail "a stale phone read re-pushed after L off: $(tr '\n' '|' <"$CALLS")"; fi
+rm -f "$PHONEFLAG"
+client 'L on' >/dev/null
+sleep 0.5
+[[ ! -e "$flag" ]] || fail "L on left the flag"
+
+# W2: link off by hand is sticky: neither the phone's file saying on nor L on clears
+# it; only link on by hand does.
+"$tool" link off >/dev/null
+printf 'on\n' >"$PHONEFLAG"
+sleep 1.2
+[[ -e "$flag" ]] || fail "the phone's file overrode link off by hand"
+client 'L on' >/dev/null
+sleep 0.5
+[[ -e "$flag" ]] || fail "L on overrode link off by hand"
+"$tool" link on >/dev/null
+[[ ! -e "$flag" ]] || fail "link on by hand left the flag"
+sleep 0.6
+rm -f "$PHONEFLAG"
+
 # publish: the APK the phone is offered is a stable copy, not the live Gradle
 # output (every rebuild would otherwise look like a newer version).
 pubsrc="$sandbox/gradle/release"
@@ -410,6 +453,13 @@ cmp -s "$pubsrc/app-release.apk" "$pubdata/vivac/launcher/app-release.apk" || fa
 cmp -s "$pubsrc/output-metadata.json" "$pubdata/vivac/launcher/output-metadata.json" || fail "publish did not copy the metadata"
 [[ -z "$(fd -t f 'tmp|\.part' "$pubdata" 2>/dev/null)" ]] || fail "publish left a temp file"
 env -u VIVAC_PAD_APK XDG_DATA_HOME="$pubdata" "$tool" publish "$sandbox/nope.apk" >/dev/null 2>&1 && fail "publish accepted a missing APK"
+
+# publish with no metadata beside the source drops the stale one, and stages in a
+# temp dir that is gone afterwards.
+rm -f "$pubsrc/output-metadata.json"
+env -u VIVAC_PAD_APK XDG_DATA_HOME="$pubdata" "$tool" publish "$pubsrc/app-release.apk" >/dev/null || fail "second publish failed"
+[[ ! -e "$pubdata/vivac/launcher/output-metadata.json" ]] || fail "publish left a stale output-metadata.json"
+[[ -z "$(fd -H -t d . "$pubdata/vivac/launcher" 2>/dev/null)" ]] || fail "publish left a temp dir"
 
 # --- Native workspaces feed (S3b) -------------------------------------------------------------------
 # n on: a snapshot, then deltas read from socket2; n off closes socket2; two
@@ -620,6 +670,107 @@ c = Pad(); c.send("n on"); c.wait(lambda l: l.startswith("n snap ")); c.close();
 if s2count() != 0: fail("a dropped client left socket2 open (%d)" % s2count())
 a.close(); b.close()
 print("native feed ok")
+PY
+
+# S-gate and W2: with the link off no a / i? / n on is served, and going off closes the
+# pad sockets that were open (a hand "link off" is seen by the next watch tick).
+python3 - "$port" "$tok" "$tool" "$sandbox" <<'PY' || fail "link-off gate scenario failed (see above)"
+import socket, subprocess, sys, time
+port, token, tool, sb = int(sys.argv[1]), sys.argv[2], sys.argv[3], sys.argv[4]
+def fail(m): print("FAIL: " + m); sys.exit(1)
+def pad():
+    s = socket.create_connection(("127.0.0.1", port), 3)
+    f = s.makefile("rwb", buffering=0)
+    f.write(("VIVAC-PAD 1 %s\n" % token).encode())
+    if not f.readline().startswith(b"OK"): fail("no OK")
+    return s, f
+s, f = pad()
+f.write(b"n on\n")
+s.settimeout(3)
+if not f.readline().startswith(b"n snap "): fail("no snapshot before the link went off")
+subprocess.run([tool, "link", "off"], check=True, stdout=subprocess.DEVNULL)
+end, closed = time.time() + 4, False
+while time.time() < end:
+    try:
+        d = s.recv(65536)
+    except socket.timeout:
+        continue
+    except OSError:
+        closed = True; break
+    if not d: closed = True; break
+if not closed: fail("the open pad socket survived the link going off")
+open(sb + "/calls", "w").close()
+s, f = pad(); s.settimeout(3)
+f.write(b"a f 0xa1\ni? 0xa2\nn on\np\n")
+got = [f.readline().decode().rstrip("\n") for _ in range(2)]
+if sorted(got) != ["i 0xa2 none", "pong"]: fail("with the link off the pad answered %r" % got)
+time.sleep(0.6)
+if "win " in open(sb + "/calls").read(): fail("a window helper ran with the link off")
+s.close()
+subprocess.run([tool, "link", "on"], check=True, stdout=subprocess.DEVNULL)
+print("link-off gate ok")
+PY
+sleep 0.6
+
+# W3: an action that hangs does not stop the pad answering.
+: >"$SLOWWIN"
+python3 - "$port" "$tok" <<'PY' || fail "slow action blocked the reader"
+import socket, sys, time
+s = socket.create_connection(("127.0.0.1", int(sys.argv[1])), 3)
+f = s.makefile("rwb", buffering=0)
+f.write(("VIVAC-PAD 1 %s\n" % sys.argv[2]).encode()); f.readline()
+s.settimeout(1)
+f.write(b"a f 0xa1\np\n")
+t = time.time()
+if f.readline() != b"pong\n" or time.time() - t > 1: sys.exit("no pong while an action was running")
+PY
+rm -f "$SLOWWIN"
+
+# W3: a half-open client (never reads) cannot freeze the feed: nothing is sent under
+# FEED.lock, the stalled client is dropped after the send timeout and others go on.
+python3 - "$tool" <<'PY' || fail "stalled feed client scenario failed"
+import importlib.machinery, importlib.util, socket, sys, threading, time
+loader = importlib.machinery.SourceFileLoader("pad", sys.argv[1])
+spec = importlib.util.spec_from_loader("pad", loader)
+pad = importlib.util.module_from_spec(spec); loader.exec_module(pad)
+def fail(m): print("FAIL: " + m); sys.exit(1)
+pad.SEND_TIMEOUT = 1.0
+pad.current_model = lambda: {"set": 11, "shown": 11, "focus": "", "ws": []}
+feed = pad.HyprFeed()
+feed.run = lambda stop: None
+def mk(tiny):
+    a, b = socket.socketpair()
+    if tiny:
+        a.setsockopt(socket.SOL_SOCKET, socket.SO_SNDBUF, 4096)
+        b.setsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF, 4096)
+    c = pad.Client(a, ("x", 0), "t", None)
+    return c, b
+stuck, stuck_peer = mk(True)
+good, good_peer = mk(False)
+feed.subscribe(stuck); feed.subscribe(good)
+big = b"n ws " + b"x" * 60000 + b"\n"
+def burst():
+    for _ in range(30):
+        with feed.lock:
+            feed.write(stuck, [big]); feed.write(good, [b"n meta {}\n"])
+        time.sleep(0.01)
+th = threading.Thread(target=burst, daemon=True); th.start(); th.join(2)
+if th.is_alive(): fail("the feed blocked on a client that does not read")
+for _ in range(10):
+    if not feed.lock.acquire(timeout=0.3): fail("FEED.lock held while a client stalls")
+    feed.lock.release(); time.sleep(0.1)
+time.sleep(1.5)
+with feed.lock:
+    if stuck in feed.subs: fail("the stalled client was not dropped")
+    if good not in feed.subs: fail("a healthy client was dropped")
+good_peer.settimeout(2)
+data = b""
+while data.count(b"\n") < 31:
+    d = good_peer.recv(65536)
+    if not d: break
+    data += d
+if b"n meta {}" not in data: fail("the healthy client missed lines")
+print("feed stall ok")
 PY
 
 kill -0 "$server" 2>/dev/null || fail "server died"

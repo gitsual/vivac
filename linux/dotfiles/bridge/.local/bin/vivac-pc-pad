@@ -37,6 +37,11 @@ down, the screen relay answers NO) and, once, the USB reverses are removed and
 the phone screen turned off. "L on" clears it. The phone's own file (PHONE_FLAG)
 is read on every watch tick for every phone, so a switch flipped while the pad
 is not connected is still seen; a missing or unreadable file changes nothing.
+A read that began before an "L" line is ignored (it is stale). "link off" by hand is sticky
+(a "link-manual-off" file): neither the phone's file nor "L on" clears it, only "link on" by hand.
+Going off cuts every open pad socket, and while it is off a, i? and n on are refused.
+Writes to a client stall at most VIVAC_PAD_SEND_TIMEOUT seconds (5) before it is dropped; the
+feed and the "a" actions run on their own threads, never on the reader's or under FEED.lock.
 
 Native workspaces (the phone's own page for workspaces 11-20; docs/bridge.md):
 n on|off subscribes; "n swap" runs vivac-phone-screen swap (the sets trade places; ignored
@@ -61,6 +66,7 @@ import hmac
 import ipaddress
 import json
 import os
+import queue
 import re
 import secrets
 import select
@@ -103,6 +109,9 @@ N_LINE_MAX = 64 * 1024
 IMAGE_MAX = 2 * 1024 * 1024
 PHONE_FLAG = os.environ.get("VIVAC_PAD_PHONE_FLAG") or "/sdcard/Android/data/dev.vivac.launcher/files/pc-link"
 LINK_TICK = 2.0
+# A write that makes no progress for this long drops the client (a half-open phone).
+SEND_TIMEOUT = float(os.environ.get("VIVAC_PAD_SEND_TIMEOUT", "5"))
+ACTION_TIMEOUT = 5
 RECEIVER = "dev.vivac.launcher/.pc.PairReceiver"
 
 EV_SYN, EV_KEY, EV_REL = 0, 1, 2
@@ -241,6 +250,19 @@ def clamp(n):
     return max(-CLAMP, min(CLAMP, n))
 
 
+CLIENTS = set()
+CLIENTS_LOCK = threading.Lock()
+
+
+def drop_pad_clients():
+    """Cut every open pad socket (the link went off): no feed or reply keeps flowing."""
+    FEED.unsubscribe_all()
+    with CLIENTS_LOCK:
+        live = list(CLIENTS)
+    for c in live:
+        c.kill()
+
+
 class Client(threading.Thread):
     def __init__(self, conn, addr, token, sink):
         super().__init__(daemon=True)
@@ -250,10 +272,93 @@ class Client(threading.Thread):
         self.warned = set()
         self.wlock = threading.Lock()  # every write after OK: a header and its bytes go out under one hold
         self.images = threading.BoundedSemaphore(2)
+        self.closed = threading.Event()
+        self.feed_on = False
+        self.feed = None  # the HyprFeed it is subscribed to
+        self.feedq = queue.Queue(maxsize=64)  # feed lines waiting for the writer thread
+        self.feed_thread = None
+        self.actq = queue.Queue(maxsize=16)  # "a" actions, run in order off the reader thread
+        self.act_thread = None
 
     def send(self, data):
+        """Every write after OK. Bounded: no progress for SEND_TIMEOUT drops the client."""
         with self.wlock:
-            self.conn.sendall(data)
+            view = memoryview(data)
+            deadline = time.monotonic() + SEND_TIMEOUT
+            while len(view):
+                left = deadline - time.monotonic()
+                if left <= 0:
+                    self.kill()
+                    raise TimeoutError("send stalled")
+                try:
+                    if not select.select([], [self.conn], [], left)[1]:
+                        continue
+                    n = self.conn.send(view, socket.MSG_DONTWAIT)
+                except (BlockingIOError, InterruptedError):
+                    continue
+                except ValueError as e:  # closed under us
+                    raise OSError(str(e))
+                if n:
+                    view = view[n:]
+                    deadline = time.monotonic() + SEND_TIMEOUT
+
+    def kill(self):
+        """Cut the socket now (the reader thread then sees EOF and cleans up)."""
+        try:
+            self.conn.shutdown(socket.SHUT_RDWR)
+        except OSError:
+            pass
+
+    def feed_put(self, lines):
+        """Queue feed lines for this client's writer thread; False when it cannot keep up."""
+        if self.feed_thread is None:
+            self.feed_thread = threading.Thread(target=self.feed_writer, daemon=True)
+            self.feed_thread.start()
+        try:
+            self.feedq.put_nowait(lines)
+        except queue.Full:
+            return False
+        return True
+
+    def feed_clear(self):
+        while True:
+            try:
+                self.feedq.get_nowait()
+            except queue.Empty:
+                return
+
+    def feed_writer(self):
+        while not self.closed.is_set():
+            try:
+                lines = self.feedq.get(timeout=0.5)
+            except queue.Empty:
+                continue
+            for line in lines:
+                if not self.feed_on:
+                    break
+                try:
+                    self.send(line)
+                except OSError:
+                    self.kill()
+                    if self.feed:
+                        self.feed.unsubscribe(self)
+                    return
+
+    def act_writer(self):
+        while True:
+            try:
+                argv = self.actq.get(timeout=0.5)
+            except queue.Empty:
+                if self.closed.is_set():
+                    return
+                continue
+            if link_is_off():
+                continue
+            try:
+                subprocess.run(argv, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                               stderr=subprocess.DEVNULL, timeout=ACTION_TIMEOUT, check=False)
+            except (OSError, subprocess.SubprocessError) as e:
+                log("%s %s failed: %s" % (argv[0], argv[1], e))
 
     def warn(self, word, line):
         if word not in self.warned:
@@ -274,6 +379,8 @@ class Client(threading.Thread):
             self.conn.sendall(("OK %s\n" % socket.gethostname()).encode())
             self.conn.settimeout(None)
             self.conn.setsockopt(socket.SOL_SOCKET, socket.SO_KEEPALIVE, 1)
+            with CLIENTS_LOCK:
+                CLIENTS.add(self)
             while True:
                 raw = rf.readline(8192)
                 if not raw:
@@ -290,6 +397,9 @@ class Client(threading.Thread):
         except (OSError, ValueError):
             pass
         finally:
+            self.closed.set()
+            with CLIENTS_LOCK:
+                CLIENTS.discard(self)
             FEED.unsubscribe(self)
             self.release_held()
             try:
@@ -341,7 +451,8 @@ class Client(threading.Thread):
             self.screen(rest, line)
         elif cmd == "n":
             if rest == "on":
-                FEED.subscribe(self)
+                if not link_is_off():
+                    FEED.subscribe(self)
             elif rest == "off":
                 FEED.unsubscribe(self)
             elif rest == "swap":
@@ -357,7 +468,8 @@ class Client(threading.Thread):
         elif cmd == "L":
             if rest in ("on", "off"):
                 with _link_lock:
-                    set_link_off(rest == "off")
+                    bump_link_seq()
+                    set_link_from_phone(rest == "off")
                     apply_link_state()
             else:
                 self.warn(cmd, line)
@@ -440,11 +552,15 @@ class Client(threading.Thread):
                 and (f[0] != "m" or re.fullmatch(r"[0-9]{1,2}", f[2]))):
             self.warn("a", line)
             return
+        if link_is_off():
+            return
+        if self.act_thread is None:
+            self.act_thread = threading.Thread(target=self.act_writer, daemon=True)
+            self.act_thread.start()
         try:
-            subprocess.run([PC_WINDOWS, verbs[f[0]]] + f[1:], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
-                           stderr=subprocess.DEVNULL, timeout=10, check=False)
-        except (OSError, subprocess.SubprocessError) as e:
-            log("%s %s failed: %s" % (PC_WINDOWS, verbs[f[0]], e))
+            self.actq.put_nowait([PC_WINDOWS, verbs[f[0]]] + f[1:])
+        except queue.Full:
+            log("too many pending actions; dropped %r" % line[:40])
 
     def picture(self, addr, line):
         """i? ADDR: "i ADDR <n>\\n" + a JPEG, or "i ADDR none\\n"."""
@@ -454,7 +570,7 @@ class Client(threading.Thread):
 
         def work():
             data = b""
-            if self.images.acquire(blocking=False):
+            if not link_is_off() and self.images.acquire(blocking=False):
                 try:
                     r = subprocess.run([PC_WINDOWS, "capture", addr], stdin=subprocess.DEVNULL, capture_output=True, timeout=10)
                     if r.returncode == 0 and 0 < len(r.stdout) <= IMAGE_MAX:
@@ -593,6 +709,9 @@ class HyprFeed:
                 self.stop = threading.Event()
                 threading.Thread(target=self.run, args=(self.stop,), daemon=True).start()
             self.subs.append(client)
+            client.feed_clear()
+            client.feed = self
+            client.feed_on = True
             if self.model is not None:
                 self.write(client, [encode_n("snap", self.model)])
 
@@ -601,15 +720,20 @@ class HyprFeed:
             if client not in self.subs:
                 return
             self.subs.remove(client)
+            client.feed_on = False
             if not self.subs:
                 self.stop.set()
                 self.model = None
 
+    def unsubscribe_all(self):
+        for client in list(self.subs):
+            self.unsubscribe(client)
+
     def write(self, client, lines):
-        try:
-            for line in lines:
-                client.send(line)
-        except OSError:
+        """Called with self.lock held: only queues (never blocks); a client that cannot keep up is dropped."""
+        if not client.feed_put(lines):
+            client.kill()
+            client.feed_on = False
             if client in self.subs:
                 self.subs.remove(client)
                 if not self.subs:
@@ -854,29 +978,32 @@ def pair_phone(serial, token):
 
 
 def publish(src):
-    """Copy src and the output-metadata.json beside it next to APK, atomically."""
+    """Copy src and the output-metadata.json beside it next to APK.
+
+    Both are staged in a temp dir next to the destination, then renamed in. A stale
+    destination metadata (the source has none) goes first, so an old versionCode is
+    never served with the new APK; the metadata is renamed last, so a new versionCode
+    never shows before its APK is in place.
+    """
     if not os.path.isfile(src):
         raise OSError("no such APK: %s" % src)
     dest = os.path.dirname(APK)
     os.makedirs(dest, exist_ok=True)
-    pairs = [(src, APK)]
     meta = os.path.join(os.path.dirname(src), "output-metadata.json")
-    if os.path.isfile(meta):
-        pairs.append((meta, os.path.join(dest, "output-metadata.json")))
-    staged = []
+    meta_dest = os.path.join(dest, "output-metadata.json")
+    stage = tempfile.mkdtemp(prefix=".publish-", dir=dest)
     try:
-        for a, b in pairs:
-            tmp = "%s.%d.part" % (b, os.getpid())
-            shutil.copyfile(a, tmp)
-            staged.append((tmp, b))
-        for tmp, b in staged:
-            os.replace(tmp, b)
+        shutil.copyfile(src, os.path.join(stage, "apk"))
+        has_meta = os.path.isfile(meta)
+        if has_meta:
+            shutil.copyfile(meta, os.path.join(stage, "meta"))
+        elif os.path.lexists(meta_dest):
+            os.unlink(meta_dest)
+        os.replace(os.path.join(stage, "apk"), APK)
+        if has_meta:
+            os.replace(os.path.join(stage, "meta"), meta_dest)
     finally:
-        for tmp, _ in staged:
-            try:
-                os.unlink(tmp)
-            except OSError:
-                pass
+        shutil.rmtree(stage, ignore_errors=True)
 
 
 def link_path():
@@ -885,6 +1012,34 @@ def link_path():
 
 def link_is_off():
     return os.path.exists(link_path())
+
+
+def manual_path():
+    return os.path.join(STATE, "link-manual-off")
+
+
+def manual_is_off():
+    """True when "vivac-pc-pad link off" was run by hand: only "link on" by hand clears it."""
+    return os.path.exists(manual_path())
+
+
+def set_manual_off(off):
+    if off:
+        os.makedirs(STATE, mode=0o700, exist_ok=True)
+        with open(manual_path(), "w", encoding="ascii") as f:
+            f.write("off\n")
+    else:
+        try:
+            os.unlink(manual_path())
+        except FileNotFoundError:
+            pass
+
+
+def set_link_from_phone(off):
+    """The phone's switch (an L line or its file): it can set the flag, but cannot clear a manual one."""
+    if not off and manual_is_off():
+        return False
+    return set_link_off(off)
 
 
 def set_link_off(off):
@@ -911,6 +1066,17 @@ def set_link_off(off):
 # that began just before "L off" can then never land after the stand-down.
 _link_lock = threading.RLock()
 _link_handled = [False]
+# Bumped (under _link_lock) on every L line. A phone-file read that began before a bump
+# is stale: it must not undo what the L line said.
+_link_seq = [0]
+
+
+def bump_link_seq():
+    _link_seq[0] += 1
+
+
+def link_seq():
+    return _link_seq[0]
 
 
 def apply_link_state():
@@ -926,6 +1092,7 @@ def apply_link_state():
 
 
 def on_link_off():
+    drop_pad_clients()
     for serial in phones():
         adb("-s", serial, "reverse", "--remove", "tcp:%d" % PORT)
     run_phone_screen("off")
@@ -943,10 +1110,11 @@ def watch_phones(token):
     route = "tcp:%d tcp:%d" % (PORT, PORT)
     while True:
         for serial in phones():
+            seq = link_seq()
             word = phone_flag(serial)
             with _link_lock:
-                if word:
-                    set_link_off(word == "off")
+                if word and link_seq() == seq:
+                    set_link_from_phone(word == "off")
                 apply_link_state()
                 if link_is_off():
                     continue
@@ -1111,6 +1279,7 @@ def main(argv):
         if arg == "status":
             print("off" if link_is_off() else "on")
         elif arg in ("on", "off"):
+            set_manual_off(arg == "off")
             set_link_off(arg == "off")
             if arg == "off":
                 apply_link_state()
