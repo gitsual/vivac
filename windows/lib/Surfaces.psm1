@@ -793,9 +793,9 @@ function Show-Power([switch]$NoShow, [hashtable]$Registry, [string]$Arm) {
   </DockPanel>
 </Border>
 "@
-    $foot = "<Border Margin='0,12,0,0' Padding='2,8,0,0' BorderBrush='#$($t.line)' BorderThickness='0,1,0,0'>$(Get-KitHintsXamlV2 $t @(@("1-$($entries.Count)", (T 'power.key.choose')), @($arrows, (T 'power.key.move')), @($ret, (T 'power.key.activate')), @('Esc', (T 'power.key.close'))))</Border>"
-    $body = "<StackPanel><UniformGrid Columns=`"3`">$cells</UniformGrid>$strip$foot</StackPanel>"
-    $window = New-VivacWindow (Get-KitWindowXamlV2 $t 'vivac - power' 820 $body)
+    $hints = @(@("1-$($entries.Count)", (T 'power.key.choose')), @($arrows, (T 'power.key.move')), @($ret, (T 'power.key.activate')), @('Esc', (T 'power.key.close')))
+    $body = "<StackPanel><UniformGrid Columns=`"3`">$cells</UniformGrid>$strip</StackPanel>"
+    $window = New-VivacWindow (Get-KitWindowXamlV2 $t 'vivac - power' 820 (Get-KitPanelXamlV2 $t ([string][char]0xE7E8) (T 'power.title') $body $hints))
     $strip = $window.FindName('Strip'); $stripText = $window.FindName('StripText')
     $state = @{ Index = 0; Armed = -1 }
     # Opened armed (the switch key): that entry is selected and already asks

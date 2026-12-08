@@ -44,6 +44,24 @@ try {
         Assert-Equal $other $unknown.FindName("L$last").Text 'an entry that is not there arms nothing'
         & $surfaces { $script:RebootOther = $null }
     }
+    Case 'the power menu carries the panel header and the key hints row' {
+        Import-Module (Join-Path $root 'lib\Surfaces.psm1') -Force
+        $surfaces = Get-Module Surfaces | Select-Object -First 1
+        $title = & $surfaces { T 'power.title' }
+        Assert-True ($title -and $title -ne 'power.title') 'the title key exists'
+        $w = Show-Power -NoShow
+        Assert-True ($null -ne $w.FindName('HeadGlyph')) 'icon tile'
+        Assert-True ($null -ne $w.FindName('Foot')) 'key hints row'
+        $texts = New-Object Collections.Generic.List[string]
+        $walk = $null
+        $walk = { param($n)
+            if ($n -is [Windows.Controls.TextBlock]) { $texts.Add($n.Text) }
+            if ($n -is [Windows.DependencyObject]) { foreach ($c in [Windows.LogicalTreeHelper]::GetChildren($n)) { & $walk $c } }
+        }
+        & $walk $w
+        Assert-True ($texts -contains $title) 'the title is in the tree'
+        Assert-True ($texts -contains 'Esc') 'the Esc key cap is in the tree'
+    }
     Case 'menu matching ignores case and accents' {
         Import-Module (Join-Path $root 'lib\Surfaces.psm1') -Force
         Assert-Equal 'configuracion de red' (ConvertTo-MenuKey ("Configuraci" + [char]0x00F3 + "n de RED"))
