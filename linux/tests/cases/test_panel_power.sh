@@ -40,3 +40,11 @@ out="$(py 'print(power.confirm_text("poweroff"))')"
 out="$(py 'print(power.step(0, 1, 6), power.step(5, 1, 6), power.step(0, 3, 6), power.step(4, 3, 6), power.step(5, -3, 6), power.step(2, -1, 6))')"
 [[ "$out" == "1 5 3 5 2 1" ]] || fail "movement: $out"
 printf 'power panel: order, Windows availability, confirmation, commands and movement\n'
+# Speed: asking the firmware takes over two seconds, and the answer cannot
+# change before the next boot, so the panel asks once per session.
+export XDG_RUNTIME_DIR="$home/run"; mkdir -p "$XDG_RUNTIME_DIR"
+printf '#!/usr/bin/env bash\necho x >>"%s/asked"\nexit 0\n' "$home" >"$home/.local/bin/vivac-reboot-other"
+py 'assert power.windows_available(remember=True) and power.windows_available(remember=True); assert "windows" in [e.key for e in power.entries(remember=True)]'
+[[ "$(wc -l <"$home/asked")" -eq 1 ]] || { echo "the firmware was asked $(wc -l <"$home/asked") times in one session" >&2; exit 1; }
+py 'power.windows_available()'
+[[ "$(wc -l <"$home/asked")" -eq 2 ]] || { echo "without remember the answer must be live" >&2; exit 1; }

@@ -36,17 +36,32 @@ def _home() -> Path:
     return Path.home()
 
 
-def windows_available() -> bool:
+def windows_available(remember: bool = False) -> bool:
+    """Whether the firmware has an entry for the other system. Asking takes
+    over two seconds and the answer holds until the next boot, so the panel
+    (remember) keeps it in the runtime directory, which a boot empties."""
+    from .kit import runtime_dir
+    note = runtime_dir() / "vivac-windows-available"
+    if remember:
+        try:
+            return note.read_text().strip() == "yes"
+        except OSError:
+            pass
     tool = _home() / ".local" / "bin" / "vivac-reboot-other"
     try:
-        return subprocess.run([str(tool), "--available"], capture_output=True, timeout=5).returncode == 0
+        found = subprocess.run([str(tool), "--available"], capture_output=True, timeout=5).returncode == 0
     except (OSError, subprocess.SubprocessError):
         return False
+    try:
+        note.write_text("yes\n" if found else "no\n")
+    except OSError:
+        pass
+    return found
 
 
-def entries() -> list[Entry]:
+def entries(remember: bool = False) -> list[Entry]:
     keys = ["lock", "logout", "suspend", "reboot", "poweroff"]
-    if windows_available():
+    if windows_available(remember):
         keys.append("windows")
     return [Entry(k, T(LABEL[k]), GLYPH[k], k in DESTRUCTIVE) for k in keys]
 
@@ -101,7 +116,7 @@ def main() -> int:
 
     k = gtk_kit()
     Gtk, Gdk, GLib = k.Gtk, k.Gdk, k.GLib
-    items = entries()
+    items = entries(remember=True)
     state = {"sel": 3 if len(items) > 3 else 0, "pending": None}
     tiles: list = []
 
