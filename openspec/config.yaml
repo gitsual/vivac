@@ -1,0 +1,59 @@
+schema: spec-driven
+
+context: |
+  Project: hipurbia-os (worktree, branch feat/android-os; origin/main is 86 commits ahead)
+  Stack: Kotlin 2.0.21 + Jetpack Compose (BOM 2024.09.03), AGP 8.5.2, Gradle 8.9 wrapper, JDK 17 target, compileSdk 34
+  Android launcher: android/launcher (module :app, package dev.vivac.launcher; subpackages apps, avisos, campamento, pc)
+  PC bridge: Bash + Python3 stdlib scripts in linux/dotfiles/bridge/.local/bin (vivac-pc-pad, vivac-phone-screen) -- NOT on this branch, only on origin/main
+  Tests: JUnit4 + Robolectric 4.13 (NATIVE graphics) + compose ui-test; Kover line coverage gate >= 99; shell cases in linux/tests/cases and android/tests/cases
+  Style: kotlin.code.style=official; shellcheck + bash -n + python ast.parse enforced by android/scripts/check.sh
+
+strict_tdd: true
+
+testing:
+  strict_tdd: true
+  detected: 2026-12-08
+  unit:
+    android: { runner: "JUnit4 + Robolectric", command: "cd android/launcher && ./gradlew testDebugUnitTest" }
+    shell: { runner: "linux/tests/run.sh (runs every tests/cases/test_*.sh in isolation)", command: "bash linux/tests/run.sh" }
+    android_shell: { runner: "android/tests/run.sh", command: "bash android/tests/run.sh" }
+  integration:
+    android_instrumented: { available: true, tool: "androidx.test + uiautomator (androidTest), needs a device; NOT part of the unit gate", note: "connectedAndroidTest wipes app data; use am instrument" }
+  e2e: { available: false }
+  coverage:
+    available: true
+    tool: "Kover 0.8.3 (applied in :app)"
+    command: "cd android/launcher && ./gradlew koverVerify"
+    threshold_line: 99
+    bash_python: none
+  quality:
+    linter: "shellcheck (shell); no ktlint/detekt configured"
+    type_checker: "python ast.parse syntax check only; Kotlin compiler for Kotlin"
+    formatter: none
+    gate: "bash android/scripts/check.sh (bash -n, shellcheck, python syntax, privacy scan, shared/ sync, android shell tests)"
+
+rules:
+  proposal:
+    - Include rollback plan for risky changes
+    - Note that vivac-pc-pad / vivac-phone-screen and their tests (test_pc_pad.sh, test_phone_screen.sh) only exist on origin/main; decide rebase/merge before touching them
+  specs:
+    - Use Given/When/Then for scenarios
+    - Use RFC 2119 keywords (MUST, SHALL, SHOULD, MAY)
+  design:
+    - Document architecture decisions with rationale
+    - Keep launcher (Kotlin) and PC bridge (Python/Bash) contracts explicit, including the pad protocol between them
+  tasks:
+    - Group by phase, hierarchical numbering, one session per task
+    - Keep each PR slice under the 400-line review budget
+  apply:
+    - Follow existing code patterns; write the failing test first (strict TDD)
+    - Kotlin must keep Kover line coverage >= 99
+    - Shell cases must not touch the live machine, need privilege, network or a graphical session
+    tdd: true
+    test_command: "cd android/launcher && ./gradlew testDebugUnitTest"
+  verify:
+    test_command: "cd android/launcher && ./gradlew testDebugUnitTest && cd ../.. && bash linux/tests/run.sh && bash android/tests/run.sh"
+    build_command: "cd android/launcher && ./gradlew assembleDebug"
+    coverage_threshold: 99
+  archive:
+    - Warn before merging destructive deltas
