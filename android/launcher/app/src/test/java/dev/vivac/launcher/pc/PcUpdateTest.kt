@@ -73,4 +73,38 @@ class PcUpdateTest {
         assertEquals(1, installer.installed.size)
         assertEquals(listOf("Instalando la versión 12…", "No se pudo instalar la versión del ordenador"), said)
     }
+
+    @Test
+    fun `a build already tried is remembered, so a restart or a declined confirmation never asks again`() = runBlocking {
+        val remembered = mutableListOf<Long>()
+        val installer = FakeInstaller(ok = false)
+        val first = PcUpdate(10, { Fetch.Apk(12, apk) }, installer, { }, Dispatchers.Default, version = { Fetch.Version(12) }, tried = 10, onTried = { remembered += it })
+        first.check()
+        assertEquals(listOf(12L), remembered)
+        assertEquals(1, installer.installed.size)
+        // A new process: what was remembered comes back in.
+        val second = PcUpdate(10, { Fetch.Apk(12, apk) }, installer, { }, Dispatchers.Default, version = { Fetch.Version(12) }, tried = remembered.last(), onTried = { remembered += it })
+        second.check()
+        assertEquals("no second prompt for the same build", 1, installer.installed.size)
+        val newer = PcUpdate(10, { Fetch.Apk(13, apk) }, installer, { }, Dispatchers.Default, version = { Fetch.Version(13) }, tried = remembered.last(), onTried = { remembered += it })
+        newer.check()
+        assertEquals("a newer build is a new offer", 2, installer.installed.size)
+        assertEquals(listOf(12L, 13L), remembered)
+    }
+
+    @Test
+    fun `the button always works, and what it installs is remembered too`() = runBlocking {
+        val remembered = mutableListOf<Long>()
+        val installer = FakeInstaller(ok = false)
+        val update = PcUpdate(10, { Fetch.Apk(12, apk) }, installer, { }, Dispatchers.Default, version = { Fetch.Version(12) }, tried = 10, onTried = { remembered += it })
+        update.run()
+        update.run()
+        assertEquals("the button ignores what was tried", 2, installer.installed.size)
+        assertEquals(listOf(12L), remembered)
+    }
+
+    @Test
+    fun `the automatic look is at most once in half an hour`() {
+        assertEquals(30 * 60_000L, dev.vivac.launcher.core.PC_UPDATE_CHECK_MS)
+    }
 }

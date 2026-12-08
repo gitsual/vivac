@@ -1672,7 +1672,7 @@ class LauncherAppTest {
                 override fun save(p: dev.vivac.launcher.pc.Pairing) = Unit
             },
             { _, _, _ -> conn },
-            probeMs = 5, keepAliveMs = 50,
+            backoff = dev.vivac.launcher.pc.Backoff(unitMs = 1), keepAliveMs = 50,
         )
         launcher = Launcher(FakeSource(listOf(termux, maps, settings)), store, actions, widgets).also { it.refresh() }
         val note = dev.vivac.launcher.pc.VoiceNote(dev.vivac.launcher.pc.FakeRecorder(), send = link::voice)
@@ -1774,7 +1774,7 @@ class LauncherAppTest {
                 override fun save(p: dev.vivac.launcher.pc.Pairing) = Unit
             },
             { _, _, _ -> pcDials.incrementAndGet(); conn },
-            probeMs = 5, keepAliveMs = 50,
+            backoff = dev.vivac.launcher.pc.Backoff(unitMs = 1), keepAliveMs = 50,
         )
         val rfb = dev.vivac.launcher.pc.FakeRfbConn()
         rfb.server.feed(dev.vivac.launcher.pc.Wire.hello38(40, 20, "arch"))
@@ -1818,7 +1818,7 @@ class LauncherAppTest {
                 override fun save(p: dev.vivac.launcher.pc.Pairing) = Unit
             },
             { _, _, _ -> conn.takeIf { reachable } },
-            probeMs = 5, keepAliveMs = 50,
+            backoff = dev.vivac.launcher.pc.Backoff(unitMs = 1), keepAliveMs = 50,
         )
         val installer = dev.vivac.launcher.pc.FakeInstaller()
         launcher = Launcher(FakeSource(listOf(termux, maps, settings)), store, actions, widgets).also { it.refresh() }
@@ -1839,5 +1839,29 @@ class LauncherAppTest {
         compose.runOnUiThread { launcher.back(); launcher.showPage(-1) }
         compose.waitForIdle()
         compose.onNodeWithText("Actualizar desde el ordenador").assertDoesNotExist()
+    }
+
+    @Test
+    fun `with the computer link switched off, settings can still fetch the update, and nothing else is dialled`() {
+        val conn = dev.vivac.launcher.pc.FakeConn("OK arch").apply { onUpdate = listOf("u 99 3"); apk = byteArrayOf(7, 8, 9) }
+        val dials = java.util.concurrent.atomic.AtomicInteger()
+        val link = dev.vivac.launcher.pc.PcLink(
+            object : dev.vivac.launcher.pc.PairingStore {
+                override fun load() = dev.vivac.launcher.pc.Pairing("t0k", "arch", null, 8223)
+                override fun save(p: dev.vivac.launcher.pc.Pairing) = Unit
+            },
+            { _, _, _ -> dials.incrementAndGet(); conn },
+            backoff = dev.vivac.launcher.pc.Backoff(unitMs = 1), keepAliveMs = 50,
+        )
+        val installer = dev.vivac.launcher.pc.FakeInstaller()
+        store.values[Launcher.KEY_PC_LINK] = "0"
+        launcher = Launcher(FakeSource(listOf(termux, maps, settings)), store, actions, widgets).also { it.refresh() }
+        compose.setContent { LauncherApp(launcher, "mar 17 nov · 15:48", facts, actions, views, pc = link, installer = installer, ownVersion = 5) }
+        compose.runOnUiThread { launcher.openSettings() }
+        compose.waitForIdle()
+        assertEquals("off: nothing dialled by itself", 0, dials.get())
+        compose.onNodeWithText("Actualizar desde el ordenador").performScrollTo().assertIsEnabled().performClick()
+        compose.waitUntil(5000) { installer.installed.size == 1 }
+        assertEquals(listOf("VIVAC-PAD 1 t0k", dev.vivac.launcher.pc.Pad.UPDATE), conn.written.toList())
     }
 }

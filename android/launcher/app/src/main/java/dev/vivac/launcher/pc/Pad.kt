@@ -18,6 +18,8 @@ object Pad {
     /** Text to type as it is, accents and all; one line, so a new line becomes a space. Nothing for nothing. */
     /** Turns the computer's screen sharing (vivac-pc-pad starts or stops wayvnc) on or off. */
     fun screen(on: Boolean) = if (on) "s on" else "s off"
+    /** Tells the computer whether the switch is on: `L on` right after it let us in, `L off` as the switch goes off. */
+    fun link(on: Boolean) = if (on) "L on" else "L off"
     /** Announces a voice note: exactly [bytes] bytes of WAV follow the line. */
     fun voice(bytes: Int) = "v $bytes"
     fun type(text: String): String? = text.replace('\n', ' ').takeIf { it.isNotEmpty() }?.let { "t $it" }
@@ -75,6 +77,8 @@ sealed interface PcState {
     /** The computer never gave this phone its key (it does when the phone is plugged in). */
     data object Unpaired : PcState
     data object Offline : PcState
+    /** Android refuses the phone any network (the Network permission is revoked): not the same as the computer being off. */
+    data object Denied : PcState
     data class Online(val route: Route, val host: String) : PcState
 }
 

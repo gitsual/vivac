@@ -51,7 +51,9 @@ class MainActivity : ComponentActivity() {
     /** The computer, reached over the cable or the network while vivac is on screen. */
     /** The computer's screen over VNC (127.0.0.1:5900, adb reverse), kept while vivac is on screen. */
     private val screenSession by lazy { dev.vivac.launcher.pc.ScreenSession(screenDialer(this)) }
-    private val pc by lazy { dev.vivac.launcher.pc.PcLink(dev.vivac.launcher.pc.PairReceiver.store(this), pcDialer) }
+    /** Where the phone is connected: the cable, Wi-Fi or mobile data decide which of the computer's addresses are tried. */
+    private val network by lazy { dev.vivac.launcher.pc.AndroidNetworkWatch(this) }
+    private val pc by lazy { dev.vivac.launcher.pc.PcLink(dev.vivac.launcher.pc.PairReceiver.store(this), pcDialer, net = network, tsOnCell = { launcher.tsOnCell }) }
     /** Installs the computer's newer build over vivac ("Actualizar desde el ordenador"). */
     private val apkInstaller by lazy { dev.vivac.launcher.pc.PackageInstallerApk(this) }
     /** vivac's own versionCode, as Android has it installed. */
@@ -66,7 +68,8 @@ class MainActivity : ComponentActivity() {
         source = AndroidAppSource(this)
         actions = AppActions(this)
         widgets = Widgets(this)
-        launcher = Launcher(source, PrefsStore(getSharedPreferences("home", MODE_PRIVATE)), actions, widgets, savedInstanceState?.getInt(KEY_PENDING, -1) ?: -1, dev.vivac.launcher.apps.AndroidDirectory(this), dev.vivac.launcher.apps.AndroidNotices)
+        launcher = Launcher(source, PrefsStore(getSharedPreferences("home", MODE_PRIVATE)), actions, widgets, savedInstanceState?.getInt(KEY_PENDING, -1) ?: -1, dev.vivac.launcher.apps.AndroidDirectory(this), dev.vivac.launcher.apps.AndroidNotices,
+            linkFlag = dev.vivac.launcher.pc.FileLinkFlag(getExternalFilesDir(null)), onFarewell = { pc.farewell() })
         // Started by the system's pull-down on the home screen: open straight on vivac's shade.
         if (savedInstanceState == null && intent?.action == ACTION_OPEN_AVISOS) launcher.openAvisos()
         watcher = source.watch { refresh() }

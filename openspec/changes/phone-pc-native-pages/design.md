@@ -117,5 +117,6 @@ The `test_pc_pad.sh` cases:
 
 ## Open Questions
 - [ ] Does the keyed Lua close or move hit the given address? This needs the spike; until then the fallback is used.
-- [ ] Does GrapheneOS surface a revoked Network permission as EACCES on loopback? Verify on the device.
-- [ ] Is the sticky `USB_STATE` readable without a permission on Android 14 (GrapheneOS)? The fallback is `BATTERY_PLUGGED_USB`.
+- [ ] Does GrapheneOS surface a revoked Network permission as EACCES on loopback? UNVERIFIED (spike 0.2, 2026-12-08): revoking INTERNET on the real launcher was not allowed. The code handles both: `SocketDialer.denied` maps `EACCES`/`Permission denied`/`SecurityException` to `PcState.Denied`; any other failure is plain Offline.
+- [x] Is the sticky `USB_STATE` readable without a permission? Device is Android 17 (GrapheneOS, build CP4A.261205.008). `dumpsys activity broadcasts` lists a sticky `android.hardware.usb.action.USB_STATE` for user -1 with no required permission, and `dumpsys usb` shows `connected=true`. Not read from inside the app (no install in this phase); `AndroidNetworkWatch` falls back to `BATTERY_PLUGGED_USB` if the sticky intent is null.
+- Spike 0.2 side finding: Android 17 has a runtime `ACCESS_LOCAL_NETWORK` permission (granted to the launcher, `REVOKE_WHEN_REQUESTED`). The launcher targets SDK 34, so it is not enforced today; if the target is raised, LAN dials need it.

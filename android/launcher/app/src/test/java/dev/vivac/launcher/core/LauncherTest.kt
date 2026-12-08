@@ -1532,4 +1532,40 @@ class LauncherTest {
         l.setPcLinkEnabled(true)
         assertTrue(launcher().pcLinkEnabled)
     }
+
+    @Test
+    fun `the switch leaves its state in the flag file first, and the line says goodbye only when it goes off`() {
+        val calls = mutableListOf<String>()
+        val l = Launcher(source, store, actions, widgets, linkFlag = { calls += "flag:$it" }, onFarewell = { calls += "bye" })
+        assertEquals("the first start leaves the state too", listOf("flag:true"), calls)
+        l.setPcLinkEnabled(false)
+        assertEquals(listOf("flag:true", "flag:false", "bye"), calls)
+        l.setPcLinkEnabled(true)
+        assertEquals(listOf("flag:true", "flag:false", "bye", "flag:true"), calls)
+        calls.clear()
+        Launcher(source, store, actions, widgets, linkFlag = { calls += "flag:$it" })
+        assertEquals("a restart leaves what was chosen", listOf("flag:true"), calls)
+        store.values[Launcher.KEY_PC_LINK] = "0"
+        Launcher(source, store, actions, widgets, linkFlag = { calls += "flag:$it" })
+        assertEquals(listOf("flag:true", "flag:false"), calls)
+    }
+
+    @Test
+    fun `Tailscale over mobile data is off until the user allows it, and the choice is kept`() {
+        val l = launcher()
+        assertFalse(l.tsOnCell)
+        l.setTsOnCell(true)
+        assertTrue(l.tsOnCell)
+        assertTrue(launcher().tsOnCell)
+        l.setTsOnCell(false)
+        assertFalse(launcher().tsOnCell)
+    }
+
+    @Test
+    fun `the newest build offered from the computer is kept across restarts`() {
+        val l = launcher()
+        assertEquals(0L, l.updateTried)
+        l.setUpdateTried(1234567L)
+        assertEquals(1234567L, launcher().updateTried)
+    }
 }

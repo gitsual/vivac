@@ -34,7 +34,7 @@ Chain strategy: pending
 
 ## Phase 0: Spikes (no product code)
 - [ ] 0.1 Hyprland throwaway-window spike, PC main. Open a disposable window (e.g. `foot`) on a spare workspace. NEVER act on or focus the active window; record its address first and assert it is unchanged after. Try keyed `hl.dsp.window.close/move` by address. Record the result in `design.md` Open Questions. Pass sets `KEYED=1`; otherwise keep the focus-then-act fallback.
-- [ ] 0.2 Device spikes (GrapheneOS): revoked Network permission gives EACCES on loopback? Is sticky `USB_STATE` readable without a permission? Record the results. Fallback: `BATTERY_PLUGGED_USB`.
+- [x] 0.2 Device spikes (GrapheneOS): revoked Network permission gives EACCES on loopback? Is sticky `USB_STATE` readable without a permission? Record the results. Fallback: `BATTERY_PLUGGED_USB`.
 
 ## Phase 1: S1 PC, link off (`~/m2/hipurbia`, main)
 - [ ] 1.1 RED `linux/tests/cases/test_pc_pad.sh`: `L off` writes the flag; CALLS has no `reverse` or broadcast; a second `L off` does not run `phone-screen off`; the relay answers `NO`; fake `cat on` clears the flag.
@@ -43,12 +43,14 @@ Chain strategy: pending
 - [ ] Verify: `bash linux/tests/run.sh`. Commit: `feat(pad): link-off flag stands down pushers`. PC bridge is Linux only: Win11 N/A.
 
 ## Phase 2: S1 phone, link off (`feat/android-os`)
-- [ ] 2.1 RED/GREEN `pc/Backoff.kt` + test: sequence, 60 s cap, `reset()`.
-- [ ] 2.2 RED/GREEN `pc/LinkPolicy.kt` + test: table over net x usb x opt-in (S8); empty means no dial.
-- [ ] 2.3 RED/GREEN `pc/NetworkWatch.kt` (Robolectric ShadowNetworkCapabilities + sticky intent) and `pc/LinkFlag.kt` (temp dir, atomic, null dir skipped).
-- [ ] 2.4 RED/GREEN `Pad.kt` `L` encoders; `PcLink.kt`: `L on` first after `OK`, `farewell()` sends `L off` (NonCancellable, 500 ms), no dial with empty routes, `PcState.Denied`; `Launcher.setPcLinkEnabled` writes the flag first; `KEY_TS_CELL`.
-- [ ] 2.5 `u?` still works with the switch off (S11).
-- [ ] Verify: `./gradlew testDebugUnitTest koverVerify`. Commit: `feat(launcher): link really off, network-aware backoff`.
+- [x] 2.1 RED/GREEN `pc/Backoff.kt` + test: sequence, 60 s cap, `reset()`.
+- [x] 2.2 RED/GREEN `pc/LinkPolicy.kt` + test: table over net x usb x opt-in (S8); empty means no dial.
+- [x] 2.3 RED/GREEN `pc/NetworkWatch.kt` (Robolectric ShadowNetworkCapabilities + sticky intent) and `pc/LinkFlag.kt` (temp dir, atomic, null dir skipped).
+- [x] 2.4 RED/GREEN `Pad.kt` `L` encoders; `PcLink.kt`: `L on` first after `OK`, `farewell()` sends `L off` (NonCancellable, 500 ms), no dial with empty routes, `PcState.Denied`; `Launcher.setPcLinkEnabled` writes the flag first; `KEY_TS_CELL`.
+- [x] 2.5 `u?` still works with the switch off (S11).
+- [x] Verify: `./gradlew testDebugUnitTest koverVerifyDebug` (plain `koverVerify` also runs the release variant, whose unit tests cannot start: ui-test-manifest is debug-only). Commit: `feat(launcher): link really off, network-aware backoff`.
+
+- [x] 2.6 (added) PcUpdate persists the newest build offered (`Launcher.KEY_UPDATE_TRIED`); the automatic check runs on (re)connect and then every 30 min; the manual button always works.
 
 ## Phase 3: S2 pager
 - [ ] 3.1 RED `PagerPagesTest`: all 8 flag combos, S1-S3 ids, old -1 cases stay.

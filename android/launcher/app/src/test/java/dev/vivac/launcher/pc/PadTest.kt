@@ -39,4 +39,10 @@ class PadTest {
         assertEquals("USB", Route.USB.label)
         assertEquals("Wi‑Fi", Route.WIFI.label)
     }
+
+    @Test
+    fun `the link announces itself as on or off, one line each`() {
+        assertEquals("L on", Pad.link(true))
+        assertEquals("L off", Pad.link(false))
+    }
 }

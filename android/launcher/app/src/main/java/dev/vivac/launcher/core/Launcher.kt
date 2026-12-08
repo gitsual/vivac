@@ -166,6 +166,10 @@ class Launcher(
     private val directory: Directory? = null,
     /** The phone's notifications for vivac's own shade; none in tests that do not need them. */
     val notices: Notices? = null,
+    /** Where the switch's state is left for the computer to read over adb; nowhere in tests that do not need it. */
+    private val linkFlag: dev.vivac.launcher.pc.LinkFlag = dev.vivac.launcher.pc.LinkFlag { },
+    /** Called as the switch goes off, while the line to the computer is still up, so it can say goodbye. */
+    private val onFarewell: () -> Unit = {},
 ) {
     var apps by mutableStateOf(emptyList<InstalledApp>()); private set
     var home by mutableStateOf(Home.decode(store.get(KEY_DOCK), store.get(KEY_PINNED), store.get(KEY_HIDDEN))); private set
@@ -180,8 +184,27 @@ class Launcher(
     val pcLinkEnabled: Boolean get() = linkOn
     private var linkOn by mutableStateOf(store.get(KEY_PC_LINK) != "0")
 
+    init { linkFlag.write(linkOn) }
+
+    /** The newest build of vivac the computer offered to install; asked about once, even across restarts. */
+    val updateTried: Long get() = store.get(KEY_UPDATE_TRIED)?.toLongOrNull() ?: 0L
+
+    fun setUpdateTried(code: Long) = store.put(mapOf(KEY_UPDATE_TRIED to code.toString()))
+
+    /** Whether Tailscale may be dialled over mobile data (it costs data); off until the user allows it. */
+    val tsOnCell: Boolean get() = tsCell
+    private var tsCell by mutableStateOf(store.get(KEY_TS_CELL) == "1")
+
+    fun setTsOnCell(on: Boolean) {
+        tsCell = on
+        store.put(mapOf(KEY_TS_CELL to if (on) "1" else "0"))
+    }
+
     /** Switches the whole computer link; off, both of its pages go and the camp shows. */
     fun setPcLinkEnabled(on: Boolean) {
+        // The file first: with no network the computer reads it over the cable, and the sockets come after it.
+        linkFlag.write(on)
+        if (!on) onFarewell()
         linkOn = on
         store.put(mapOf(KEY_PC_LINK to if (on) "1" else "0"))
         if (!on) { pcAvailable(false); screenAvailable(false) }
@@ -1333,6 +1356,8 @@ class Launcher(
         const val KEY_DOUBLE_TAP = "doubleTapLock"
         const val KEY_OWN_SHADE = "ownShade"
         const val KEY_PC_LINK = "pcLink"
+        const val KEY_TS_CELL = "tsOnCell"
+        const val KEY_UPDATE_TRIED = "updateTried"
         const val KEY_WALLPAPER = "wallpaper"
         const val KEY_VEIL = "veil"
         const val KEY_BLUR_SHEETS = "blurSheets"

@@ -49,18 +49,28 @@ class PcUpdate(
     private val say: (String) -> Unit,
     private val io: CoroutineDispatcher = Dispatchers.IO,
     private val version: suspend () -> Fetch = { Fetch.Failed },
+    /** The newest build ever offered to the user, kept across restarts: a declined confirmation is not asked again. */
+    tried: Long = own,
+    /** Keeps [tried] where a restart finds it. */
+    private val onTried: (Long) -> Unit = {},
 ) {
     var busy by mutableStateOf(false)
         private set
 
-    /** The last build [check] went for: a refused install is not tried again until the computer has a newer one. */
-    private var tried = own
+    /** The last build offered: a refused or declined install is not offered again until the computer has a newer one. */
+    private var tried = maxOf(own, tried)
+
+    private fun note(code: Long) {
+        if (code <= tried) return
+        tried = code
+        onTried(code)
+    }
 
     /** Silent unless there is something newer: no answer, no build or the same build say nothing. */
     suspend fun check() {
         val newest = (version() as? Fetch.Version)?.versionCode ?: return
         if (newest <= tried || busy) return
-        tried = newest
+        note(newest)
         run()
     }
 
@@ -79,6 +89,7 @@ class PcUpdate(
             when (val step = decideUpdate(own, fetch())) {
                 is UpdateStep.Say -> say(step.text)
                 is UpdateStep.Install -> {
+                    note(step.versionCode)
                     say("Instalando la versión ${step.versionCode}…")
                     if (!withContext(io) { installer.install(step.apk) }) say("No se pudo instalar la versión del ordenador")
                 }

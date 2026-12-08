@@ -52,6 +52,10 @@ class MainActivityTest {
     // The tests must never reach the live desktop (wayvnc on 127.0.0.1:5900, vivac-pc-pad): every dial is a fake.
     @Before
     fun noRealComputer() {
+        // The phone is on Wi-Fi, so the computer's network address is one worth dialling.
+        val cm = app.getSystemService(android.net.ConnectivityManager::class.java)
+        val wifi = org.robolectric.shadows.ShadowNetworkCapabilities.newInstance().also { shadowOf(it).addTransportType(android.net.NetworkCapabilities.TRANSPORT_WIFI) }
+        shadowOf(cm).setNetworkCapabilities(cm.activeNetwork, wifi)
         MainActivity.screenDialer = { dev.vivac.launcher.pc.ScreenDialer { screenDials.incrementAndGet(); throw java.io.IOException("no screen in tests") } }
         MainActivity.pcDialer = dev.vivac.launcher.pc.Dialer { _, _, _ -> pcDials.incrementAndGet(); null }
     }

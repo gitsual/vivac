@@ -83,7 +83,7 @@ fun LauncherApp(
     val pcState = pc?.state?.collectAsState()?.value
     val pcOnline = pcState as? dev.vivac.launcher.pc.PcState.Online
     val updateScope = androidx.compose.runtime.rememberCoroutineScope()
-    val pcUpdate = if (pc != null && installer != null) remember(pc, installer, ownVersion) { dev.vivac.launcher.pc.PcUpdate(ownVersion, pc::fetchUpdate, installer, actions::say, version = pc::fetchVersion) } else null
+    val pcUpdate = if (pc != null && installer != null) remember(pc, installer, ownVersion) { dev.vivac.launcher.pc.PcUpdate(ownVersion, pc::fetchUpdateOnce, installer, actions::say, version = pc::fetchVersion, tried = launcher.updateTried, onTried = launcher::setUpdateTried) } else null
     val updateFromPc: (() -> Unit)? = pcUpdate?.let { u -> { updateScope.launch { u.run() } } }
     // Always on: while the computer answers (cable, Wi-Fi or Tailscale), a newer build on it installs by itself.
     if (pcUpdate != null) androidx.compose.runtime.LaunchedEffect(pcUpdate, pcOnline != null) { if (pcOnline != null) pcUpdate.watch(PC_UPDATE_CHECK_MS) }
@@ -244,7 +244,7 @@ fun LauncherApp(
                 SettingsState(
                     locked = launcher.locked, wallpaper = launcher.showWallpaper, labels = launcher.labels, tintWidgets = launcher.tintWidgets, columns = launcher.columns,
                     dotsAllowed = dotsAllowed, counts = launcher.showCounts, swipeUp = launcher.swipeUp, swipeDown = launcher.swipeDown,
-                    doubleTapLock = launcher.doubleTapLock, ownShade = launcher.ownShade, pcLink = launcher.pcLinkEnabled, pcOnline = pcOnline != null && updateFromPc != null, updating = pcUpdate?.busy == true, isHome = actions.isHome(),
+                    doubleTapLock = launcher.doubleTapLock, ownShade = launcher.ownShade, pcLink = launcher.pcLinkEnabled, pcOnline = (pcOnline != null || !launcher.pcLinkEnabled) && updateFromPc != null, updating = pcUpdate?.busy == true, isHome = actions.isHome(),
                     iconStyle = launcher.iconStyle, iconPack = launcher.iconPack, packs = actions.iconPacks(),
                     contacts = launcher.searchContacts, calendar = launcher.searchCalendar, files = launcher.searchFiles, protectHidden = launcher.protectHidden, veil = launcher.veil, blurSheets = launcher.blurSheets, blurWallpaper = launcher.blurWallpaper, twoFinger = launcher.twoFinger, camps = launcher.camps, currentCamp = launcher.currentCamp,
                     apps = launcher.visibleApps(), swipeUpApp = launcher.swipeUpApp, swipeDownApp = launcher.swipeDownApp,
@@ -446,5 +446,5 @@ fun LauncherApp(
     }
 }
 
-/** How often vivac asks the computer, while it answers, whether it holds a newer build: one short line each time. */
-internal const val PC_UPDATE_CHECK_MS = 60_000L
+/** How often vivac asks the computer, while it answers, whether it holds a newer build: half an hour; a (re)connect asks at once. */
+internal const val PC_UPDATE_CHECK_MS = 30 * 60_000L
