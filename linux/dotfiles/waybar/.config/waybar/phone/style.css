@@ -16,3 +16,8 @@ window#waybar { font-size: 12px; }
 #custom-theme, #custom-fold { padding: 0 8px; margin: 4px 1px; }
 #custom-fold { background: rgba(67, 54, 63, 0.7); border-radius: 10px; border-bottom: 2px solid #979367; }
 #custom-power { margin: 4px 2px; padding: 0 8px; }
+
+/* The phone's reminder (ws-set.sh label phone): smaller, dimmer, dashed, so it
+   reads as help, not as a workspace; its tooltip says what each key does. */
+#workspaces #custom-wsswap { font-size: 0.85em; color: rgba(232, 213, 171, 0.55); border: 1px dashed rgba(232, 213, 171, 0.35); border-radius: 6px; padding: 0 4px; margin: 4px 0 4px 4px; }
+#workspaces #custom-wsswap.swapped { color: #979367; border-style: solid; }

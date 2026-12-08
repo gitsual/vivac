@@ -25,8 +25,11 @@ n="${1:-}"
 }
 # While the computer is on its second set (hypr/scripts/ws-set.sh) button N
 # is workspace N+10.
-# The phone's bar (--phone) is always 11..20.
-if ((phone)) || [[ -f "${XDG_CONFIG_HOME:-$HOME/.config}/hypr/generated/ws_set.lua" ]]; then
+# The phone's bar (--phone) is 11..20; while the phone traded its set with the
+# computer (vivac-phone-screen swap) the two bars trade too.
+swapped=0
+[[ -e "${XDG_RUNTIME_DIR:-/tmp}/vivac-phone-screen.swapped" ]] && swapped=1
+if ((phone ? !swapped : swapped)) || { ((!phone)) && [[ -f "${XDG_CONFIG_HOME:-$HOME/.config}/hypr/generated/ws_set.lua" ]]; }; then
 	n=$((n + 10))
 fi
 clients="$(hyprctl clients -j 2>/dev/null || echo '[]')"

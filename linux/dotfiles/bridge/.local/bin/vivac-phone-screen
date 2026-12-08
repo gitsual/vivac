@@ -5,6 +5,11 @@
 #   vivac-phone-screen toggle   on or off
 #   vivac-phone-screen switch   the phone swaps between this screen's viewer
 #                               and Termux (Super+Tab while it is a screen)
+#   vivac-phone-screen swap     the phone and this computer trade their sets
+#                               of workspaces (Super+Alt+Tab while it is a
+#                               screen): 1-10 to the phone and 11-20 here, or
+#                               back. Super+number stays 1-10 and Alt+number
+#                               11-20; each bar shows the set in front of it
 #   vivac-phone-screen watch    (started by toggle) turns it off once the
 #                               phone is unplugged
 #   vivac-phone-screen auto     (started with the session) the phone plugged
@@ -27,8 +32,8 @@
 # its own setting (the phone itself is not turned), awake (it does not dim or sleep, nor does this computer lock or
 # blank its screens meanwhile), and Alt+number /
 # Alt+Shift+number reach its workspaces. Off: all of it undone (the phone's
-# stay-awake setting as it was), and the
-# windows that were on the phone's workspaces come back to this monitor.
+# stay-awake setting as it was), the swap too, and every workspace 1-20 comes
+# back to this monitor with its windows.
 set -Eeuo pipefail
 
 self="$(readlink -f -- "${BASH_SOURCE[0]}")"
@@ -50,6 +55,9 @@ state="${XDG_RUNTIME_DIR:-/tmp}/vivac-phone-screen.pid"
 rotation="${XDG_RUNTIME_DIR:-/tmp}/vivac-phone-screen.rotation"
 stayon="${XDG_RUNTIME_DIR:-/tmp}/vivac-phone-screen.stayon"
 inhibit="${XDG_RUNTIME_DIR:-/tmp}/vivac-phone-screen.inhibit"
+# There while 1-10 are the phone's and 11-20 this computer's (swap); the bars'
+# scripts read it too.
+swapped="${XDG_RUNTIME_DIR:-/tmp}/vivac-phone-screen.swapped"
 viewer=com.gaurav.avnc
 bar_config="${XDG_CONFIG_HOME:-$HOME/.config}/waybar/phone/config"
 bar_style="${XDG_CONFIG_HOME:-$HOME/.config}/waybar/phone/style.css"
@@ -80,6 +88,87 @@ rule() {
 	hyprctl eval "$1" >/dev/null 2>&1 || true
 	[[ -n "$keeping" ]] && printf '%s\n' "$1" >>"$keeping"
 	return 0
+}
+
+# ws_rules PRIMARY PHONE_FIRST — the rules that open each workspace made from
+# now on where its set lives: PHONE_FIRST..+9 on the phone (the first of them
+# its default), the other ten on PRIMARY.
+ws_rules() {
+	local primary="$1" first="$2" n
+	printf 'hl.workspace_rule({ workspace = "%s", monitor = "%s", default = true })\n' "$first" "$output"
+	for ((n = first + 1; n < first + 10; n++)); do
+		printf 'hl.workspace_rule({ workspace = "%s", monitor = "%s" })\n' "$n" "$output"
+	done
+	for ((n = 1; n <= 20; n++)); do
+		((n >= first && n < first + 10)) && continue
+		printf 'hl.workspace_rule({ workspace = "%s", monitor = "%s" })\n' "$n" "$primary"
+	done
+}
+
+# primary_of MONITORS_JSON — this computer's first monitor.
+primary_of() { jq -r '[.[] | select(.name != "'"$output"'")][0].name // empty' <<<"$1"; }
+
+# swap — the two sets trade places: what exists moves now, what is made later
+# follows the rules (kept in the fragment for a reload), and the screens cross:
+# each shows what the other showed, the focus left on this computer.
+swap() {
+	mode_on || {
+		tell "$(i18n_get phone.swap_none)"
+		return 1
+	}
+	local monitors primary first id on shown_here shown_phone line
+	monitors="$(hyprctl monitors -j)"
+	primary="$(primary_of "$monitors")"
+	[[ -n "$primary" ]] || return 1
+	if [[ -e "$swapped" ]]; then
+		rm -f -- "$swapped"
+		first=11
+	else
+		: >"$swapped"
+		first=1
+	fi
+	while IFS= read -r line; do hyprctl eval "$line" >/dev/null 2>&1 || true; done < <(ws_rules "$primary" "$first")
+	if [[ -f "$fragment" ]]; then
+		{
+			grep -vF 'hl.workspace_rule(' "$fragment" || true
+			ws_rules "$primary" "$first"
+		} >"$fragment.tmp"
+		mv -f -- "$fragment.tmp" "$fragment"
+	fi
+	while IFS=$'\t' read -r id on; do
+		if ((id >= first && id < first + 10)); then
+			[[ "$on" == "$output" ]] || hypr_dispatch moveworkspacetomonitor "$id" "$output" >/dev/null 2>&1 || true
+		else
+			[[ "$on" != "$output" ]] || hypr_dispatch moveworkspacetomonitor "$id" "$primary" >/dev/null 2>&1 || true
+		fi
+	done < <(hyprctl workspaces -j | jq -r '.[] | select(.id >= 1 and .id <= 20) | [.id, .monitor] | @tsv')
+	shown_here="$(jq -r '.[] | select(.name == "'"$primary"'") | .activeWorkspace.id' <<<"$monitors")"
+	shown_phone="$(jq -r '.[] | select(.name == "'"$output"'") | .activeWorkspace.id' <<<"$monitors")"
+	# The screens cross: what this computer showed is on the phone now, and the
+	# phone's goes on here (focused last, so the keyboard stays here).
+	[[ "$shown_here" =~ ^([1-9]|1[0-9]|20)$ ]] && { hypr_dispatch workspace "$shown_here" >/dev/null 2>&1 || true; }
+	[[ "$shown_phone" =~ ^([1-9]|1[0-9]|20)$ ]] && { hypr_dispatch workspace "$shown_phone" >/dev/null 2>&1 || true; }
+	relayout
+	pkill -RTMIN+1 waybar 2>/dev/null || true
+}
+
+# relayout — every window laid out again: one moved to a monitor of another
+# scale may keep drawing at the old one (kitty's text came out half size on
+# the phone, now and then) until it is resized once more. The outer gap goes
+# one pixel wider and back, which resizes every tiled window twice.
+relayout() {
+	local css first
+	css="$(hyprctl getoption general:gaps_out -j 2>/dev/null | jq -r '.css // empty' 2>/dev/null)" || css=""
+	read -r first _ <<<"$css"
+	[[ "$first" =~ ^[0-9]+$ ]] || return 0
+	sleep 0.2
+	hyprctl eval "hl.config({ general = { gaps_out = $((first + 1)) } })" >/dev/null 2>&1 || true
+	sleep 0.2
+	if [[ "$css" =~ ^($first )*$first$ ]]; then
+		hyprctl eval "hl.config({ general = { gaps_out = $first } })" >/dev/null 2>&1 || true
+	else
+		hyprctl eval "hl.config({ general = { gaps_out = \"$css\" } })" >/dev/null 2>&1 || true
+	fi
 }
 
 # connect SERIAL [auto] — the screen to the phone over USB, and its viewer opened
@@ -119,7 +208,7 @@ on() {
 	w=$((w - inset))
 
 	monitors="$(hyprctl monitors -j)"
-	primary="$(jq -r '[.[] | select(.name != "'"$output"'")][0].name' <<<"$monitors")"
+	primary="$(primary_of "$monitors")"
 	right="$(jq -r '[.[] | select(.name != "'"$output"'") | .x + (.width / .scale)] | max | floor' <<<"$monitors")"
 	hyprctl output create headless "$output" >/dev/null
 	mkdir -p "$(dirname "$fragment")"
@@ -134,12 +223,13 @@ on() {
 	# Adding/removing an output disables owb's input-capture session (shared
 	# mouse/keyboard with the laptop) and owb never re-arms it: restart it.
 	systemctl --user try-restart owb.service >/dev/null 2>&1 || true
-	rule "hl.workspace_rule({ workspace = \"11\", monitor = \"$output\", default = true })"
-	for n in 12 13 14 15 16 17 18 19 20; do rule "hl.workspace_rule({ workspace = \"$n\", monitor = \"$output\" })"; done
-	for n in 1 2 3 4 5 6 7 8 9 10; do rule "hl.workspace_rule({ workspace = \"$n\", monitor = \"$primary\" })"; done
+	rm -f -- "$swapped"
+	while IFS= read -r n; do rule "$n"; done < <(ws_rules "$primary" 11)
 	# Super+Tab swaps the phone between the viewer and Termux: the computer's
 	# mouse lives only inside the viewer, so the way back is a key.
 	rule "hl.bind(\"SUPER + Tab\", hl.dsp.exec_cmd(\"$self switch\"))"
+	# Super+Alt+Tab trades the phone's set with this computer's.
+	rule "hl.bind(\"SUPER + ALT + Tab\", hl.dsp.exec_cmd(\"$self swap\"))"
 
 	mv -f -- "$keeping" "$fragment"
 	keeping=""
@@ -235,6 +325,23 @@ off() {
 	rm -f -- "$inhibit"
 	[[ "$lock" =~ ^[0-9]+$ ]] && kill "$lock" 2>/dev/null || true
 	rule "hl.unbind(\"SUPER + Tab\")"
+	rule "hl.unbind(\"SUPER + ALT + Tab\")"
+	# Every workspace 1-20 home before the phone's monitor goes, and made here
+	# from now on: Hyprland would otherwise rehome them as it pleases, and the
+	# rules would still name the gone phone until a reload.
+	local monitors primary id on
+	monitors="$(hyprctl monitors -j 2>/dev/null)" || monitors='[]'
+	primary="$(primary_of "$monitors")"
+	if [[ -n "$primary" ]]; then
+		for ((id = 1; id <= 20; id++)); do
+			hyprctl eval "hl.workspace_rule({ workspace = \"$id\", monitor = \"$primary\" })" >/dev/null 2>&1 || true
+		done
+		while IFS=$'\t' read -r id on; do
+			[[ "$on" == "$primary" ]] || hypr_dispatch moveworkspacetomonitor "$id" "$primary" >/dev/null 2>&1 || true
+		done < <(hyprctl workspaces -j 2>/dev/null | jq -r '.[] | select(.id >= 1 and .id <= 20) | [.id, .monitor] | @tsv')
+	fi
+	rm -f -- "$swapped"
+	pkill -RTMIN+1 waybar 2>/dev/null || true
 	rm -f -- "$fragment"
 	hyprctl output remove "$output" >/dev/null 2>&1 || true
 	# Adding/removing an output disables owb's input-capture session (shared
@@ -262,6 +369,7 @@ switch)
 		"$ADB" -s "$serial" shell am start -a android.intent.action.VIEW -d "vnc://127.0.0.1:$port" >/dev/null 2>&1 || true
 	fi
 	;;
+swap) swap ;;
 watch)
 	# Every few seconds while on: the phone gone ends it. Gone means missing
 	# several checks in a row: a USB blip (the phone re-enumerating, adb
@@ -311,7 +419,7 @@ auto)
 	done
 	;;
 *)
-	printf 'usage: vivac-phone-screen toggle | auto\n' >&2
+	printf 'usage: vivac-phone-screen toggle | swap | auto\n' >&2
 	exit 2
 	;;
 esac

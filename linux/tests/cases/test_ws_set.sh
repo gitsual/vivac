@@ -93,6 +93,42 @@ has 'hyprctl dispatch hl.dsp.focus({ workspace = 13 })' "a click on the phone's 
 out="$("$render" 3)"
 jq -e '.class != "active" and (.text | startswith("3"))' <<<"$out" >/dev/null || fail "button 3 does not show workspace 3 on the first set: $out"
 
+# Two reminders right of the ten buttons, one glyph each, only the one that
+# works now shown (an empty text hides it): the computer's (Alt+Tab) without the
+# phone as a screen, the phone's (Super+Alt+Tab) with it. Hovered, a panel says
+# what each key does.
+pc() { "$tool" label pc; }
+ph() { "$tool" label phone; }
+out="$(pc)" || fail "label pc failed"
+jq -e '.class == "first" and (.text | length) <= 2 and (.tooltip | contains("Alt+Tab") and contains("11") and (contains("Super+Alt+Tab") | not))' <<<"$out" >/dev/null ||
+	fail "the computer's reminder on 1-10 is not one glyph teaching Alt+Tab alone: $out"
+jq -e '.text == ""' <<<"$(ph)" >/dev/null || fail "the phone's reminder shows with no phone screen: $(ph)"
+ACTIVE=3 "$tool" toggle >/dev/null
+out="$(pc)"
+jq -e '.class == "second" and (.tooltip | contains("Alt+Tab") and contains("1 "))' <<<"$out" >/dev/null ||
+	fail "the computer's reminder on 11-20 does not say so: $out"
+"$tool" reset >/dev/null
+printf 'PHONE1\n' >"$sandbox/run/vivac-phone-screen.pid"
+jq -e '.text == ""' <<<"$(pc)" >/dev/null || fail "Alt+Tab is offered while the phone holds 11-20: $(pc)"
+out="$(ph)"
+jq -e '.class == "phone" and (.text | length) <= 2 and (.tooltip | contains("Super+Alt+Tab") and contains("Super+Tab"))' <<<"$out" >/dev/null ||
+	fail "the phone's reminder does not teach its keys: $out"
+: >"$sandbox/run/vivac-phone-screen.swapped"
+jq -e '.class == "swapped"' <<<"$(ph)" >/dev/null || fail "the phone's reminder ignores the swap: $(ph)"
+rm -f "$sandbox/run/vivac-phone-screen.pid" "$sandbox/run/vivac-phone-screen.swapped"
+bar="$repo_root/render/waybar/config.in"
+grep -qF '"custom/ws10", "custom/wsset", "custom/wsswap"]' "$bar" || fail "the reminders are not right of the ten buttons"
+grep -qF '"custom/wsset": {"exec": "$HOME/.config/hypr/scripts/ws-set.sh label pc", "return-type": "json", "signal": 1' "$bar" ||
+	fail "the computer's reminder does not follow the set"
+grep -qF '"custom/wsswap": {"exec": "$HOME/.config/hypr/scripts/ws-set.sh label phone", "return-type": "json", "signal": 1' "$bar" ||
+	fail "the phone's reminder does not follow the swap"
+grep -qF '#custom-wsset' "$repo_root/templates/waybar/.config/waybar/style.css.in" || fail "the reminders have no look of their own"
+# The phone's own bar carries the phone's reminder too: it is the screen in front.
+phone_bar="$repo_root/dotfiles/waybar/.config/waybar/phone/config"
+grep -qF '"custom/pws10", "custom/wsswap"]' "$phone_bar" || fail "the phone's bar has no reminder"
+grep -qF '"custom/wsswap": {"exec": "$HOME/.config/hypr/scripts/ws-set.sh label phone"' "$phone_bar" || fail "the phone's reminder on its bar does not follow the swap"
+grep -qF '#custom-wsswap' "$repo_root/dotfiles/waybar/.config/waybar/phone/style.css" || fail "the phone's reminder has no look of its own"
+
 # The key and the configuration.
 hypr="$repo_root/templates/hypr/.config/hypr/hyprland.lua.in"
 grep -qF 'hl.bind("ALT + Tab", hl.dsp.exec_cmd("$HOME/.config/hypr/scripts/ws-set.sh toggle"))' "$hypr" ||

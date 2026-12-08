@@ -16,9 +16,11 @@ n="${1:-}"
 	printf 'ws-go: workspace must be 1..10, got %s\n' "$n" >&2
 	exit 2
 }
-# The phone's bar (--phone) is always 11..20.
+# The phone's bar (--phone) is 11..20, or 1..10 while the phone traded its set
+# with the computer (vivac-phone-screen swap; ws-set.sh offset knows it too).
 if ((phone)); then
 	offset=10
+	[[ -e "${XDG_RUNTIME_DIR:-/tmp}/vivac-phone-screen.swapped" ]] && offset=0
 else
 	offset="$("$hypr_scripts/ws-set.sh" offset 2>/dev/null)" || offset=0
 fi

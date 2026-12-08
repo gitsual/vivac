@@ -46,7 +46,7 @@ if "hyprland/workspaces" in config or "hyprland/workspaces" in config["modules-l
 group = config.get("group/workspaces")
 buttons = ["custom/ws%d" % n for n in range(1, 11)]
 if group is None or "group/workspaces" not in config["modules-left"]: problems.append("group/workspaces is not on the bar")
-elif group.get("modules") != buttons: problems.append("the group does not hold custom/ws1..ws10 in order")
+elif group.get("modules") != buttons + ["custom/wsset", "custom/wsswap"]: problems.append("the group does not hold custom/ws1..ws10 in order, then the two reminders")
 for n, name in enumerate(buttons, 1):
     ws = config.get(name)
     if ws is None: problems.append(name + " is not defined"); continue

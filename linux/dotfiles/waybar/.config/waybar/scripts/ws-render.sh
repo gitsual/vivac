@@ -29,11 +29,15 @@ icons="${WS_ICONS:-${XDG_CONFIG_HOME:-$HOME/.config}/waybar/workspace-icons.json
 set_fragment="${XDG_CONFIG_HOME:-$HOME/.config}/hypr/generated/ws_set.lua"
 offset=0
 [[ -f "$set_fragment" ]] && offset=10
-# The phone's bar is always 11..20 and lights what that monitor shows.
+# The phone traded its set with the computer (vivac-phone-screen swap): the
+# computer shows 11..20 and the phone 1..10.
+swapped=0
+[[ -e "${XDG_RUNTIME_DIR:-/tmp}/vivac-phone-screen.swapped" ]] && swapped=1 offset=10
+# The phone's bar is 11..20 (1..10 swapped) and lights what that monitor shows.
 screen=""
 if [[ "${1:-}" == --phone ]]; then
 	shift
-	offset=10 screen=VIVAC-PHONE
+	offset=$((swapped ? 0 : 10)) screen=VIVAC-PHONE
 	[[ -n "${1:-}" ]] || {
 		printf 'ws-render: --phone needs a button 1..10\n' >&2
 		exit 2

@@ -35,3 +35,9 @@ tooltip label { color: #@COLOR_FG@; }
 #custom-security.alert, #custom-system.critical { color: #@COLOR_URGENT@; border-bottom: 2px solid #@COLOR_URGENT@; }
 #tray { padding: 0 8px; margin: 5px 1px; border-radius: 10px; }
 #tray > .needs-attention { box-shadow: inset 0 -2px #@COLOR_URGENT@; }
+
+/* The two reminders right of the workspaces (ws-set.sh label): smaller, dimmer
+   and framed by a dashed line, so they read as help, not as workspaces. */
+#workspaces #custom-wsset, #workspaces #custom-wsswap { font-size: 0.85em; color: rgba(232, 213, 171, 0.55); border: 1px dashed rgba(232, 213, 171, 0.35); border-radius: 6px; padding: 0 4px; margin: 4px 0 4px 4px; }
+#workspaces #custom-wsset:hover, #workspaces #custom-wsswap:hover { color: #E8D5AB; border-color: #E8D5AB; }
+#workspaces #custom-wsswap.swapped { color: #979367; border-style: solid; }
