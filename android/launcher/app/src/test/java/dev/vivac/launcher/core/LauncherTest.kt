@@ -1568,4 +1568,34 @@ class LauncherTest {
         l.setUpdateTried(1234567L)
         assertEquals(1234567L, launcher().updateTried)
     }
+
+    @Test
+    fun `the native page is shown only while the computer answers, Back comes home, and it goes with the computer or the switch`() {
+        val l = launcher()
+        l.showPage(Launcher.NATIVE_PAGE)
+        assertEquals("no computer: the camp stays", 0, l.page)
+        l.pcAvailable(true)
+        l.showPage(Launcher.NATIVE_PAGE)
+        assertEquals(Launcher.NATIVE_PAGE, l.page)
+        assertTrue(l.canGoBack)
+        assertTrue(l.back())
+        assertEquals(0, l.page)
+        l.showPage(Launcher.NATIVE_PAGE)
+        l.onHomePressed()
+        assertEquals(0, l.page)
+        l.showPage(Launcher.NATIVE_PAGE)
+        l.pcAvailable(false)
+        assertEquals("the computer went away: a valid page", 0, l.page)
+        l.pcAvailable(true)
+        l.showPage(Launcher.NATIVE_PAGE)
+        l.setPcLinkEnabled(false)
+        assertEquals("the switch off: the camp", 0, l.page)
+        l.showPage(Launcher.NATIVE_PAGE)
+        assertEquals("and nothing brings it back", 0, l.page)
+        l.showPage(-1)
+        assertEquals(0, l.page)
+        l.showPage(1)
+        l.pcAvailable(false)
+        assertEquals("a ladera is not touched when the computer goes", 1, l.page)
+    }
 }

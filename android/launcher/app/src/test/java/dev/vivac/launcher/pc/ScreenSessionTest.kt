@@ -71,7 +71,7 @@ class ScreenSessionTest {
 
     private fun session(vararg lines: FakeRfbConn, on: CoroutineDispatcher = io) = ScreenSession(
         { dials.incrementAndGet(); lines.getOrNull(conns.size)?.also { conns += it } ?: throw IOException("nobody") },
-        io = on, retryMs = 10,
+        io = on, backoff = Backoff(unitMs = 2),
     )
 
     private fun hello(c: FakeRfbConn, w: Int = 4, h: Int = 2) = c.server.feed(Wire.hello38(w, h, "pc"))
@@ -285,7 +285,7 @@ class ScreenSessionTest {
                 }
             }
             peer.start()
-            val s = ScreenSession(SocketScreenDialer(port = server.localPort), io, 10)
+            val s = ScreenSession(SocketScreenDialer(port = server.localPort), io, Backoff(unitMs = 2))
             running(s) { assertEquals(ScreenState.Online(3, 3, "real"), s.online()) }
             peer.join(3000)
         }
@@ -326,5 +326,19 @@ class ScreenSessionTest {
         running(s) { s.online() }
         assertTrue("cancelling closes the line", c.closed)
         assertEquals(ScreenState.Offline, s.state.value)
+    }
+
+    @Test(timeout = 10000)
+    fun `a long wait between tries ends at once when the network changes`() {
+        val net = FakeNetwork(NetSnapshot(cell = true))
+        val c = FakeRfbConn(); hello(c)
+        var up = false
+        val s = ScreenSession({ dials.incrementAndGet(); if (up) c else throw IOException("nobody") }, io = io, backoff = Backoff(unitMs = 600_000), net = net)
+        running(s) {
+            while (dials.get() == 0) kotlinx.coroutines.delay(2)
+            up = true
+            net.change(NetSnapshot(wifi = true))
+            s.online()
+        }
     }
 }

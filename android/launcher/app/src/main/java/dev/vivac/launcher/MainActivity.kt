@@ -50,7 +50,7 @@ class MainActivity : ComponentActivity() {
     private var stamp by mutableStateOf("")
     /** The computer, reached over the cable or the network while vivac is on screen. */
     /** The computer's screen over VNC (127.0.0.1:5900, adb reverse), kept while vivac is on screen. */
-    private val screenSession by lazy { dev.vivac.launcher.pc.ScreenSession(screenDialer(this)) }
+    private val screenSession by lazy { dev.vivac.launcher.pc.ScreenSession(screenDialer(this), net = network) }
     /** Where the phone is connected: the cable, Wi-Fi or mobile data decide which of the computer's addresses are tried. */
     private val network by lazy { dev.vivac.launcher.pc.AndroidNetworkWatch(this) }
     private val pc by lazy { dev.vivac.launcher.pc.PcLink(dev.vivac.launcher.pc.PairReceiver.store(this), pcDialer, net = network, tsOnCell = { launcher.tsOnCell }) }
@@ -211,7 +211,7 @@ class MainActivity : ComponentActivity() {
         const val ACTION_OPEN_AVISOS = "dev.vivac.launcher.action.OPEN_AVISOS"
 
         val REAL_SCREEN_DIALER: (android.content.Context) -> dev.vivac.launcher.pc.ScreenDialer =
-            { dev.vivac.launcher.pc.PairedScreenDialer(dev.vivac.launcher.pc.PairReceiver.store(it)) }
+            { dev.vivac.launcher.pc.PairedScreenDialer(dev.vivac.launcher.pc.PairReceiver.store(it), watch = dev.vivac.launcher.pc.AndroidNetworkWatch(it), tsOnCell = { dev.vivac.launcher.apps.PrefsStore(it.getSharedPreferences("home", 0)).get(dev.vivac.launcher.core.Launcher.KEY_TS_CELL) == "1" }) }
         val REAL_PC_DIALER: dev.vivac.launcher.pc.Dialer = dev.vivac.launcher.pc.SocketDialer()
 
         /** How the computer's screen is dialed; tests swap it so they never reach a live desktop. */

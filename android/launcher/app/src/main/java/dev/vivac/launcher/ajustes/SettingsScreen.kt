@@ -60,6 +60,10 @@ data class SettingsState(
     val ownShade: Boolean = false,
     /** Whether vivac talks to the computer (touchpad and screen pages). */
     val pcLink: Boolean = true,
+    /** Whether Tailscale may be dialled over mobile data (it spends data). */
+    val tsOnCell: Boolean = false,
+    /** Android refuses vivac the network (the Network permission is revoked). */
+    val pcDenied: Boolean = false,
     /** Whether the computer answers now: updating from it needs it. */
     val pcOnline: Boolean = false,
     /** An update from the computer is downloading now. */
@@ -112,6 +116,7 @@ class SettingsActions(
     val toggleDoubleTap: () -> Unit = {},
     val toggleOwnShade: () -> Unit = {},
     val togglePcLink: () -> Unit = {},
+    val toggleTsOnCell: () -> Unit = {},
     val updateFromPc: () -> Unit = {},
     val backUp: () -> Unit = {},
     val restore: () -> Unit = {},
@@ -193,7 +198,9 @@ fun SettingsScreen(state: SettingsState, act: SettingsActions) {
             Toggle("Barra y avisos de vivac en todas las apps", "La barra de vivac tapa la de Android y, al bajar la cortina, se abre Avisos. Usa el servicio de accesibilidad de vivac, que no lee nada.", state.ownShade, act.toggleOwnShade)
 
             Section("ORDENADOR")
-            Toggle("Conexión con el ordenador", "El touchpad y la pantalla del ordenador, a la izquierda del campamento. Apagada, vivac no lo busca.", state.pcLink, act.togglePcLink)
+            Toggle("Conexión con el ordenador", "Con ella van el touchpad, los escritorios 11–20 y la pantalla del ordenador, a la izquierda del campamento. Apagada, se detiene todo: vivac no busca el ordenador, no abre la pantalla y el ordenador no le empuja nada.", state.pcLink, act.togglePcLink)
+            if (state.pcDenied) Text("vivac no tiene permiso de red: actívalo en los ajustes de la app.", style = Type.small.copy(color = Ink.accentText))
+            Toggle("Tailscale con datos móviles", "Buscar el ordenador por Tailscale también con datos móviles, que gasta datos. Apagado, solo por Wi-Fi o cable.", state.tsOnCell, act.toggleTsOnCell)
             dev.vivac.launcher.pc.UpdateButton(state.updating, state.pcOnline, act.updateFromPc, Modifier.fillMaxWidth())
 
             Section("GESTOS")

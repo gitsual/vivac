@@ -52,7 +52,7 @@ class ScreenPageTest {
     @get:Rule val compose = createComposeRule()
     private val scope = CoroutineScope(Dispatchers.Default)
     private val conn = FakeRfbConn()
-    private val session = ScreenSession({ conn }, Dispatchers.Default, 10)
+    private val session = ScreenSession({ conn }, Dispatchers.Default, Backoff(unitMs = 2))
 
     // The reader blocks in the fake socket, deaf to cancellation: hang up so its thread is given back.
     @After fun stop() { scope.cancel(); conn.server.hangUp() }

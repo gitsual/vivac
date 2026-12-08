@@ -57,6 +57,7 @@ import dev.vivac.launcher.avisos.Control
 import dev.vivac.launcher.avisos.Quick
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.platform.testTag
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -1717,10 +1718,25 @@ class LauncherAppTest {
         store.values[TwoFinger.TWO_UP.key] = Gesture.SEARCH.name
         val conn = dev.vivac.launcher.pc.FakeRfbConn()
         conn.server.feed(dev.vivac.launcher.pc.Wire.hello38(40, 20, "arch"))
-        val session = dev.vivac.launcher.pc.ScreenSession({ conn }, kotlinx.coroutines.Dispatchers.Default, 10)
+        val session = dev.vivac.launcher.pc.ScreenSession({ conn }, kotlinx.coroutines.Dispatchers.Default, dev.vivac.launcher.pc.Backoff(unitMs = 2))
+        val pcLine = dev.vivac.launcher.pc.PcLink(
+            object : dev.vivac.launcher.pc.PairingStore {
+                override fun load() = dev.vivac.launcher.pc.Pairing("t0k", "arch", null, 8223)
+                override fun save(p: dev.vivac.launcher.pc.Pairing) = Unit
+            },
+            { _, _, _ -> dev.vivac.launcher.pc.FakeConn("OK arch") },
+            backoff = dev.vivac.launcher.pc.Backoff(unitMs = 1), keepAliveMs = 50,
+        )
         launcher = Launcher(FakeSource(listOf(termux, maps, settings)), store, actions, widgets).also { it.refresh() }
-        compose.setContent { LauncherApp(launcher, "mar 17 nov · 15:48", facts, actions, views, screen = session) }
+        compose.setContent { LauncherApp(launcher, "mar 17 nov · 15:48", facts, actions, views, pc = pcLine, screen = session) }
+        compose.waitUntil(5000) { launcher.pcPage }
+        assertTrue("on the camp the screen is not dialled", session.state.value is dev.vivac.launcher.pc.ScreenState.Offline && !launcher.screenPage)
+        // Looking at the computer's touchpad is what asks for its screen.
+        compose.runOnUiThread { launcher.showPage(-1) }
+        compose.waitForIdle()
         compose.waitUntil(5000) { launcher.screenPage }
+        compose.runOnUiThread { launcher.showPage(0) }
+        compose.waitForIdle()
         assertFalse("not in view, no pictures asked for", session.visible)
         compose.onNodeWithTag("screen").assertDoesNotExist()
         // A swipe right from the camp lands on the computer's screen, left of it.
@@ -1778,11 +1794,13 @@ class LauncherAppTest {
         )
         val rfb = dev.vivac.launcher.pc.FakeRfbConn()
         rfb.server.feed(dev.vivac.launcher.pc.Wire.hello38(40, 20, "arch"))
-        val session = dev.vivac.launcher.pc.ScreenSession({ screenDials.incrementAndGet(); rfb }, kotlinx.coroutines.Dispatchers.Default, 10)
+        val session = dev.vivac.launcher.pc.ScreenSession({ screenDials.incrementAndGet(); rfb }, kotlinx.coroutines.Dispatchers.Default, dev.vivac.launcher.pc.Backoff(unitMs = 2))
         launcher = Launcher(FakeSource(listOf(termux, maps, settings)), store, actions, widgets).also { it.refresh() }
         compose.setContent { LauncherApp(launcher, "mar 17 nov · 15:48", facts, actions, views, pc = link, screen = session) }
-        compose.waitUntil(5000) { launcher.pcPage && launcher.screenPage }
+        compose.waitUntil(5000) { launcher.pcPage }
         compose.runOnUiThread { launcher.showPage(-1) }
+        compose.waitForIdle()
+        compose.waitUntil(5000) { launcher.screenPage }
         compose.waitForIdle()
         compose.onNodeWithText("Conexión con el ordenador").assertIsDisplayed().performClick()
         compose.waitUntil(5000) { !launcher.pcPage && !launcher.screenPage }
@@ -1803,6 +1821,8 @@ class LauncherAppTest {
         // Polled with a deadline, not one fixed sleep: the dialers run on their own threads. waitForIdle (not
         // waitUntil) so the paused main looper runs the restarted effects.
         val deadline = System.nanoTime() + 5_000_000_000
+        compose.runOnUiThread { launcher.showPage(-1) }
+        compose.waitForIdle()
         val dialing = { pcDials.get() > pcSoFar && screenDials.get() > screenSoFar }
         while (!dialing() && System.nanoTime() < deadline) { compose.waitForIdle(); Thread.sleep(10) }
         assertTrue("dialing again once back on", dialing())
@@ -1863,5 +1883,72 @@ class LauncherAppTest {
         compose.onNodeWithText("Actualizar desde el ordenador").performScrollTo().assertIsEnabled().performClick()
         compose.waitUntil(5000) { installer.installed.size == 1 }
         assertEquals(listOf("VIVAC-PAD 1 t0k", dev.vivac.launcher.pc.Pad.UPDATE), conn.written.toList())
+    }
+
+    @Test
+    fun `settings say that off stops the whole link and name its three pages, and Tailscale over mobile data is its own switch`() {
+        launcher = Launcher(FakeSource(listOf(termux, maps, settings)), store, actions, widgets).also { it.refresh() }
+        compose.setContent { LauncherApp(launcher, "mar 17 nov · 15:48", facts, actions, views) }
+        compose.runOnUiThread { launcher.openSettings() }
+        compose.waitForIdle()
+        compose.onNodeWithText("el ordenador no le empuja nada", substring = true).performScrollTo().assertIsDisplayed()
+        compose.onNodeWithText("touchpad, los escritorios 11–20 y la pantalla", substring = true).assertExists()
+        assertFalse(launcher.tsOnCell)
+        compose.onNodeWithText("Tailscale con datos móviles").performScrollTo().performClick()
+        assertTrue(launcher.tsOnCell)
+        compose.onNodeWithText("Tailscale con datos móviles").performScrollTo().performClick()
+        assertFalse(launcher.tsOnCell)
+    }
+
+    @Test
+    fun `a refused network is said as such in settings, not as the computer being off`() {
+        val link = dev.vivac.launcher.pc.PcLink(
+            object : dev.vivac.launcher.pc.PairingStore {
+                override fun load() = dev.vivac.launcher.pc.Pairing("t0k", "arch", "100.1.2.3", 8223)
+                override fun save(p: dev.vivac.launcher.pc.Pairing) = Unit
+            },
+            { _, _, _ -> throw dev.vivac.launcher.pc.DialDeniedException("EACCES") },
+            backoff = dev.vivac.launcher.pc.Backoff(unitMs = 5), keepAliveMs = 50,
+        )
+        launcher = Launcher(FakeSource(listOf(termux, maps, settings)), store, actions, widgets).also { it.refresh() }
+        compose.setContent { LauncherApp(launcher, "mar 17 nov · 15:48", facts, actions, views, pc = link) }
+        compose.runOnUiThread { launcher.openSettings() }
+        compose.waitForIdle()
+        compose.waitUntil(5000) { compose.onAllNodesWithText("vivac no tiene permiso de red", substring = true).fetchSemanticsNodes().isNotEmpty() }
+    }
+
+    @Test
+    fun `the workspaces page sits between the touchpad and the camp while the computer answers, takes its touches, and Back comes home`() {
+        val pcLine = dev.vivac.launcher.pc.PcLink(
+            object : dev.vivac.launcher.pc.PairingStore {
+                override fun load() = dev.vivac.launcher.pc.Pairing("t0k", "arch", null, 8223)
+                override fun save(p: dev.vivac.launcher.pc.Pairing) = Unit
+            },
+            { _, _, _ -> dev.vivac.launcher.pc.FakeConn("OK arch") },
+            backoff = dev.vivac.launcher.pc.Backoff(unitMs = 1), keepAliveMs = 50,
+        )
+        launcher = Launcher(FakeSource(listOf(termux, maps, settings)), store, actions, widgets).also { it.refresh() }
+        compose.setContent {
+            LauncherApp(launcher, "mar 17 nov · 15:48", facts, actions, views, pc = pcLine, native = { m ->
+                androidx.compose.foundation.layout.Box(m.then(androidx.compose.ui.Modifier.testTag("native"))) { androidx.compose.material3.Text("escritorios") }
+            })
+        }
+        compose.waitUntil(5000) { launcher.pcPage }
+        compose.runOnUiThread { launcher.showPage(Launcher.NATIVE_PAGE) }
+        compose.mainClock.advanceTimeBy(2_000)
+        compose.waitForIdle()
+        assertEquals(Launcher.NATIVE_PAGE, launcher.page)
+        compose.onNodeWithTag("native").assertIsDisplayed()
+        // A swipe right from the workspaces would be the camp's own gesture; here the page keeps it.
+        compose.runOnUiThread { launcher.back() }
+        compose.mainClock.advanceTimeBy(2_000)
+        compose.waitForIdle()
+        assertEquals(0, launcher.page)
+        compose.onNodeWithTag("native").assertDoesNotExist()
+        // A swipe from the camp lands on it (no screen page between).
+        compose.onRoot().performTouchInput { swipe(Offset(width * 0.2f, centerY), Offset(width * 0.8f, centerY), 250) }
+        compose.mainClock.advanceTimeBy(2_000)
+        compose.waitForIdle()
+        assertEquals(Launcher.NATIVE_PAGE, launcher.page)
     }
 }

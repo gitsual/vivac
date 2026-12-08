@@ -69,10 +69,11 @@ class MainActivityTest {
     @Test
     fun `on screen it looks for the computer only through the dialers it is given`() {
         start()
-        compose.waitUntil(5000) { screenDials.get() > 0 }
-        // The touchpad link only dials once paired: pair it, and it asks the fake as well.
+        // The touchpad link only dials once paired: pair it, and it asks the fake.
         dev.vivac.launcher.pc.PairReceiver.store(app).save(dev.vivac.launcher.pc.Pairing("t0k", "arch", "100.1.2.3", 8223))
         compose.waitUntil(10_000) { pcDials.get() > 0 }
+        // The screen's line waits for one of the computer's pages to be in view: on the camp it is never dialled.
+        assertEquals(0, screenDials.get())
     }
 
     @Before

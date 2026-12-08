@@ -53,11 +53,11 @@ Chain strategy: pending
 - [x] 2.6 (added) PcUpdate persists the newest build offered (`Launcher.KEY_UPDATE_TRIED`); the automatic check runs on (re)connect and then every 30 min; the manual button always works.
 
 ## Phase 3: S2 pager
-- [ ] 3.1 RED `PagerPagesTest`: all 8 flag combos, S1-S3 ids, old -1 cases stay.
-- [ ] 3.2 GREEN `core/PagerPages.kt`, `Launcher.kt` (`NATIVE_PAGE=-3`, `showPage`, `back()`), `LauncherApp.kt` wiring.
-- [ ] 3.3 RED/GREEN `pc/ScreenDemand.kt` (30 s linger) + `ScreenSession.kt` gating; test S5.
-- [ ] 3.4 `SettingsScreen.kt`: new copy + "Tailscale con datos moviles" toggle; string assertion (S7).
-- [ ] Verify: `./gradlew testDebugUnitTest koverVerify`. Commit: `feat(launcher): native page slot and lazy VNC`.
+- [x] 3.1 RED `PagerPagesTest`: all 8 flag combos, S1-S3 ids, old -1 cases stay.
+- [x] 3.2 GREEN `core/PagerPages.kt`, `Launcher.kt` (`NATIVE_PAGE=-3`, `showPage`, `back()`), `LauncherApp.kt` wiring.
+- [x] 3.3 RED/GREEN `pc/ScreenDemand.kt` (30 s linger) + `ScreenSession.kt` gating; test S5.
+- [x] 3.4 `SettingsScreen.kt`: new copy + "Tailscale con datos moviles" toggle; string assertion (S7).
+- [x] Verify: `./gradlew testDebugUnitTest koverVerifyDebug`. Commit: `feat(launcher): native page slot and lazy VNC`. NOTE: pager order is now [pad][native][screen][camp] per the approved design (ids unchanged: pad -1, screen -2, native -3).
 
 ## Phase 4: S3a duplex reader
 - [ ] 4.1 RED `PcLinkTest` with a scripted `FakeConn`: an unsolicited `n` between pongs keeps the link; `u?` with APK bytes; `i` frame completes `pendingImages`; unknown lines ignored.

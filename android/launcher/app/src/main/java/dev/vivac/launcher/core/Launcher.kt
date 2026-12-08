@@ -213,7 +213,7 @@ class Launcher(
     /** The computer came or went; gone, its page goes too and the camp shows. */
     fun pcAvailable(on: Boolean) {
         pcPage = on && pcLinkEnabled
-        if (!on && page == -1) page = 0
+        if (!on && (page == -1 || page == NATIVE_PAGE)) page = 0
     }
 
     /** Whether the computer's screen session is online, so its page waits left of the camp, past the touchpad ([SCREEN_PAGE]). */
@@ -1154,7 +1154,11 @@ class Launcher(
 
     /** Shows [page]: the camp, a ladera, or the empty one past the last, where a new ladera starts. */
     fun showPage(page: Int) {
-        this.page = if (page == SCREEN_PAGE) (if (screenPage) SCREEN_PAGE else 0) else page.coerceIn(if (pcPage) -1 else 0, board.pages)
+        this.page = when (page) {
+            SCREEN_PAGE -> if (screenPage) SCREEN_PAGE else 0
+            NATIVE_PAGE -> if (pcPage) NATIVE_PAGE else 0
+            else -> page.coerceIn(if (pcPage) -1 else 0, board.pages)
+        }
     }
 
     /** The ladera the app picker is adding to, while it is open. */
@@ -1346,6 +1350,8 @@ class Launcher(
          * arithmetic can overflow on it.
          */
         const val SCREEN_PAGE = -2
+        /** The computer's workspaces 11-20, as a page of vivac's own. */
+        const val NATIVE_PAGE = -3
         const val KEY_DOCK = "dock"
         const val KEY_PINNED = "pinned"
         const val KEY_HIDDEN = "hidden"
