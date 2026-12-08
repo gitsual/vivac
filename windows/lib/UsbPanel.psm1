@@ -14,7 +14,7 @@ function Show-UsbDriveMenu {
   <Button x:Name="EjectDrive" Style="{StaticResource KitGhost}" HorizontalContentAlignment="Stretch"/>
 </StackPanel>
 '@
-    $window = New-VivacWindow (Get-WindowXaml 'vivac - usb' 390 240 (Get-KitPanelXaml $p 0xE88E $drive $body @(@('Esc', (T 'bt.key.close')))))
+    $window = New-VivacWindow (Get-WindowXaml 'vivac - usb' 390 240 (Get-KitPanelXaml $p 0xE88E $drive $body @(, @('Esc', (T 'bt.key.close')))))
     Set-KitDropDown $window
     $window.FindName('Subtitle').Text = T 'bar.disks'
     $browse = $window.FindName('BrowseDrive')
