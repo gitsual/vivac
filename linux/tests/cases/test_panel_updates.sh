@@ -100,4 +100,23 @@ rmdir "$sandbox/modules/7.3.5-arch1-1"
 rm -rf "$sandbox/cache"/*
 line="$(PATH="$sandbox/uname-only" /usr/bin/python3 "$repo_root/dotfiles/ricer/.local/bin/vivac-panel" waybar updates)"
 /usr/bin/python3 -c 'import json,sys; d=json.loads(sys.argv[1]); assert d["text"]!="" and d["class"]=="pending", d' "$line" || fail "restart only: $line"
-printf 'ok: updates backend (4 origins, blocked, restart marks, bar line, cache, no tools)\n'
+# "Update everything" (the panel's button and the bar's right click) opens on
+# the workspace in view: Hyprland's own exec through lib/hypr-ipc.sh, never a
+# child of the bar, which initial workspace tracking would send to workspace 1.
+mkdir "$sandbox/launch"
+cat >"$sandbox/launch/hyprctl" <<'FAKE'
+#!/usr/bin/env bash
+printf '%s\n' "$*" >"$SANDBOX/hyprctl-args"
+FAKE
+cat >"$sandbox/launch/kitty" <<'FAKE'
+#!/usr/bin/env bash
+printf 'kitty %s\n' "$*" >"$SANDBOX/kitty-args"
+FAKE
+chmod +x "$sandbox/launch/hyprctl" "$sandbox/launch/kitty"
+PATH="$sandbox/launch:$PATH" VIVAC_HYPR_IPC_MODE=lua /usr/bin/python3 "$repo_root/dotfiles/ricer/.local/bin/vivac-panel" updates launch \
+	|| fail 'vivac-panel updates launch failed'
+for _ in $(seq 1 50); do [[ -s "$sandbox/hyprctl-args" ]] && break; sleep 0.1; done
+[[ ! -e "$sandbox/kitty-args" ]] || fail 'update everything opened kitty as a child of the panel'
+args="$(<"$sandbox/hyprctl-args")" || fail 'update everything did not go through hyprctl'
+[[ "$args" == "dispatch hl.dsp.exec_cmd("*"kitty --class vivac-update -e "*"update-system.sh"* ]] || fail "update everything: $args"
+printf 'ok: updates backend (4 origins, blocked, restart marks, bar line, cache, no tools, current workspace)\n'

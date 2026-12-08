@@ -18,6 +18,7 @@ import html
 import json
 import os
 import re
+import shlex
 import shutil
 import subprocess
 import time
@@ -222,12 +223,26 @@ GLYPH_RESTART, GLYPH_OK, GLYPH_LOCK = "\U000F0709", "\U000F05E0", "\U000F033E"
 UPDATE_SCRIPT = Path.home() / ".config" / "waybar" / "scripts" / "update-system.sh"
 
 
+HYPR_IPC = Path(__file__).resolve().parents[1] / "hypr-ipc.sh"
+
+
 def launch_update() -> None:
-    """The host's own script, in a terminal of its own."""
-    subprocess.Popen(["kitty", "--class", "vivac-update", "-e", str(UPDATE_SCRIPT)], start_new_session=True)
+    """The host's own script, in a terminal of its own, on the workspace in view.
+
+    Hyprland's own exec (lib/hypr-ipc.sh speaks hyprlang or Lua), not a child
+    of this process: with initial workspace tracking a child of the bar opens
+    where the bar was started, always workspace 1.
+    """
+    subprocess.Popen(
+        ["bash", "-c", '. "$1" && hypr_dispatch exec -- kitty --class vivac-update -e "$2"',
+         "vivac-update", str(HYPR_IPC), str(UPDATE_SCRIPT)],
+        start_new_session=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 
 
-def main() -> int:
+def main(action: str | None = None) -> int:
+    if action == "launch":  # the bar's right click: straight to the update
+        launch_update()
+        return 0
     import threading
 
     from .kit import T, gtk_kit
