@@ -22,15 +22,19 @@ relevant='^(workspace|focusedmon|openwindow|closewindow|movewindow|movewindowv2|
 declare -a urgent=()
 
 snapshot() {
-	local clients workspaces active tmp
+	local clients workspaces active monitors tmp
 	clients="$("$hyprctl_cmd" -j clients)"
 	workspaces="$("$hyprctl_cmd" -j workspaces)"
 	active="$("$hyprctl_cmd" -j activeworkspace)"
+	# What each monitor shows: the phone's bar lights the workspace on screen
+	# there even while the focus is on the computer.
+	monitors="$("$hyprctl_cmd" -j monitors 2>/dev/null)" && jq -e 'type == "array"' <<<"$monitors" >/dev/null 2>&1 || monitors='[]'
 	tmp="$(mktemp -- "$cache.XXXXXX")"
-	jq -n --argjson clients "$clients" --argjson workspaces "$workspaces" --argjson active "$active" \
+	jq -n --argjson clients "$clients" --argjson workspaces "$workspaces" --argjson active "$active" --argjson monitors "$monitors" \
 		--argjson urgent "$(printf '%s\n' "${urgent[@]}" | jq -R . | jq -s .)" '
 		($active.id) as $active_id
 		| { active: $active_id,
+		    shown: ([ $monitors[] | select(.activeWorkspace.id != null) | { key: .name, value: .activeWorkspace.id } ] | from_entries),
 		    workspaces: [ $workspaces[] | select(.id > 0) | .id as $id
 		      | { id: $id, name: .name,
 		          windows: [ $clients[] | select(.workspace.id == $id and .mapped)

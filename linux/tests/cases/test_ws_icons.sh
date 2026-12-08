@@ -108,4 +108,25 @@ jq --argjson q "$loud" '.workspaces = ([.workspaces[] | select(.id != 9)] + [{id
 	"$sandbox/cache.json" >"$sandbox/loud.json"
 jq -e '.class == "occupied"' <<<"$(render_n "$sandbox/loud.json" 9)" >/dev/null || fail 'a window the catalogue does not hide went missing'
 
-printf 'workspace icons: catalogue valid, replay debounced, golden render, precedence, post-launch change, hidden\n'
+# --- the phone's bar: buttons 1..10 are workspaces 11..20, active is what the phone shows ----------------
+# The phone is a monitor of its own (vivac-phone-screen): the focus may be on
+# the computer, so the button lit is the workspace on screen there, taken
+# from the cache's shown map (monitor -> workspace), which refresh keeps.
+jq -e '.shown["DP-1"] == 2 and .shown["HDMI-A-1"] == 3' "$sandbox/cache.json" >/dev/null || fail 'cache: no shown workspace per monitor'
+kitty_win='{"address": "0xk", "class": "kitty", "initialClass": "kitty", "title": "shell"}'
+fox_win='{"address": "0xf", "class": "firefox", "initialClass": "firefox", "title": "News"}'
+jq -n --argjson k "$kitty_win" --argjson f "$fox_win" '{active: 2, shown: {"DP-1": 2, "VIVAC-PHONE": 12},
+	workspaces: [{id: 2, name: "2", windows: [$f], urgent: false}, {id: 12, name: "12", windows: [$k], urgent: false},
+	{id: 13, name: "13", windows: [$f], urgent: false}]}' >"$sandbox/phone.json"
+phone() { WS_CACHE="$1" WS_ICONS="$waybar/workspace-icons.json" bash "$waybar/scripts/ws-render.sh" --phone "$2"; }
+jq -e --arg g "$(glyph kitty)" '.class == "active" and (.text | contains("12 " + $g))' <<<"$(phone "$sandbox/phone.json" 2)" >/dev/null ||
+	fail "phone button 2 is not workspace 12, lit, with its window's glyph: $(phone "$sandbox/phone.json" 2)"
+jq -e --arg g "$(glyph firefox)" '.class == "occupied" and .text == "13 " + $g and .tooltip == "News"' <<<"$(phone "$sandbox/phone.json" 3)" >/dev/null ||
+	fail "phone button 3 is not workspace 13 with its window: $(phone "$sandbox/phone.json" 3)"
+jq -e '.class == "empty" and .text == "15"' <<<"$(phone "$sandbox/phone.json" 5)" >/dev/null || fail 'phone button 5 is not an empty 15'
+jq -e '.text == "14"' <<<"$(phone "$sandbox/no-cache" 4)" >/dev/null || fail 'phone button 4 without a cache is not 14'
+for bad in 0 11 x; do
+	phone "$sandbox/phone.json" "$bad" >/dev/null 2>&1 && fail "ws-render.sh --phone accepted $bad"
+done
+
+printf 'workspace icons: catalogue valid, replay debounced, golden render, precedence, post-launch change, hidden, phone\n'

@@ -20,7 +20,8 @@ cat >"$sandbox/bin/hyprctl" <<'FAKE'
 if [[ "$1" == clients ]]; then
 	echo '[{"address":"0xa","class":"kitty","title":"shell","workspace":{"id":2},"focusHistoryID":3},
 	       {"address":"0xb","class":"firefox","title":"News","workspace":{"id":2},"focusHistoryID":1},
-	       {"address":"0xc","class":"Steam","title":"Steam","workspace":{"id":5},"focusHistoryID":2}]'
+	       {"address":"0xc","class":"Steam","title":"Steam","workspace":{"id":5},"focusHistoryID":2},
+	       {"address":"0xd","class":"mpv","title":"Film","workspace":{"id":12},"focusHistoryID":4}]'
 fi
 FAKE
 cat >"$sandbox/bin/dispatch.sh" <<'FAKE'
@@ -46,4 +47,10 @@ grep -qxF 'dispatch focuswindow address:0xc' "$sandbox/calls" || fail "a lone wi
 "$tool" 7
 grep -qxF 'dispatch workspace 7' "$sandbox/calls" || fail "an empty workspace should be gone to"
 if "$tool" 11 2>/dev/null; then fail "workspace 11 accepted"; fi
+# The phone's bar: button N is workspace 10+N.
+[[ "$("$tool" --phone 2 --print)" == 'mpv — Film' ]] || fail "phone rows: $("$tool" --phone 2 --print)"
+: >"$sandbox/calls"
+"$tool" --phone 7
+grep -qxF 'dispatch workspace 17' "$sandbox/calls" || fail "phone button 7 did not go to 17"
+if "$tool" --phone 11 2>/dev/null; then fail "phone workspace 11 accepted"; fi
 printf 'ok: ws-windows\n'

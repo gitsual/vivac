@@ -4,6 +4,10 @@
 #   ws-render.sh N   button N (1..10): what custom/wsN shows; its class is
 #                    active, urgent, occupied or empty so the stylesheet can
 #                    tell them apart, and its tooltip lists only its windows
+#   ws-render.sh --phone N
+#                    button N of the phone's own bar (vivac-phone-screen):
+#                    workspace 10+N, active when it is the one the phone
+#                    shows, wherever the focus is
 #   ws-render.sh     the ten buttons joined, as one strip (tests, debugging)
 #
 # Every one of the ten workspaces is a button carrying its number; an
@@ -25,6 +29,16 @@ icons="${WS_ICONS:-${XDG_CONFIG_HOME:-$HOME/.config}/waybar/workspace-icons.json
 set_fragment="${XDG_CONFIG_HOME:-$HOME/.config}/hypr/generated/ws_set.lua"
 offset=0
 [[ -f "$set_fragment" ]] && offset=10
+# The phone's bar is always 11..20 and lights what that monitor shows.
+screen=""
+if [[ "${1:-}" == --phone ]]; then
+	shift
+	offset=10 screen=VIVAC-PHONE
+	[[ -n "${1:-}" ]] || {
+		printf 'ws-render: --phone needs a button 1..10\n' >&2
+		exit 2
+	}
+fi
 
 only="${1:-}"
 if [[ -n "$only" && ! "$only" =~ ^([1-9]|10)$ ]]; then
@@ -35,14 +49,14 @@ fi
 if [[ ! -r "$cache" ]]; then
 	# Before the first event every button is its number, never blank.
 	if [[ -n "$only" ]]; then
-		printf '{"text": "%s", "tooltip": "no workspace state yet", "class": "empty"}\n' "$only"
+		printf '{"text": "%s", "tooltip": "no workspace state yet", "class": "empty"}\n' "$((only + offset))"
 	else
 		printf '{"text": "%s", "tooltip": "no workspace state yet", "class": "ws"}\n' "$(printf '%s  ' 1 2 3 4 5 6 7 8 9 10 | sed 's/  $//')"
 	fi
 	exit 0
 fi
 
-jq -c --slurpfile catalogue "$icons" --arg only "$only" --argjson offset "$offset" '
+jq -c --slurpfile catalogue "$icons" --arg only "$only" --argjson offset "$offset" --arg screen "$screen" '
 	$catalogue[0] as $cat
 	| def by_prefix($table; $name):
 		[ $table | to_entries[] | .key as $k | select(($name | type) == "string" and ($name | startswith($k))) ]
@@ -59,11 +73,12 @@ jq -c --slurpfile catalogue "$icons" --arg only "$only" --argjson offset "$offse
 		[ $w.initialClass, $w.class | select(type == "string") | ascii_downcase ]
 		| any(. as $c | ($cat.hidden // []) | index($c) != null);
 	. as $state
+	| (if $screen != "" then ($state.shown[$screen] // null) else $state.active end) as $lit
 	| def button($n):
 		([ $state.workspaces[]? | select(.id == $n) ] | .[0]) as $w
 		| [ ($w.windows // [])[] | select(hidden(.) | not) ] as $windows
 		| (($n | tostring) + (if ($windows | length) > 0 then " " + ([ $windows[] | icon_for(.) ] | join(" ")) else "" end)) as $label
-		| if $n == $state.active then { markup: ("<span weight=\"bold\" underline=\"single\">" + $label + "</span>"), class: "active" }
+		| if $n == $lit then { markup: ("<span weight=\"bold\" underline=\"single\">" + $label + "</span>"), class: "active" }
 		  elif ($w.urgent // false) then { markup: ("<span weight=\"bold\" style=\"italic\">" + $label + "</span>"), class: "urgent" }
 		  elif ($windows | length) > 0 then { markup: $label, class: "occupied" }
 		  else { markup: $label, class: "empty" } end

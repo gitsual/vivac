@@ -8,16 +8,22 @@
   "margin-top": 4,
   "margin-left": 8,
   "margin-right": 8,
-  "modules-left": ["hyprland/workspaces"],
+  "modules-left": ["group/workspaces"],
   "modules-center": ["clock", "custom/weather"],
   "modules-right": ["cffi/hover", "group/phone-status", "custom/power"],
   "group/phone-status": {"orientation": "inherit", "drawer": {"transition-duration": 250, "children-class": "phone-chip", "transition-left-to-right": false}, "modules": ["custom/fold", "network#wireless", "network#wired", "custom/system", "pulseaudio", "custom/security", "custom/theme"]},
   "custom/fold": {"format": "󰍜", "tooltip": false},
-  "hyprland/workspaces": {
-    "all-outputs": false,
-    "persistent-workspaces": {"VIVAC-PHONE": [11, 12, 13, 14, 15, 16, 17, 18, 19, 20]},
-    "format": "{name}"
-  },
+  "group/workspaces": {"orientation": "horizontal", "modules": ["custom/pws1", "custom/pws2", "custom/pws3", "custom/pws4", "custom/pws5", "custom/pws6", "custom/pws7", "custom/pws8", "custom/pws9", "custom/pws10"]},
+  "custom/pws1": {"exec": "$HOME/.config/waybar/scripts/ws-render.sh --phone 1", "return-type": "json", "signal": 1, "format": "{}", "on-click": "$HOME/.config/waybar/scripts/ws-go.sh --phone 1", "on-click-right": "$HOME/.config/waybar/scripts/ws-windows.sh --phone 1", "on-scroll-up": "$HOME/.config/hypr/scripts/dispatch.sh workspace e-1", "on-scroll-down": "$HOME/.config/hypr/scripts/dispatch.sh workspace e+1"},
+  "custom/pws2": {"exec": "$HOME/.config/waybar/scripts/ws-render.sh --phone 2", "return-type": "json", "signal": 1, "format": "{}", "on-click": "$HOME/.config/waybar/scripts/ws-go.sh --phone 2", "on-click-right": "$HOME/.config/waybar/scripts/ws-windows.sh --phone 2", "on-scroll-up": "$HOME/.config/hypr/scripts/dispatch.sh workspace e-1", "on-scroll-down": "$HOME/.config/hypr/scripts/dispatch.sh workspace e+1"},
+  "custom/pws3": {"exec": "$HOME/.config/waybar/scripts/ws-render.sh --phone 3", "return-type": "json", "signal": 1, "format": "{}", "on-click": "$HOME/.config/waybar/scripts/ws-go.sh --phone 3", "on-click-right": "$HOME/.config/waybar/scripts/ws-windows.sh --phone 3", "on-scroll-up": "$HOME/.config/hypr/scripts/dispatch.sh workspace e-1", "on-scroll-down": "$HOME/.config/hypr/scripts/dispatch.sh workspace e+1"},
+  "custom/pws4": {"exec": "$HOME/.config/waybar/scripts/ws-render.sh --phone 4", "return-type": "json", "signal": 1, "format": "{}", "on-click": "$HOME/.config/waybar/scripts/ws-go.sh --phone 4", "on-click-right": "$HOME/.config/waybar/scripts/ws-windows.sh --phone 4", "on-scroll-up": "$HOME/.config/hypr/scripts/dispatch.sh workspace e-1", "on-scroll-down": "$HOME/.config/hypr/scripts/dispatch.sh workspace e+1"},
+  "custom/pws5": {"exec": "$HOME/.config/waybar/scripts/ws-render.sh --phone 5", "return-type": "json", "signal": 1, "format": "{}", "on-click": "$HOME/.config/waybar/scripts/ws-go.sh --phone 5", "on-click-right": "$HOME/.config/waybar/scripts/ws-windows.sh --phone 5", "on-scroll-up": "$HOME/.config/hypr/scripts/dispatch.sh workspace e-1", "on-scroll-down": "$HOME/.config/hypr/scripts/dispatch.sh workspace e+1"},
+  "custom/pws6": {"exec": "$HOME/.config/waybar/scripts/ws-render.sh --phone 6", "return-type": "json", "signal": 1, "format": "{}", "on-click": "$HOME/.config/waybar/scripts/ws-go.sh --phone 6", "on-click-right": "$HOME/.config/waybar/scripts/ws-windows.sh --phone 6", "on-scroll-up": "$HOME/.config/hypr/scripts/dispatch.sh workspace e-1", "on-scroll-down": "$HOME/.config/hypr/scripts/dispatch.sh workspace e+1"},
+  "custom/pws7": {"exec": "$HOME/.config/waybar/scripts/ws-render.sh --phone 7", "return-type": "json", "signal": 1, "format": "{}", "on-click": "$HOME/.config/waybar/scripts/ws-go.sh --phone 7", "on-click-right": "$HOME/.config/waybar/scripts/ws-windows.sh --phone 7", "on-scroll-up": "$HOME/.config/hypr/scripts/dispatch.sh workspace e-1", "on-scroll-down": "$HOME/.config/hypr/scripts/dispatch.sh workspace e+1"},
+  "custom/pws8": {"exec": "$HOME/.config/waybar/scripts/ws-render.sh --phone 8", "return-type": "json", "signal": 1, "format": "{}", "on-click": "$HOME/.config/waybar/scripts/ws-go.sh --phone 8", "on-click-right": "$HOME/.config/waybar/scripts/ws-windows.sh --phone 8", "on-scroll-up": "$HOME/.config/hypr/scripts/dispatch.sh workspace e-1", "on-scroll-down": "$HOME/.config/hypr/scripts/dispatch.sh workspace e+1"},
+  "custom/pws9": {"exec": "$HOME/.config/waybar/scripts/ws-render.sh --phone 9", "return-type": "json", "signal": 1, "format": "{}", "on-click": "$HOME/.config/waybar/scripts/ws-go.sh --phone 9", "on-click-right": "$HOME/.config/waybar/scripts/ws-windows.sh --phone 9", "on-scroll-up": "$HOME/.config/hypr/scripts/dispatch.sh workspace e-1", "on-scroll-down": "$HOME/.config/hypr/scripts/dispatch.sh workspace e+1"},
+  "custom/pws10": {"exec": "$HOME/.config/waybar/scripts/ws-render.sh --phone 10", "return-type": "json", "signal": 1, "format": "{}", "on-click": "$HOME/.config/waybar/scripts/ws-go.sh --phone 10", "on-click-right": "$HOME/.config/waybar/scripts/ws-windows.sh --phone 10", "on-scroll-up": "$HOME/.config/hypr/scripts/dispatch.sh workspace e-1", "on-scroll-down": "$HOME/.config/hypr/scripts/dispatch.sh workspace e+1"},
   "clock": {"locale": "es_ES.UTF-8", "format": "󰥔 {:L%H:%M  %a %d %b}", "tooltip": false, "on-click": "$HOME/.local/bin/vivac-panel calendar"},
   "custom/weather": {"exec": "$HOME/.local/bin/vivac-panel waybar forecast", "return-type": "json", "interval": 1200, "format": "{}", "on-click": "$HOME/.local/bin/vivac-panel forecast"}
 }

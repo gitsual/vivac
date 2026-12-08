@@ -7,6 +7,7 @@
 #
 #   ws-windows.sh N           pick among workspace N's windows (rofi)
 #   ws-windows.sh N --print   the rows the picker would show, one per line
+#   ws-windows.sh --phone N   the same for button N of the phone's bar (10+N)
 #
 # One window goes straight to it; none goes to the workspace.
 set -Eeuo pipefail
@@ -15,6 +16,8 @@ self="$(readlink -f -- "${BASH_SOURCE[0]}")"
 # dispatch.sh speaks to the compositor in whichever config language it runs.
 dispatch="${WS_DISPATCH:-$(dirname -- "$self")/../../../../hypr/.config/hypr/scripts/dispatch.sh}"
 
+phone=0
+[[ "${1:-}" == --phone ]] && { phone=1; shift; }
 n="${1:-}"
 [[ "$n" =~ ^([1-9]|10)$ ]] || {
 	printf 'ws-windows: workspace must be 1..10, got %s\n' "$n" >&2
@@ -22,7 +25,10 @@ n="${1:-}"
 }
 # While the computer is on its second set (hypr/scripts/ws-set.sh) button N
 # is workspace N+10.
-[[ -f "${XDG_CONFIG_HOME:-$HOME/.config}/hypr/generated/ws_set.lua" ]] && n=$((n + 10))
+# The phone's bar (--phone) is always 11..20.
+if ((phone)) || [[ -f "${XDG_CONFIG_HOME:-$HOME/.config}/hypr/generated/ws_set.lua" ]]; then
+	n=$((n + 10))
+fi
 clients="$(hyprctl clients -j 2>/dev/null || echo '[]')"
 # address<TAB>class<TAB>title, in focus order (most recent first).
 mapfile -t rows < <(jq -r --argjson n "$n" '

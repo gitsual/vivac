@@ -313,12 +313,20 @@ template = open(sys.argv[2]).read()
 for m in leaves + ["cffi/hover", "custom/power"]:
     assert re.search("\"" + re.escape(m) + "\": [{]", template), ("not defined by the computer bar", m)
     assert m not in c, ("defined again on the phone", m)
-assert c["modules-left"] == ["hyprland/workspaces"], c["modules-left"]
+assert c["modules-left"] == ["group/workspaces"], c["modules-left"]
 assert c["output"] == "VIVAC-PHONE"
-# Its workspaces read 11 to 20: a continuation of 1 to 10 on the computer.
-icons = c["hyprland/workspaces"].get("format-icons", {})
-assert all(k == v for k, v in icons.items()), icons
-assert c["modules-left"][0] == "hyprland/workspaces", c["modules-left"]
+# Its workspaces read 11 to 20, a continuation of 1 to 10 on the computer,
+# each with the glyphs of its windows as on the computer: the same renderer, told
+# it draws the set of the phone.
+assert "hyprland/workspaces" not in c, "the built-in module shows no window icons"
+buttons = ["custom/pws%d" % n for n in range(1, 11)]
+assert c["group/workspaces"]["modules"] == buttons, c["group/workspaces"]
+for n, name in enumerate(buttons, 1):
+    b = c[name]
+    assert b["exec"].endswith("ws-render.sh --phone %d" % n), b
+    assert b.get("return-type") == "json" and "signal" in b and "interval" not in b, b
+    assert b["on-click"].endswith("ws-go.sh --phone %d" % n), b
+    assert b["on-click-right"].endswith("ws-windows.sh --phone %d" % n), b
 assert "custom/weather" in c and "vivac-panel waybar forecast" in c["custom/weather"]["exec"], c.get("custom/weather")
 ' "$repo_root/dotfiles/waybar/.config/waybar/phone/config" "$repo_root/render/waybar/config.in" || fail "the phone's bar does not have the time and the weather in the middle"
 # switch: from the viewer to Termux, and from anything else back to the

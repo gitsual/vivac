@@ -84,6 +84,11 @@ jq -e '.class == "active" and (.text | contains("13"))' <<<"$out" >/dev/null || 
 : >"$calls"
 "$repo_root/dotfiles/waybar/.config/waybar/scripts/ws-go.sh" 3 || fail "ws-go failed"
 has 'hyprctl dispatch hl.dsp.focus({ workspace = 13 })' "a click on button 3 does not go to 13 on the second set"
+# The phone's bar is always 11-20, whichever set the computer is on.
+: >"$calls"
+"$repo_root/dotfiles/waybar/.config/waybar/scripts/ws-go.sh" --phone 3 || fail "ws-go --phone failed"
+has 'hyprctl dispatch hl.dsp.focus({ workspace = 13 })' "a click on the phone's button 3 does not go to 13"
+"$repo_root/dotfiles/waybar/.config/waybar/scripts/ws-go.sh" --phone 11 2>/dev/null && fail "ws-go --phone accepted 11"
 "$tool" reset >/dev/null
 out="$("$render" 3)"
 jq -e '.class != "active" and (.text | startswith("3"))' <<<"$out" >/dev/null || fail "button 3 does not show workspace 3 on the first set: $out"
