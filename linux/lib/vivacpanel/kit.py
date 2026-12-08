@@ -11,8 +11,10 @@ is imported only by gtk_kit().
 """
 from __future__ import annotations
 
+import json
 import os
 import re
+import subprocess
 from pathlib import Path
 
 SELF = Path(__file__).resolve()
@@ -282,6 +284,34 @@ class HoverClose:
         self._cancel()
 
 
+def panel_height(monitors: list[dict] | None, gdk_heights: list[int]) -> int:
+    """The height under the bar of the monitor a panel opens on: Hyprland's
+    focused one, in logical pixels (its height over its scale), less its bar
+    (its reserved top, at least PANEL_TOP) and a 12 px margin. Never the
+    smallest monitor: the phone as a screen (540 logical px) cut every panel
+    on the computer's screen. Without Hyprland, the tallest monitor GTK sees."""
+    focused = next((m for m in monitors or [] if m.get("focused")), None)
+    if focused:
+        height = round(focused["height"] / (focused.get("scale") or 1))
+        reserved = focused.get("reserved") or [0, 0, 0, 0]
+        top = max(PANEL_TOP, int(reserved[1]) if len(reserved) > 1 else 0)
+    else:
+        height = max(gdk_heights, default=1080)
+        top = PANEL_TOP
+    return max(300, height - top - 12)
+
+
+def hypr_monitors() -> list[dict] | None:
+    """Hyprland's monitors (hyprctl -j), or None outside Hyprland."""
+    if not os.environ.get("HYPRLAND_INSTANCE_SIGNATURE"):
+        return None
+    try:
+        out = subprocess.run(["hyprctl", "-j", "monitors"], capture_output=True, text=True, timeout=1).stdout
+        return json.loads(out)
+    except (OSError, subprocess.SubprocessError, ValueError):
+        return None
+
+
 def gtk_kit():
     """Import GTK 4 and return the graphical half of the kit as a namespace.
     Kept out of module import so `vivac-panel waybar ...` never loads GTK."""
@@ -292,14 +322,13 @@ def gtk_kit():
     from gi.repository import Gdk, Gio, GLib, Gtk  # noqa: E402
 
     def available_height(Gdk) -> int:
-        """The height under the bar: the monitor's, less the bar's 48 px
-        (the Hyprland rule's y) and a 12 px margin at the bottom."""
+        """The height under the bar of the monitor the panel opens on."""
         try:
             monitors = Gdk.Display.get_default().get_monitors()
-            height = min(monitors.get_item(i).get_geometry().height for i in range(monitors.get_n_items()))
+            heights = [monitors.get_item(i).get_geometry().height for i in range(monitors.get_n_items())]
         except (AttributeError, ValueError, TypeError):
-            height = 1080
-        return max(300, height - PANEL_TOP - 12)
+            heights = []
+        return panel_height(hypr_monitors(), heights)
 
     class Panel:
         """A floating window, one per panel kind, class vivac-panel-<kind>
