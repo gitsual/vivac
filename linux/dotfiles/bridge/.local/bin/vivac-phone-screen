@@ -72,6 +72,13 @@ if [[ -z "${ADB:-}" ]]; then
 	if command -v adb >/dev/null; then ADB=adb; else ADB="$HOME/Android/Sdk/platform-tools/adb"; fi
 fi
 
+# link_off — the phone-PC link is switched off (vivac-pc-pad writes this flag
+# on "L off" from the phone, or on "vivac-pc-pad link off"). While it is set
+# nothing but the user turns the screen on or keeps it connected: auto, on and
+# watch stand down; toggle and off still work.
+link_flag="${XDG_STATE_HOME:-$HOME/.local/state}/vivac/pc-pad/link-off"
+link_off() { [[ -e "$link_flag" ]]; }
+
 tell() {
 	printf 'vivac-phone-screen: %s\n' "$1" >&2
 	[[ -t 2 ]] && return 0
@@ -396,6 +403,7 @@ on)
 	# Idempotent, for callers that know the state they want (vivac-pc-pad).
 	# Only the service: the phone shows the screen in its own launcher page,
 	# so no viewer app is opened on it.
+	link_off && exit 0
 	mode_on || on auto
 	;;
 off)
@@ -414,6 +422,7 @@ watch)
 	# it is connected again: the USB forward went with the old connection.
 	misses=0
 	while mode_on; do
+		link_off && break
 		current="$(phone)" || current=""
 		if [[ -z "$current" ]]; then
 			misses=$((misses + 1))
@@ -445,6 +454,13 @@ auto)
 	# and one back from a USB blip is watch's to reconnect.
 	seen=""
 	while :; do
+		if link_off; then
+			# With the link off nothing is turned on, and the phone counts as not
+			# seen: switching the link on again is like plugging it in.
+			seen=""
+			sleep "${VIVAC_PHONE_SCREEN_CHECK:-2}"
+			continue
+		fi
 		serial="$(phone)" || serial=""
 		if [[ -n "$serial" && "$serial" != "$seen" ]]; then
 			mode_on || on auto || true

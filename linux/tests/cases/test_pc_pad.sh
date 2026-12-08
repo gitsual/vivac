@@ -23,6 +23,8 @@ cat >"$sandbox/bin/adb" <<'FAKE'
 #!/usr/bin/env bash
 if [[ "$*" == devices ]]; then printf 'List of devices attached\nPHONE1\tdevice\nGHOST2\toffline\n'; exit 0; fi
 printf 'adb %s\n' "$*" >>"$CALLS"
+# The phone's pc-link file: PHONEFLAG holds what "cat" prints; absent, cat fails.
+if [[ "$*" == *'shell cat '* ]]; then [[ -f "$PHONEFLAG" ]] && cat "$PHONEFLAG" || exit 1; exit 0; fi
 if [[ "$*" == *'reverse --list' ]]; then
 	grep -q "reverse tcp:$VIVAC_PAD_PORT tcp:$VIVAC_PAD_PORT" "$CALLS" && printf 'UsbFfs tcp:%s tcp:%s\n' "$VIVAC_PAD_PORT" "$VIVAC_PAD_PORT"
 fi
@@ -61,7 +63,7 @@ export VIVAC_PAD_APK="$sandbox/apk/app-release.apk" sandbox_flag="$sandbox/aapt-
 port="$(python3 -c 'import socket; s=socket.socket(); s.bind(("127.0.0.1",0)); print(s.getsockname()[1])')"
 export PATH="$sandbox/bin:$PATH" CALLS="$sandbox/calls" ADB="$sandbox/bin/adb" WTYPE="$sandbox/bin/wtype"
 export XDG_STATE_HOME="$sandbox/state" VIVAC_PAD_PORT="$port" VIVAC_PAD_BIND=127.0.0.1
-export VIVAC_PAD_SINK="$sandbox/sink" VIVAC_PAD_WATCH=0.2
+export VIVAC_PAD_SINK="$sandbox/sink" VIVAC_PAD_WATCH=0.2 PHONEFLAG="$sandbox/phoneflag"
 screen_port="$(python3 -c 'import socket; s=socket.socket(); s.bind(("127.0.0.1",0)); print(s.getsockname()[1])')"
 target_port="$(python3 -c 'import socket; s=socket.socket(); s.bind(("127.0.0.1",0)); print(s.getsockname()[1])')"
 export VIVAC_SCREEN_PORT="$screen_port" VIVAC_SCREEN_BIND=127.0.0.1 VIVAC_SCREEN_TARGET="127.0.0.1:$target_port"
@@ -250,13 +252,18 @@ PY
 }
 want_sha="$(sha256sum "$sandbox/apk/app-release.apk" | cut -d' ' -f1)"
 [[ "$(upd 'u?')" == "u 42 300001|$want_sha|pong" ]] || fail "u? with metadata: $(upd 'u?')"
+# uv?: only the versionCode, one line and no file, so the phone can ask every minute.
+[[ "$(upd 'uv?')" == "uv 42" ]] || fail "uv? with metadata: $(upd 'uv?')"
 [[ "$(TOKEN=wrong upd 'u?')" == NO ]] || fail "u? answered with a bad token"
 mv "$sandbox/apk/output-metadata.json" "$sandbox/apk/meta.off"
 [[ "$(upd 'u?')" == "u none" ]] || fail "u? without versionCode source: $(upd 'u?')"
+[[ "$(upd 'uv?')" == "uv none" ]] || fail "uv? without versionCode source: $(upd 'uv?')"
 : >"$sandbox_flag"
 [[ "$(upd 'u?')" == "u 77 300001|$want_sha|pong" ]] || fail "u? aapt2 fallback: $(upd 'u?')"
+[[ "$(upd 'uv?')" == "uv 77" ]] || fail "uv? aapt2 fallback: $(upd 'uv?')"
 rm -f "$sandbox_flag" "$sandbox/apk/app-release.apk"
 [[ "$(upd 'u?')" == "u none" ]] || fail "u? without apk: $(upd 'u?')"
+[[ "$(upd 'uv?')" == "uv none" ]] || fail "uv? without apk: $(upd 'uv?')"
 
 # Pairing and reverse for the phone that is "device", once; never for the offline one.
 sleep 0.6
@@ -270,6 +277,73 @@ if rg -q 'GHOST2|tcpip' "$CALLS"; then fail "touched an offline phone or ran adb
 # pair: sends it again, on demand.
 "$tool" pair >/dev/null
 [[ "$(rg -c 'PC_PAIR' "$CALLS")" == 2 ]] || fail "pair did not send"
+
+# Link off (S1): "L off" writes the flag; every pusher stands down (no reverse,
+# no pairing broadcast, the relay answers NO) and the phone screen goes off once.
+flag="$sandbox/state/vivac/pc-pad/link-off"
+[[ ! -e "$flag" ]] || fail "the link starts off"
+[[ "$("$tool" link status)" == on ]] || fail "link status with no flag"
+: >"$CALLS"
+client 'L off' >/dev/null
+sleep 0.8
+[[ -e "$flag" ]] || fail "L off wrote no flag"
+[[ "$("$tool" link status)" == off ]] || fail "link status with the flag"
+rg -qF -- "adb -s PHONE1 reverse --remove tcp:$port" "$CALLS" || fail "L off left the USB reverse: $(tr '\n' '|' <"$CALLS")"
+[[ "$(rg -c '^phone-screen off$' "$CALLS")" == 1 ]] || fail "L off did not turn the phone screen off once: $(tr '\n' '|' <"$CALLS")"
+# From here on (the fake lists no reverse after the log was cleared, so a tick
+# in flight before the flag may still have pushed above): nothing pushes, and a
+# second L off does not stand the screen down again.
+: >"$CALLS"
+client 'L off' >/dev/null
+sleep 0.6
+if rg -q '^phone-screen off$' "$CALLS"; then fail "a second L off ran phone-screen off again"; fi
+if rg -q "reverse tcp:|PC_PAIR|am broadcast" "$CALLS"; then fail "a pusher ran with the link off: $(tr '\n' '|' <"$CALLS")"; fi
+[[ "$(relay "$tok")" == NO ]] || fail "the relay served a screen with the link off"
+"$tool" pair >/dev/null 2>&1 || true
+if rg -q "PC_PAIR" "$CALLS"; then fail "pair broadcast with the link off"; fi
+# A phone with no pc-link file (an older launcher) leaves the flag alone (S7).
+sleep 0.6
+[[ -e "$flag" ]] || fail "a missing phone file cleared the flag"
+# The phone's own file wins: cat on clears the flag and the reverse comes back.
+printf 'on\n' >"$PHONEFLAG"
+sleep 0.8
+[[ ! -e "$flag" ]] || fail "the phone's file saying on did not clear the flag"
+rg -qF -- "adb -s PHONE1 reverse tcp:$port tcp:$port" "$CALLS" || fail "the reverse did not come back with the link on: $(tr '\n' '|' <"$CALLS")"
+[[ "$(relay "$tok")" == NOSCREEN ]] || fail "the relay stayed shut with the link on"
+# ... and the file saying off sets it, with a garbage value changing nothing.
+printf 'off\n' >"$PHONEFLAG"
+sleep 0.8
+[[ -e "$flag" ]] || fail "the phone's file saying off did not set the flag"
+printf 'maybe\n' >"$PHONEFLAG"
+sleep 0.6
+[[ -e "$flag" ]] || fail "a garbage phone file cleared the flag"
+rm -f "$PHONEFLAG"
+client 'L on' >/dev/null
+sleep 0.5
+[[ ! -e "$flag" ]] || fail "L on left the flag"
+"$tool" link off >/dev/null
+[[ -e "$flag" ]] || fail "link off wrote no flag"
+"$tool" link on >/dev/null
+[[ ! -e "$flag" ]] || fail "link on left the flag"
+sleep 0.6
+
+# publish: the APK the phone is offered is a stable copy, not the live Gradle
+# output (every rebuild would otherwise look like a newer version).
+pubsrc="$sandbox/gradle/release"
+mkdir -p "$pubsrc"
+head -c 1234 /dev/urandom >"$pubsrc/app-release.apk"
+printf '{"version":3,"elements":[{"type":"SINGLE","versionCode":99}]}\n' >"$pubsrc/output-metadata.json"
+pubdata="$sandbox/data"
+[[ "$(env -u VIVAC_PAD_APK XDG_DATA_HOME="$pubdata" "$tool" apk)" == "$pubdata/vivac/launcher/app-release.apk" ]] || fail "default APK path is not under XDG_DATA_HOME"
+case "$(env -u VIVAC_PAD_APK -u XDG_DATA_HOME HOME="$sandbox/home" "$tool" apk)" in
+"$sandbox/home/.local/share/vivac/launcher/app-release.apk") ;;
+*) fail "default APK path has no ~/.local/share fallback" ;;
+esac
+env -u VIVAC_PAD_APK XDG_DATA_HOME="$pubdata" "$tool" publish "$pubsrc/app-release.apk" >/dev/null || fail "publish failed"
+cmp -s "$pubsrc/app-release.apk" "$pubdata/vivac/launcher/app-release.apk" || fail "publish did not copy the APK"
+cmp -s "$pubsrc/output-metadata.json" "$pubdata/vivac/launcher/output-metadata.json" || fail "publish did not copy the metadata"
+[[ -z "$(fd -t f 'tmp|\.part' "$pubdata" 2>/dev/null)" ]] || fail "publish left a temp file"
+env -u VIVAC_PAD_APK XDG_DATA_HOME="$pubdata" "$tool" publish "$sandbox/nope.apk" >/dev/null 2>&1 && fail "publish accepted a missing APK"
 
 kill -0 "$server" 2>/dev/null || fail "server died"
 echo "ok: vivac-pc-pad"

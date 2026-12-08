@@ -288,6 +288,45 @@ printf 'PHONE1\n' >"$plugged"
 XDG_CONFIG_HOME="$sandbox/cfg" SERIAL_FILE="$plugged" timeout 1.5 "$tool" auto 2>/dev/null || true
 ! grep -q 'output create' "$calls" || fail "auto ran with phone_screen_auto=false"
 
+# The link-off flag of the pad (vivac-pc-pad): while it is set the screen is
+# not turned on by anyone but the user (toggle) and the watcher stands down.
+flag="$sandbox/state/vivac/pc-pad/link-off"
+mkdir -p "$(dirname "$flag")"
+: >"$flag"
+: >"$calls"
+SERIAL=PHONE1 "$tool" on 2>/dev/null || true
+settle
+! grep -q 'output create' "$calls" || fail "on turned the screen on with the link off: $(cat "$calls")"
+: >"$plugged"
+printf 'PHONE1\n' >"$plugged"
+SERIAL_FILE="$plugged" VIVAC_PHONE_SCREEN_MISSES=1 "$tool" auto >/dev/null 2>&1 &
+auto_pid=$!
+sleep 1
+! grep -q 'output create' "$calls" || fail "auto turned the screen on with the link off: $(cat "$calls")"
+rm -f "$flag"
+sleep 1
+has 'hyprctl output create headless VIVAC-PHONE' "link on did not count as the phone newly plugged in"
+kill "$auto_pid" 2>/dev/null || true
+wait "$auto_pid" 2>/dev/null || true
+: >"$flag"
+: >"$calls"
+SERIAL=PHONE1 "$tool" toggle 2>/dev/null || fail "toggle (off) refused with the link off"
+settle
+has 'hyprctl output remove VIVAC-PHONE' "toggle did not turn it off with the link off"
+: >"$calls"
+SERIAL=PHONE1 "$tool" toggle 2>/dev/null || fail "toggle (on) refused with the link off"
+settle
+has 'hyprctl output create headless VIVAC-PHONE' "toggle did not turn it on with the link off"
+: >"$calls"
+rc=0
+SERIAL=PHONE1 timeout 3 "$tool" watch 2>/dev/null || rc=$?
+((rc == 0)) || fail "watch kept running with the link off (rc $rc)"
+! grep -q 'reverse tcp:5900' "$calls" || fail "watch made the forward with the link off: $(cat "$calls")"
+: >"$calls"
+SERIAL=PHONE1 "$tool" off 2>/dev/null || fail "off refused with the link off"
+has 'hyprctl output remove VIVAC-PHONE' "off did not work with the link off"
+rm -f "$flag"
+
 # Only toggle, watch and auto.
 "$tool" 3 2>/dev/null && fail "an unknown argument was accepted"
 

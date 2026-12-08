@@ -4,6 +4,11 @@
   vivac-pc-pad serve   (vivac-pc-pad.service) the line server and the USB route
   vivac-pc-pad token   print the pairing token, creating it if needed
   vivac-pc-pad pair    send the pairing broadcast to every phone plugged in
+  vivac-pc-pad publish [apk]   copy a release APK and its output-metadata.json
+                       (default: the Gradle release output) to the published
+                       place the phone is served from, atomically
+  vivac-pc-pad apk     print that place
+  vivac-pc-pad link on|off|status   the link flag by hand (see below)
 
 Protocol, UTF-8 lines ending in \\n. The client opens with
 "VIVAC-PAD 1 <token>"; the server answers "OK <hostname>" or "NO" and closes.
@@ -18,11 +23,20 @@ background and typed like t). No reply to either.
 u? asks for the newest launcher APK: the reply is "u <versionCode> <nbytes>\\n"
 followed by exactly nbytes of the file, or "u none\\n" when there is no APK or
 no versionCode. The APK is VIVAC_PAD_APK (default
-/home/lorty/m2/hipurbia-os/android/launcher/app/build/outputs/apk/release/app-release.apk);
+$XDG_DATA_HOME/vivac/launcher/app-release.apk, filled by "vivac-pc-pad publish");
+uv? asks only for that versionCode: "uv <versionCode>\\n" or "uv none\\n", no file;
 the versionCode is elements[0].versionCode of output-metadata.json next to it
 (Gradle writes it on every build), else "aapt2 dump badging" if aapt2 is on PATH.
 The reply is sent whole by the client's own thread (so it never interleaves with
 other replies on that socket); other clients are not blocked, each has a thread.
+
+L on|off: the phone's switch. "L off" sets the link-off flag (a file,
+$XDG_STATE_HOME/vivac/pc-pad/link-off): from then on nothing here pushes to
+the phone (no adb reverse, no pairing broadcast, vivac-phone-screen stands
+down, the screen relay answers NO) and, once, the USB reverses are removed and
+the phone screen turned off. "L on" clears it. The phone's own file (PHONE_FLAG)
+is read on every watch tick for every phone, so a switch flipped while the pad
+is not connected is still seen; a missing or unreadable file changes nothing.
 
 It listens on 127.0.0.1 (the phone reaches it through adb reverse over the USB
 cable), on this computer's Tailscale address and on its LAN addresses, never on
@@ -37,6 +51,7 @@ import json
 import os
 import re
 import secrets
+import shutil
 import shlex
 import socket
 import struct
@@ -60,8 +75,16 @@ SINK = os.environ.get("VIVAC_PAD_SINK")
 WATCH = float(os.environ.get("VIVAC_PAD_WATCH", "5"))
 TS_CHECK = float(os.environ.get("VIVAC_PAD_TS_CHECK", "30"))
 STATE = os.path.join(os.environ.get("XDG_STATE_HOME") or os.path.expanduser("~/.local/state"), "vivac", "pc-pad")
-APK = os.environ.get("VIVAC_PAD_APK") or "/home/lorty/m2/hipurbia-os/android/launcher/app/build/outputs/apk/release/app-release.apk"
+DATA = os.environ.get("XDG_DATA_HOME") or os.path.expanduser("~/.local/share")
+# What the phone is offered: a stable published copy, never the live Gradle output
+# (every rebuild would look like a newer version and loop the phone's update prompt).
+APK = os.environ.get("VIVAC_PAD_APK") or os.path.join(DATA, "vivac", "launcher", "app-release.apk")
+BUILD_APK = "/home/lorty/m2/hipurbia-os/android/launcher/app/build/outputs/apk/release/app-release.apk"
 CLAMP = 2000
+# The phone's own copy of its switch: "on" or "off" in the launcher's external files
+# (adb shell can read it without a permission). Read on every watch tick.
+PHONE_FLAG = os.environ.get("VIVAC_PAD_PHONE_FLAG") or "/sdcard/Android/data/dev.vivac.launcher/files/pc-link"
+LINK_TICK = 2.0
 RECEIVER = "dev.vivac.launcher/.pc.PairReceiver"
 
 EV_SYN, EV_KEY, EV_REL = 0, 1, 2
@@ -291,8 +314,17 @@ class Client(threading.Thread):
             self.combo(rest, line)
         elif cmd == "s":
             self.screen(rest, line)
+        elif cmd == "L":
+            if rest in ("on", "off"):
+                with _link_lock:
+                    set_link_off(rest == "off")
+                    apply_link_state()
+            else:
+                self.warn(cmd, line)
         elif line == "u?":
             self.update()
+        elif line == "uv?":
+            self.version()
         elif line:
             self.warn(cmd, line)
 
@@ -355,22 +387,16 @@ class Client(threading.Thread):
             return
         self.conn.sendall(("u %d %d\n" % (version, len(data))).encode() + data)
 
+    def version(self):
+        """uv? : "uv <versionCode>\n", or "uv none\n": only the number, so the phone can ask often."""
+        version = apk_version(APK) if os.path.isfile(APK) else None
+        self.conn.sendall(b"uv none\n" if version is None else ("uv %d\n" % version).encode())
+
     def screen(self, rest, line):
         if rest not in ("on", "off"):
             self.warn("s", line)
             return
-        try:
-            proc = subprocess.Popen([PHONE_SCREEN, rest], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
-                                    stderr=subprocess.DEVNULL, start_new_session=True)
-        except OSError as e:
-            log("%s %s failed: %s" % (PHONE_SCREEN, rest, e))
-            return
-
-        def reap():
-            code = proc.wait()
-            if code:
-                log("%s %s exited %d" % (PHONE_SCREEN, rest, code))
-        threading.Thread(target=reap, daemon=True).start()
+        run_phone_screen(rest)
 
     def voice(self, rest, rf, line):
         """v NBYTES + WAV. False when the stream cannot be trusted any more."""
@@ -389,6 +415,22 @@ class Client(threading.Thread):
             return True
         threading.Thread(target=transcribe_and_type, args=(data,), daemon=True).start()
         return True
+
+
+def run_phone_screen(arg):
+    """vivac-phone-screen on|off in the background; no reply to anyone."""
+    try:
+        proc = subprocess.Popen([PHONE_SCREEN, arg], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                                stderr=subprocess.DEVNULL, start_new_session=True)
+    except OSError as e:
+        log("%s %s failed: %s" % (PHONE_SCREEN, arg, e))
+        return
+
+    def reap():
+        code = proc.wait()
+        if code:
+            log("%s %s exited %d" % (PHONE_SCREEN, arg, code))
+    threading.Thread(target=reap, daemon=True).start()
 
 
 def apk_version(apk):
@@ -546,18 +588,112 @@ def pair_phone(serial, token):
     return code == 0
 
 
+def publish(src):
+    """Copy src and the output-metadata.json beside it next to APK, atomically."""
+    if not os.path.isfile(src):
+        raise OSError("no such APK: %s" % src)
+    dest = os.path.dirname(APK)
+    os.makedirs(dest, exist_ok=True)
+    pairs = [(src, APK)]
+    meta = os.path.join(os.path.dirname(src), "output-metadata.json")
+    if os.path.isfile(meta):
+        pairs.append((meta, os.path.join(dest, "output-metadata.json")))
+    staged = []
+    try:
+        for a, b in pairs:
+            tmp = "%s.%d.part" % (b, os.getpid())
+            shutil.copyfile(a, tmp)
+            staged.append((tmp, b))
+        for tmp, b in staged:
+            os.replace(tmp, b)
+    finally:
+        for tmp, _ in staged:
+            try:
+                os.unlink(tmp)
+            except OSError:
+                pass
+
+
+def link_path():
+    return os.path.join(STATE, "link-off")
+
+
+def link_is_off():
+    return os.path.exists(link_path())
+
+
+def set_link_off(off):
+    """Write or remove the link-off flag atomically. True when it changed."""
+    path = link_path()
+    if off == os.path.exists(path):
+        return False
+    if off:
+        os.makedirs(STATE, mode=0o700, exist_ok=True)
+        tmp = "%s.%d" % (path, os.getpid())
+        with open(tmp, "w", encoding="ascii") as f:
+            f.write("off\n")
+        os.replace(tmp, path)
+    else:
+        try:
+            os.unlink(path)
+        except FileNotFoundError:
+            return False
+    log("link %s" % ("off" if off else "on"))
+    return True
+
+
+# Held while the flag changes and while a tick pushes (reverse, pairing): a push
+# that began just before "L off" can then never land after the stand-down.
+_link_lock = threading.RLock()
+_link_handled = [False]
+
+
+def apply_link_state():
+    """Once per transition to off: stand the USB route and the phone screen down."""
+    with _link_lock:
+        if not link_is_off():
+            _link_handled[0] = False
+            return
+        if _link_handled[0]:
+            return
+        _link_handled[0] = True
+        on_link_off()
+
+
+def on_link_off():
+    for serial in phones():
+        adb("-s", serial, "reverse", "--remove", "tcp:%d" % PORT)
+    run_phone_screen("off")
+
+
+def phone_flag(serial):
+    """"on", "off" or None (missing file, unreadable, or anything else)."""
+    code, out = adb("-s", serial, "shell", "cat", PHONE_FLAG)
+    word = out.strip()
+    return word if code == 0 and word in ("on", "off") else None
+
+
 def watch_phones(token):
     paired = set()
     route = "tcp:%d tcp:%d" % (PORT, PORT)
     while True:
         for serial in phones():
-            _, listing = adb("-s", serial, "reverse", "--list")
-            if route not in listing:
-                adb("-s", serial, "reverse", "tcp:%d" % PORT, "tcp:%d" % PORT)
-            if serial not in paired:
-                if pair_phone(serial, token):
-                    paired.add(serial)
-        time.sleep(WATCH)
+            word = phone_flag(serial)
+            with _link_lock:
+                if word:
+                    set_link_off(word == "off")
+                apply_link_state()
+                if link_is_off():
+                    continue
+                _, listing = adb("-s", serial, "reverse", "--list")
+                if route not in listing:
+                    adb("-s", serial, "reverse", "tcp:%d" % PORT, "tcp:%d" % PORT)
+                if serial not in paired:
+                    if pair_phone(serial, token):
+                        paired.add(serial)
+        with _link_lock:
+            apply_link_state()
+        time.sleep(min(WATCH, LINK_TICK) if link_is_off() else WATCH)
 
 
 def accept_loop(sock, token, sink, handler=None):
@@ -603,6 +739,9 @@ def relay(conn, token):
         parts = first.decode("utf-8", "replace").rstrip("\r\n").split(" ")
         if not (len(parts) == 3 and parts[0] == "VIVAC-SCREEN" and parts[1] == "1" and hmac.compare_digest(
                 parts[2].encode(), token.encode())):
+            conn.sendall(b"NO\n")
+            return
+        if link_is_off():
             conn.sendall(b"NO\n")
             return
         host, _, port = SCREEN_TARGET.rpartition(":")
@@ -693,12 +832,35 @@ def main(argv):
         serve()
     elif cmd == "token":
         print(read_token())
+    elif cmd == "apk":
+        print(APK)
+    elif cmd == "publish":
+        try:
+            publish(argv[2] if len(argv) > 2 else BUILD_APK)
+        except OSError as e:
+            print("vivac-pc-pad: %s" % e, file=sys.stderr)
+            return 1
+        print(APK)
+    elif cmd == "link":
+        arg = argv[2] if len(argv) > 2 else ""
+        if arg == "status":
+            print("off" if link_is_off() else "on")
+        elif arg in ("on", "off"):
+            set_link_off(arg == "off")
+            if arg == "off":
+                apply_link_state()
+        else:
+            print("usage: vivac-pc-pad link on | off | status", file=sys.stderr)
+            return 2
     elif cmd == "pair":
+        if link_is_off():
+            print("link is off: nothing pushed to the phone", file=sys.stderr)
+            return 1
         token = read_token()
         for serial in phones():
             print("%s: %s" % (serial, "paired" if pair_phone(serial, token) else "failed"))
     else:
-        print("usage: vivac-pc-pad serve | token | pair", file=sys.stderr)
+        print("usage: vivac-pc-pad serve | token | pair | link | publish | apk", file=sys.stderr)
         return 2
     return 0
 
