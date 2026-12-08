@@ -1274,6 +1274,22 @@ class LauncherTest {
     }
 
     @Test
+    fun `fixed notices hidden in vivac, and the fixed section folded, stay so after a restart until shown again`() {
+        val l = launcher()
+        assertFalse(l.fixedFolded)
+        l.hideNotice("app.grapheneos.gmscompat|persistent_fg_service")
+        l.hideNotice("org.kde.kdeconnect_tp|persistent")
+        l.toggleFixedFolded()
+        val again = launcher()
+        assertEquals(setOf("app.grapheneos.gmscompat|persistent_fg_service", "org.kde.kdeconnect_tp|persistent"), again.hiddenNotices)
+        assertTrue(again.fixedFolded)
+        again.showHiddenNotices()
+        again.toggleFixedFolded()
+        assertEquals(emptySet<String>(), launcher().hiddenNotices)
+        assertFalse(launcher().fixedFolded)
+    }
+
+    @Test
     fun `the gear opens vivac's settings hub, whose pages Android opens, and the torch switches`() {
         val l = launcher()
         l.openSystem()

@@ -36,4 +36,35 @@ class AvisosTest {
         assertEquals("hace 3 d", Avisos.ago(0, 3 * 24 * 60 * min))
         assertEquals("ahora", Avisos.ago(100, 0))
     }
+
+    private fun fixed(key: String, pkg: String, channel: String, at: Long = 1) =
+        Aviso(key, pkg, "t$key", "texto", at, ongoing = true, clearable = false, summary = false, canReply = false, channel = channel)
+
+    @Test
+    fun `the notices that cannot be cleared go apart, as fixed, grouped by app like the rest`() {
+        val split = Avisos.split(
+            listOf(aviso("1", "chat", 10), fixed("u", "android", "USB", 40), aviso("2", "android", 30), fixed("g", "gms", "fg", 20)),
+            hidden = emptySet(),
+        )
+        assertEquals(listOf("android", "chat"), split.clearable.map { it.packageName })
+        assertEquals(listOf("2"), split.clearable[0].avisos.map { it.key })
+        assertEquals(listOf("android", "gms"), split.fixed.map { it.packageName })
+        assertEquals(0, split.hidden)
+    }
+
+    @Test
+    fun `a fixed notice hidden in vivac stays hidden by its app and channel, whatever id it comes back with`() {
+        val g = fixed("g", "gms", "fg")
+        assertEquals("gms|fg", Avisos.hideId(g))
+        val split = Avisos.split(listOf(g.copy(key = "otra"), fixed("u", "android", "USB")), hidden = setOf("gms|fg"))
+        assertEquals(listOf("android"), split.fixed.map { it.packageName })
+        assertEquals(1, split.hidden)
+    }
+
+    @Test
+    fun `only Android's USB notice asks for a USB mode`() {
+        assertEquals(true, Avisos.choosesUsb(fixed("u", "android", "USB")))
+        assertEquals(false, Avisos.choosesUsb(fixed("d", "android", "DEVELOPER_IMPORTANT")))
+        assertEquals(false, Avisos.choosesUsb(fixed("x", "com.usb.app", "USB")))
+    }
 }

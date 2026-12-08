@@ -268,6 +268,8 @@ fun LauncherApp(
                     quick = launcher.quick,
                     isOn = launcher::isOn,
                     editing = launcher.editingQuick,
+                    hidden = launcher.hiddenNotices,
+                    folded = launcher.fixedFolded,
                     brightness = launcher.brightness,
                     hour = stamp.substringAfter(" · ", stamp),
                     status = status,
@@ -278,6 +280,7 @@ fun LauncherApp(
                         reply = launcher::replyAviso, run = launcher::runQuick, edit = launcher::toggleQuickEditing,
                         add = launcher::addQuick, remove = launcher::removeQuick, move = launcher::moveQuick, pickApps = launcher::openQuickApps, brightness = launcher::changeBrightness,
                         dismissApp = launcher::dismissApp, noticeSettings = launcher::noticeSettings, close = { launcher.back() },
+                        hide = launcher::hideNotice, showHidden = launcher::showHiddenNotices, fold = launcher::toggleFixedFolded,
                     ),
                 )
             }

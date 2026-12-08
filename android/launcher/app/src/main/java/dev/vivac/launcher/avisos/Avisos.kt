@@ -27,7 +27,14 @@ data class Aviso(
     val picture: androidx.compose.ui.graphics.ImageBitmap? = null,
     /** The app's own buttons, by name, in its order; the written reply is not one of them. */
     val actions: List<String> = emptyList(),
+    /** The notification's channel: with the app, what a hidden fixed notice is known by. */
+    val channel: String = "",
+    /** The notification's own small icon, for apps (the system's) that have no face on the home screen. */
+    val icon: androidx.compose.ui.graphics.ImageBitmap? = null,
 )
+
+/** The shade's two parts: what you can clear, and what stays (USB, a service running), less those you hid. */
+data class AvisoSplit(val clearable: List<AvisoGroup>, val fixed: List<AvisoGroup>, val hidden: Int)
 
 /** One app's notices in the shade, newest first. */
 data class AvisoGroup(val packageName: String, val avisos: List<Aviso>)
@@ -42,6 +49,19 @@ object Avisos {
             .groupBy { it.packageName }
             .map { (pkg, avisos) -> AvisoGroup(pkg, avisos.sortedByDescending { it.postedAt }) }
             .sortedWith(compareBy<AvisoGroup> { g -> g.avisos.all { it.ongoing } }.thenByDescending { it.avisos.first().postedAt })
+
+    /** Splits the shade: notices that can be cleared, and fixed ones, each grouped as [shelf] does; [hidden] are left out. */
+    fun split(all: List<Aviso>, hidden: Set<String>): AvisoSplit {
+        val (clearable, fixed) = all.partition { it.clearable }
+        val (gone, kept) = fixed.partition { hideId(it) in hidden }
+        return AvisoSplit(shelf(clearable), shelf(kept), shelf(gone).sumOf { it.avisos.size })
+    }
+
+    /** What a fixed notice is hidden by: its app and channel, which stay when it is posted again under a new id. */
+    fun hideId(aviso: Aviso): String = "${aviso.packageName}|${aviso.channel}"
+
+    /** Android's "charging over USB" notice, whose screen chooses what the cable is for (files, MIDI, …). */
+    fun choosesUsb(aviso: Aviso): Boolean = aviso.packageName == "android" && aviso.channel == "USB"
 
     /** How long ago, as people say it: ahora, hace 5 min, hace 2 h, ayer, hace 3 d. */
     fun ago(postedAt: Long, now: Long): String {

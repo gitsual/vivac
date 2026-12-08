@@ -1041,6 +1041,58 @@ class LauncherAppTest {
     private fun aviso(key: String, title: String, pkg: String = "com.termux", reply: Boolean = false, minutesAgo: Long = 0) =
         dev.vivac.launcher.avisos.Aviso(key, pkg, title, "texto de $title", System.currentTimeMillis() - minutesAgo * 60_000, ongoing = false, clearable = true, summary = false, canReply = reply)
 
+    /** A notice that cannot be cleared, as Android's USB one or GmsCompat's, with the small icon it brings. */
+    private fun fixedAviso(key: String, title: String, pkg: String, channel: String, label: String) =
+        dev.vivac.launcher.avisos.Aviso(
+            key, pkg, title, "", System.currentTimeMillis(), ongoing = true, clearable = false, summary = false, canReply = false,
+            appLabel = label, channel = channel, icon = androidx.compose.ui.graphics.ImageBitmap(24, 24),
+        )
+
+    @Test
+    fun `fixed notices sit apart under FIJAS with their own icon, USB offers its modes, and they hide or fold away`() {
+        val notices = withNotices(
+            aviso("a", "Ana"),
+            fixedAviso("u", "Cargando este dispositivo por USB", "android", "USB", "Sistema Android"),
+            fixedAviso("g", "Sandboxed Google Play is running", "app.grapheneos.gmscompat", "persistent_fg_service", "GmsCompat"),
+        )
+        reach(androidx.compose.ui.test.hasText("FIJAS · 2")).assertExists()
+        // Apps that are not on the home screen bring their notification's own small icon.
+        compose.onNodeWithTag("smallicon:android", useUnmergedTree = true).assertExists()
+        compose.onNodeWithTag("smallicon:app.grapheneos.gmscompat", useUnmergedTree = true).assertExists()
+        drawWindow()
+        reach(androidx.compose.ui.test.hasText("Elegir modo USB")).performClick()
+        compose.waitForIdle()
+        assertEquals(listOf("open:u"), notices.calls)
+        compose.runOnUiThread { launcher.onSwipeDown() }
+        compose.waitForIdle()
+
+        reach(androidx.compose.ui.test.hasContentDescription("Ocultar Sandboxed Google Play is running en vivac")).performClick()
+        compose.waitForIdle()
+        compose.onNodeWithText("Sandboxed Google Play is running").assertDoesNotExist()
+        assertEquals(setOf("app.grapheneos.gmscompat|persistent_fg_service"), launcher.hiddenNotices)
+        reach(androidx.compose.ui.test.hasText("Ocultas · 1")).performClick()
+        compose.waitForIdle()
+        compose.onNodeWithText("Sandboxed Google Play is running").assertExists()
+
+        // Folded, only what asks for a choice (USB) stays out; the rest is one row of icons that unfolds them.
+        reach(androidx.compose.ui.test.hasText("Plegar")).performClick()
+        compose.waitForIdle()
+        compose.onNodeWithText("Sandboxed Google Play is running").assertDoesNotExist()
+        compose.onNodeWithText("Cargando este dispositivo por USB").assertExists()
+        drawWindow()
+        reach(androidx.compose.ui.test.hasContentDescription("Desplegar 1 aviso fijo")).performClick()
+        compose.waitForIdle()
+        compose.onNodeWithText("Sandboxed Google Play is running").assertExists()
+        assertFalse(launcher.fixedFolded)
+    }
+
+    /** Scrolls the shade's list until [matcher] is in sight, and gives that node. */
+    private fun reach(matcher: androidx.compose.ui.test.SemanticsMatcher): androidx.compose.ui.test.SemanticsNodeInteraction {
+        compose.onNodeWithTag("avisos:list").performScrollToNode(matcher)
+        compose.waitForIdle()
+        return compose.onNode(matcher)
+    }
+
     @Test
     fun `vivac's shade shows each app's notices, which open, go or are answered, with no button to clear them all`() {
         val notices = withNotices(aviso("a", "Ana", reply = true), aviso("b", "Bea", minutesAgo = 1), aviso("c", "Ruta", pkg = "app.organicmaps", minutesAgo = 5))

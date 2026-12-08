@@ -579,6 +579,26 @@ class Launcher(
 
     fun noticeSettings(packageName: String) = actions.notificationSettings(packageName)
 
+    /** Fixed notices you hid from vivac's shade, by [dev.vivac.launcher.avisos.Avisos.hideId]; Android still shows them. */
+    var hiddenNotices by mutableStateOf(store.get(KEY_HIDDEN_NOTICES).orEmpty().split("\n").filter { it.isNotBlank() }.toSet()); private set
+
+    fun hideNotice(id: String) = saveHiddenNotices(hiddenNotices + id)
+
+    fun showHiddenNotices() = saveHiddenNotices(emptySet())
+
+    private fun saveHiddenNotices(next: Set<String>) {
+        hiddenNotices = next
+        store.put(mapOf(KEY_HIDDEN_NOTICES to next.joinToString("\n")))
+    }
+
+    /** Whether the shade shows its fixed notices folded into one row. */
+    var fixedFolded by mutableStateOf(store.get(KEY_FIXED_FOLDED) == "1"); private set
+
+    fun toggleFixedFolded() {
+        fixedFolded = !fixedFolded
+        store.put(mapOf(KEY_FIXED_FOLDED to if (fixedFolded) "1" else "0"))
+    }
+
     fun toggleTorch() {
         val lit = actions.torchOn()
         if (actions.torch(!lit)) torch = !lit else actions.say("La linterna no se puede encender ahora.")
@@ -1347,6 +1367,8 @@ class Launcher(
         const val KEY_SWIPE_UP_APP = "swipeUpApp"
         const val KEY_SWIPE_DOWN_APP = "swipeDownApp"
         const val KEY_QUICK = "quick"
+        const val KEY_HIDDEN_NOTICES = "hiddenNotices"
+        const val KEY_FIXED_FOLDED = "fixedFolded"
         const val KEY_VIVAC_WIDGETS = "vivacWidgets"
 
         /** Chat apps whose notifications make a vivac chats widget. */

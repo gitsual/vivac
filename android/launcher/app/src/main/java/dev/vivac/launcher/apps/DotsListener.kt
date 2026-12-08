@@ -107,6 +107,8 @@ class DotsListener : NotificationListenerService() {
                 PICTURE_PX,
             ),
             actions = buttons(n).map { it.title.toString() },
+            channel = n.channelId.orEmpty(),
+            icon = image(n.smallIcon, ICON_PX),
         )
     }
 
@@ -203,6 +205,8 @@ class DotsListener : NotificationListenerService() {
         /** Long side, in pixels, of what the shade keeps of a picture: enough for its card, far less than a photo. */
         private const val AVATAR_PX = 96
         private const val PICTURE_PX = 720
+        /** The small icon, drawn at 22dp in the card's header. */
+        private const val ICON_PX = 72
         /** `Notification.EXTRA_PICTURE_ICON`, by name: how Android 12 and later carry a big picture that is not a bitmap. */
         private const val EXTRA_PICTURE_ICON = "android.pictureIcon"
 

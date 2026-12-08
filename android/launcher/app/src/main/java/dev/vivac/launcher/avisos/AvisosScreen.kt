@@ -85,6 +85,12 @@ data class AvisosActions(
     /** Android's page for an app's notifications. */
     val noticeSettings: (String) -> Unit = {},
     val close: () -> Unit = {},
+    /** Hides a fixed notice from the shade, by [Avisos.hideId]. */
+    val hide: (String) -> Unit = {},
+    /** Brings back every fixed notice you hid. */
+    val showHidden: () -> Unit = {},
+    /** Folds the fixed notices into one row, or opens them out. */
+    val fold: () -> Unit = {},
 )
 
 /** Two rows of switches a page, as Android shows them. */
@@ -105,6 +111,10 @@ fun AvisosScreen(
     isOn: (Quick) -> Boolean,
     editing: Boolean,
     act: AvisosActions,
+    /** Fixed notices hidden from the shade, by [Avisos.hideId]. */
+    hidden: Set<String> = emptySet(),
+    /** Whether the fixed notices are folded into one row. */
+    folded: Boolean = false,
     brightness: Float = 0.5f,
     /** What Android's status bar would say, which hides while the shade is up: the hour, the connections, the battery. */
     hour: String = "",
@@ -112,7 +122,7 @@ fun AvisosScreen(
     battery: Int = 0,
     charging: Boolean = false,
 ) {
-    val shelf = Avisos.shelf(avisos)
+    val split = Avisos.split(avisos, hidden)
     val byPackage = apps.associateBy { it.packageName }
     androidx.compose.foundation.layout.BoxWithConstraints(Modifier.fillMaxSize().background(Ink.deep)) {
         // The rings travel outwards from where the camp's lamp is, top right, as they do on the camp: the shade is
@@ -131,7 +141,7 @@ fun AvisosScreen(
         // The shade's own status bar, in place of Android's.
         val bar: @Composable () -> Unit = { dev.vivac.launcher.campamento.StatusStrip(hour, status, battery, charging) }
         val notices: androidx.compose.foundation.lazy.LazyListScope.() -> Unit = {
-            if (shelf.isEmpty()) {
+            if (split.clearable.isEmpty() && split.fixed.isEmpty()) {
                 item(key = "calm") {
                     Text(
                         "Sin avisos. Todo en calma en el campamento.",
@@ -141,7 +151,7 @@ fun AvisosScreen(
                     )
                 }
             }
-            items(shelf, key = { it.packageName }) { group ->
+            items(split.clearable, key = { it.packageName }) { group ->
                 // The whole card swiped to the right takes the app's notices away; each notice inside still
                 // goes on its own with a swipe either way.
                 if (group.avisos.any { it.clearable }) {
@@ -153,6 +163,7 @@ fun AvisosScreen(
                     ) { GroupCard(group, byPackage[group.packageName], now, act) }
                 } else GroupCard(group, byPackage[group.packageName], now, act)
             }
+            fixedNotices(split, folded, byPackage, now, act)
         }
         val list = Modifier.fillMaxWidth().nestedScroll(closing).testTag("avisos:list")
         val padded = Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing).padding(horizontal = 24.dp, vertical = 8.dp)
@@ -362,6 +373,72 @@ private fun Small(text: String, onClick: () -> Unit) {
 }
 
 private const val BACK = "M19 12H5M11 6l-6 6 6 6"
+private const val HIDE = "M3 3l18 18 M10.6 6.1A9.8 9.8 0 0 1 12 6c5 0 9 6 9 6a17 17 0 0 1-2.6 3.1 M6.6 6.6C4.4 8 3 12 3 12s4 6 9 6c1.5 0 2.9-.4 4.1-1"
+private const val FILES = "M4 6h6l2 2h8v11H4z M12 11v5 M9.5 13.5L12 16l2.5-2.5"
+private const val UNFOLD = "M6 9l6 6 6-6"
+
+/**
+ * The fixed notices, after the rest, under their own heading as the switches have theirs: open, or folded into one
+ * row of icons. Folded, USB's notice stays out, since it asks you to choose.
+ */
+private fun androidx.compose.foundation.lazy.LazyListScope.fixedNotices(
+    split: AvisoSplit,
+    folded: Boolean,
+    byPackage: Map<String, InstalledApp>,
+    now: Long,
+    act: AvisosActions,
+) {
+    if (split.fixed.isEmpty() && split.hidden == 0) return
+    val count = split.fixed.sumOf { it.avisos.size }
+    item(key = "fixed:head") {
+        Row(Modifier.padding(top = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+            Text("FIJAS · $count", style = Type.cota.copy(fontSize = 10.sp), modifier = Modifier.weight(1f))
+            if (split.hidden > 0) Small("Ocultas · ${split.hidden}", act.showHidden)
+            if (split.fixed.isNotEmpty()) Small(if (folded) "Desplegar" else "Plegar", act.fold)
+        }
+    }
+    val (stays, folds) = if (folded) {
+        split.fixed.map { g -> g.copy(avisos = g.avisos.filter(Avisos::choosesUsb)) }.filter { it.avisos.isNotEmpty() } to
+            split.fixed.map { g -> g.copy(avisos = g.avisos.filterNot(Avisos::choosesUsb)) }.filter { it.avisos.isNotEmpty() }
+    } else split.fixed to emptyList()
+    items(stays, key = { "fixed:${it.packageName}" }) { GroupCard(it, byPackage[it.packageName], now, act) }
+    if (folds.isNotEmpty()) item(key = "fixed:folded") { FoldedRow(folds, byPackage, act.fold) }
+}
+
+/** The folded fixed notices: each app's icon in a row, a tap opens them out. */
+@Composable
+private fun FoldedRow(groups: List<AvisoGroup>, byPackage: Map<String, InstalledApp>, onClick: () -> Unit) {
+    val n = groups.sumOf { it.avisos.size }
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(24.dp))
+            .background(Ink.surface)
+            .border(1.dp, Ink.field, RoundedCornerShape(24.dp))
+            .clickable(role = Role.Button, onClick = onClick)
+            .semantics(mergeDescendants = true) { contentDescription = if (n == 1) "Desplegar 1 aviso fijo" else "Desplegar $n avisos fijos" }
+            .padding(14.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        groups.forEach { g -> Box(Modifier.size(28.dp), contentAlignment = Alignment.Center) { Face(g, byPackage[g.packageName]) } }
+        Spacer(Modifier.weight(1f))
+        Text("$n MÁS", style = Type.cota.copy(fontSize = 11.sp))
+        LineIcon(UNFOLD, Ink.textMuted, 18.dp)
+    }
+}
+
+/** An app's face in a card's header: vivac's own when the app is on the home screen, else its notification's small icon. */
+@Composable
+private fun Face(group: AvisoGroup, app: InstalledApp?) {
+    if (app != null) return AppFace(app, Ink.primary)
+    val icon = group.avisos.firstNotNullOfOrNull { it.icon } ?: return
+    androidx.compose.foundation.Image(
+        icon, null,
+        Modifier.size(22.dp).testTag("smallicon:${group.packageName}"),
+        colorFilter = androidx.compose.ui.graphics.ColorFilter.tint(Ink.primary),
+    )
+}
 
 /** Each control's line glyph, drawn on vivac's 24-unit grid. */
 internal fun glyphOf(c: Control): String = when (c) {
@@ -401,7 +478,7 @@ private fun GroupCard(group: AvisoGroup, app: InstalledApp?, now: Long, act: Avi
         verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            Box(Modifier.size(28.dp), contentAlignment = Alignment.Center) { app?.let { AppFace(it, Ink.primary) } }
+            Box(Modifier.size(28.dp), contentAlignment = Alignment.Center) { Face(group, app) }
             Text((app?.label ?: group.avisos.first().appLabel.ifBlank { "Sistema" }).uppercase(), style = Type.cota.copy(fontSize = 11.sp), modifier = Modifier.weight(1f), maxLines = 1)
             Text(Avisos.ago(group.avisos.first().postedAt, now), style = Type.cota.copy(fontSize = 11.sp))
             val name = app?.label ?: group.avisos.first().appLabel.ifBlank { "Sistema" }
@@ -448,6 +525,7 @@ private fun Notice(aviso: Aviso, act: AvisosActions) {
                 if (aviso.text.isNotBlank()) Text(aviso.text, style = Type.small, maxLines = 10, overflow = TextOverflow.Ellipsis)
             }
             if (aviso.clearable) Round(Glyph.CLOSE, "Descartar") { act.dismiss(aviso.key) }
+            else Round(HIDE, "Ocultar ${aviso.title.ifBlank { aviso.appLabel }} en vivac") { act.hide(Avisos.hideId(aviso)) }
         }
         aviso.picture?.let {
             androidx.compose.foundation.Image(
@@ -456,10 +534,20 @@ private fun Notice(aviso: Aviso, act: AvisosActions) {
                 contentScale = androidx.compose.ui.layout.ContentScale.Crop,
             )
         }
-        if (aviso.canReply || aviso.actions.isNotEmpty()) {
+        val usb = Avisos.choosesUsb(aviso)
+        if (aviso.canReply || aviso.actions.isNotEmpty() || usb) {
             if (!replying) {
                 // The written reply first, then the app's own buttons, as it names them.
                 Row(Modifier.horizontalScroll(androidx.compose.foundation.rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    // Android lets no app switch the cable's mode, so this opens its own USB screen, one tap from "files".
+                    if (usb) Row(
+                        Modifier.heightIn(min = 36.dp).clip(RoundedCornerShape(999.dp)).clickable(role = Role.Button) { act.open(aviso.key) }.padding(horizontal = 8.dp, vertical = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        LineIcon(FILES, Ink.accentText, 16.dp)
+                        Text("Elegir modo USB", style = Type.small.copy(color = Ink.accentText))
+                    }
                     if (aviso.canReply) Row(
                         Modifier.heightIn(min = 36.dp).clip(RoundedCornerShape(999.dp)).clickable(role = Role.Button) { replying = true }.padding(horizontal = 8.dp, vertical = 4.dp),
                         verticalAlignment = Alignment.CenterVertically,
