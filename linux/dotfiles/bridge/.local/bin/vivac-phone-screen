@@ -394,7 +394,9 @@ switch)
 	;;
 on)
 	# Idempotent, for callers that know the state they want (vivac-pc-pad).
-	mode_on || on
+	# Only the service: the phone shows the screen in its own launcher page,
+	# so no viewer app is opened on it.
+	mode_on || on auto
 	;;
 off)
 	if mode_on; then

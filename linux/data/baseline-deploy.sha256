@@ -25,7 +25,7 @@ a6e7674979d2751e40c52a0b0f984bfe601ac21438eaeb4831fc078a48abc23f  dotfiles/bridg
 2e69424a1d10e7bc86e5de763536876b4536a9a0285b3231247c57b3df469f4b  dotfiles/bridge/.local/bin/vivac-pc-pad
 3e236351ab946d96290d6ee9fcdb8f9bf7afc2917f4bf001914d72361cfeef7a  dotfiles/bridge/.local/bin/vivac-phone
 d8693d4cfe2ee4a6ddae2aee5cdfbd02b886ed4aa92630653d0191cb5391d182  dotfiles/bridge/.local/bin/vivac-phone-pull
-edb1f849d7560c0484dd8ea1d2676244f3f8df8f8256024316411452eae81bfc  dotfiles/bridge/.local/bin/vivac-phone-screen
+f75b751da50b6f98d73e6bac9ea5d1c2a3a0a1bece206a83d1db9ae141d1222f  dotfiles/bridge/.local/bin/vivac-phone-screen
 f07b0a8498f646e66b515414577188cfecdc34bc36c7c76680047503a67b50e1  dotfiles/bridge/.local/bin/vivac-phone-ssh
 13c3fb6a28242f0c50b95cd13b0b5bea69d53117385585f5e6f9fdbc155fc037  dotfiles/bridge/.local/bin/vivac-reboot-other
 cc2a1bbf6d1907f1d1c05b776a0213cc3bc5b9747939784f9a85dd4d9348ff57  dotfiles/bridge/.local/share/applications/vivac-phone-screen.desktop
