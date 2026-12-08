@@ -58,20 +58,20 @@ private data class Carry(val win: NativeWindow, val title: String, val at: Offse
  * The computer's workspaces as a page of vivac's own: ten pills for the ten desktops (a dot where something is
  * open), and under them the windows of the one in view as cards. A tap on a card's header focuses its window on the
  * computer, the cross closes it, the six dots are carried to a pill to move it there, and a tap on the card's body asks
- * for one picture of the window ([picture]; never streamed). "Ver 1–10" looks at the other ten desktops.
+ * for one picture of the window ([picture]; never streamed). "Ver 1–10" swaps the two sets on the computer and shows the one that becomes the phone's.
  */
 @Composable
 fun NativePage(
     model: Workspaces,
+    /** Asks the computer to trade the two sets of desktops; what is in view follows the set it answers with. */
+    onSwap: () -> Unit,
     onFocus: (String) -> Unit,
     onClose: (String) -> Unit,
     onMove: (String, Int) -> Unit,
     picture: suspend (String) -> ByteArray?,
     modifier: Modifier = Modifier,
 ) {
-    val own = model.set
-    var other by remember(own) { mutableStateOf(false) }
-    val base = if (other) (if (own == 11) 1 else 11) else own
+    val base = model.set
     var picked by remember(base) { mutableStateOf<Int?>(null) }
     val viewing = picked ?: model.shown.takeIf { it in base until base + 10 } ?: base
     val occupied = model.occupied()
@@ -91,9 +91,9 @@ fun NativePage(
     fun letGo() { carry = null; hover = null; overSwap = false }
 
     fun hit(at: Offset) {
-        val onSwap = swap?.contains(at) == true
-        if (onSwap && !overSwap) { other = !other; pills.clear() } // the new pills report their places as they come
-        overSwap = onSwap
+        val onButton = swap?.contains(at) == true
+        if (onButton && !overSwap) { onSwap(); pills.clear() } // the new pills report their places as they come
+        overSwap = onButton
         hover = pills.entries.firstOrNull { it.value.contains(at) }?.key
     }
 
@@ -112,7 +112,7 @@ fun NativePage(
                         .semantics { contentDescription = "Ver los escritorios $rangeLabel" }
                         .background(Ink.field, RoundedCornerShape(14.dp))
                         .border(1.dp, if (overSwap) Ink.primary else Ink.borderControl, RoundedCornerShape(14.dp))
-                        .clickable { other = !other; pills.clear() }
+                        .clickable { onSwap(); pills.clear() }
                         .padding(horizontal = 14.dp, vertical = 12.dp),
                 )
             }

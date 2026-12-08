@@ -28,6 +28,9 @@ class NativeSession(private val send: (String) -> Unit) {
         send(Pad.native(want))
     }
 
+    /** Asks the computer to swap its sets; [model] changes only when its snapshot of the other set arrives. */
+    fun swap() = send(Pad.swap())
+
     /** One `n` message from the computer, without its `n`: `snap {json}`, `ws {json}` or `meta {json}`. */
     fun hear(line: String) {
         val at = line.indexOf(' ')

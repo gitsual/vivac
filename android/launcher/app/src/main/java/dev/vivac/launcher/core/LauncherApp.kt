@@ -134,6 +134,7 @@ fun LauncherApp(
         val model by nativeSession.model.collectAsState()
         dev.vivac.launcher.pc.NativePage(
             model,
+            onSwap = nativeSession::swap,
             onFocus = { pc.send(dev.vivac.launcher.pc.Pad.focus(it)) },
             onClose = { pc.send(dev.vivac.launcher.pc.Pad.close(it)) },
             onMove = { addr, to -> pc.send(dev.vivac.launcher.pc.Pad.move(addr, to)) },

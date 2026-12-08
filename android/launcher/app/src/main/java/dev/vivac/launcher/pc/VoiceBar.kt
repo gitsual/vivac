@@ -7,7 +7,13 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -121,6 +127,34 @@ fun ScreenToggle(on: Boolean, onChange: (Boolean) -> Unit, modifier: Modifier = 
 /** "Conexión con el ordenador": the whole link to the computer (touchpad and screen), on or off. */
 @Composable
 fun LinkToggle(on: Boolean, onChange: (Boolean) -> Unit, modifier: Modifier = Modifier) = PcToggle("Conexión con el ordenador", on, onChange, modifier)
+
+/**
+ * A compact switch for the thin bar of the computer's screen: a short [label] shown, the full [description] spoken, a
+ * small switch in VIVAC's colours (not Material's). The whole cell is the toggle, 40 dp tall like the bar.
+ */
+@Composable
+fun BarToggle(label: String, description: String, on: Boolean, onChange: (Boolean) -> Unit, modifier: Modifier = Modifier) {
+    Row(
+        modifier
+            .height(40.dp)
+            .toggleable(on, role = Role.Switch, onValueChange = onChange)
+            .semantics { contentDescription = description }
+            .padding(horizontal = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.SpaceBetween,
+    ) {
+        Text(label, style = Type.label, maxLines = 1)
+        Box(
+            Modifier.size(36.dp, 22.dp)
+                .background(if (on) Ink.primary else Ink.field, RoundedCornerShape(11.dp))
+                .border(1.5.dp, if (on) Ink.primary else Ink.borderControl, RoundedCornerShape(11.dp))
+                .padding(horizontal = 3.dp),
+            contentAlignment = if (on) Alignment.CenterEnd else Alignment.CenterStart,
+        ) {
+            Box(Modifier.size(if (on) 16.dp else 10.dp).background(if (on) Ink.onPrimary else Ink.borderControl, CircleShape))
+        }
+    }
+}
 
 /** A big switch row for the computer's pages; the whole row is the toggle. */
 @Composable

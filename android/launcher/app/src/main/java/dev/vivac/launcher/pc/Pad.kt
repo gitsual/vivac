@@ -49,6 +49,9 @@ object Pad {
     /** Subscribes to (or leaves) the news of the computer's workspaces. */
     fun native(on: Boolean) = if (on) "n on" else "n off"
 
+    /** Asks the computer to trade the two sets of desktops; the answer is a fresh snapshot of the new set. */
+    fun swap() = "n swap"
+
     /** Does something to a window of the computer, by address; no answer comes, only the news that follows. */
     fun focus(addr: String) = "a f $addr"
     fun close(addr: String) = "a x $addr"

@@ -11,6 +11,9 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performMultiModalInput
 import androidx.compose.ui.test.assertHeightIsAtLeast
 import androidx.compose.ui.test.assertIsOn
+import androidx.compose.ui.test.assertCountEquals
+import androidx.compose.ui.test.assertHeightIsEqualTo
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.isToggleable
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.test.performTouchInput
@@ -164,7 +167,28 @@ class ScreenPageTest {
         compose.setContent { ScreenPage(session, setScreen = { asked += it }) }
         online()
         compose.onNodeWithText("USB").assertExists()
-        compose.onNode(isToggleable()).assertIsOn().assertHeightIsAtLeast(48.dp).performClick()
+        compose.onNodeWithContentDescription("Pantalla del móvil").assertIsOn().assertHeightIsAtLeast(40.dp).performClick()
         assertTrue(asked == listOf(false))
+    }
+
+    @Test
+    fun `one thin top bar with the route on the left, then Pantalla and Ordenador as short switches with full descriptions`() {
+        val screen = mutableListOf<Boolean>()
+        val link = mutableListOf<Boolean>()
+        compose.setContent { ScreenPage(session, setScreen = { screen += it }, setLink = { link += it }) }
+        online()
+        compose.onNodeWithTag("pc:switches").assertHeightIsEqualTo(40.dp)
+        compose.onAllNodesWithText("USB").assertCountEquals(1)
+        val bar = compose.onNodeWithTag("pc:switches").fetchSemanticsNode().boundsInRoot
+        val chip = compose.onNodeWithText("USB").fetchSemanticsNode().boundsInRoot
+        val first = compose.onNodeWithText("Pantalla").fetchSemanticsNode().boundsInRoot
+        val second = compose.onNodeWithText("Ordenador").fetchSemanticsNode().boundsInRoot
+        assertTrue("the chip sits inside the bar: $chip in $bar", chip.top >= bar.top && chip.bottom <= bar.bottom)
+        assertTrue("route, Pantalla, Ordenador from left to right", chip.right <= first.left && first.right <= second.left)
+        compose.onNodeWithContentDescription("Pantalla del móvil").assertIsOn().performClick()
+        compose.onNodeWithContentDescription("Conexión con el ordenador").assertIsOn().performClick()
+        assertEquals(listOf(false), screen)
+        assertEquals(listOf(false), link)
+        compose.onAllNodes(isToggleable()).assertCountEquals(2)
     }
 }

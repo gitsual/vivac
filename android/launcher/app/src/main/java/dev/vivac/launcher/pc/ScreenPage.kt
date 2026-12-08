@@ -4,7 +4,9 @@ import android.graphics.Bitmap
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.Arrangement
@@ -67,7 +69,7 @@ private class FrameCanvas {
 
 /**
  * The computer's screen, filling its page: the picture aspect-fit, touches driving its pointer ([ScreenTouch]),
- * a top bar with the route and the screen toggle, and a voice bar and spare keys behind a corner button. Strips [SCREEN_EDGE] wide at the left and right edges are left alone, so a
+ * one thin top bar (the route, then the "Pantalla" and "Ordenador" switches), and a voice bar and spare keys behind a corner button. Strips [SCREEN_EDGE] wide at the left and right edges are left alone, so a
  * swipe that starts there turns the page.
  */
 @Composable
@@ -145,21 +147,26 @@ fun ScreenPage(
             Modifier.align(Alignment.Center).padding(24.dp),
             style = Type.body,
         )
-        // The two switches share one row, half the width each; the route waits bottom left, out of their way.
+        // One thin bar on top: the route, then the two switches. "Ordenador" off is the only way to cut the link;
+        // updating from the computer has no switch, it is always on.
         if (online != null) Row(
-            Modifier.align(Alignment.TopCenter).fillMaxWidth().padding(horizontal = SCREEN_EDGE, vertical = 8.dp).testTag("pc:switches"),
+            Modifier.align(Alignment.TopCenter).fillMaxWidth().padding(horizontal = SCREEN_EDGE, vertical = 4.dp)
+                .height(40.dp).background(Ink.deep.copy(alpha = 0.7f), RoundedCornerShape(14.dp))
+                .padding(start = 8.dp, end = 2.dp).testTag("pc:switches"),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(10.dp),
+            horizontalArrangement = Arrangement.spacedBy(2.dp),
         ) {
-            ScreenToggle(true, setScreen, Modifier.weight(1f))
-            setLink?.let { LinkToggle(true, it, Modifier.weight(1f)) }
+            Text(
+                online.route.label,
+                style = Type.cota.copy(color = Ink.okText),
+                modifier = Modifier.border(1.dp, Ink.ok, RoundedCornerShape(8.dp)).padding(horizontal = 7.dp, vertical = 1.dp),
+            )
+            BarToggle("Pantalla", "Pantalla del móvil", true, setScreen, Modifier.weight(1f))
+            if (setLink != null) {
+                Box(Modifier.width(1.dp).height(20.dp).background(Ink.field))
+                BarToggle("Ordenador", "Conexión con el ordenador", true, setLink, Modifier.weight(1f))
+            }
         }
-        if (online != null) Text(
-            online.route.label,
-            style = Type.cota.copy(color = Ink.okText),
-            modifier = Modifier.align(Alignment.BottomStart).padding(horizontal = SCREEN_EDGE, vertical = 8.dp)
-                .background(Ink.deep.copy(alpha = 0.7f), RoundedCornerShape(8.dp)).border(1.dp, Ink.ok, RoundedCornerShape(8.dp)).padding(horizontal = 8.dp, vertical = 2.dp),
-        )
         Column(
             Modifier.align(Alignment.BottomEnd).padding(horizontal = SCREEN_EDGE, vertical = 8.dp),
             horizontalAlignment = Alignment.End,

@@ -33,6 +33,16 @@ class NativeSessionTest {
     }
 
     @Test
+    fun `asking for a swap sends the line, and the model only changes when the computer answers`() {
+        session.hear("""snap {"set":11,"shown":11,"focus":"","ws":[{"id":11,"windows":[]}]}""")
+        session.swap()
+        assertEquals(listOf("n swap"), sent)
+        assertEquals(11, session.model.value.set)
+        session.hear("""snap {"set":1,"shown":3,"focus":"","ws":[{"id":1,"windows":[]}]}""")
+        assertEquals(1, session.model.value.set)
+    }
+
+    @Test
     fun `hidden or offline it never speaks`() {
         session.setOnline(true)
         session.setOnline(false)

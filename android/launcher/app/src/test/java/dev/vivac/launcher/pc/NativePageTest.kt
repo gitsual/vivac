@@ -14,6 +14,9 @@ import androidx.compose.ui.test.up
 import androidx.compose.ui.test.cancel
 import androidx.compose.ui.test.center
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import org.junit.Assert.assertEquals
 import org.junit.Rule
 import org.junit.Test
@@ -24,6 +27,10 @@ class NativePageTest {
     @get:Rule val compose = createComposeRule()
     private val calls = mutableListOf<String>()
     private var jpeg: ByteArray? = null
+    private var live by mutableStateOf(snap())
+
+    /** The computer answers a swap with a fresh snapshot of the other set, as the real one does. */
+    private fun swapped() { live = snap(shown = if (live.set == 11) 1 else 11, set = if (live.set == 11) 1 else 11) }
 
     private fun snap(shown: Int = 11, set: Int = 11): Workspaces {
         val ws = (set until set + 10).joinToString(",") { id ->
@@ -37,9 +44,16 @@ class NativePageTest {
         return Workspaces().after("snap", """{"set":$set,"shown":$shown,"focus":"0xa1","ws":[$ws]}""")
     }
 
-    private fun show(model: Workspaces = snap()) = compose.setContent {
+    private fun show(model: Workspaces = snap()) {
+        live = model
+        compose.setContent { page() }
+    }
+
+    @androidx.compose.runtime.Composable
+    private fun page() {
         NativePage(
-            model,
+            live,
+            onSwap = { calls += "swap"; swapped() },
             onFocus = { calls += "focus $it" }, onClose = { calls += "close $it" }, onMove = { a, n -> calls += "move $a $n" },
             picture = { calls += "picture $it"; jpeg },
         )
@@ -105,14 +119,24 @@ class NativePageTest {
     }
 
     @Test
-    fun `the other ten desktops are one button away, and back`() {
+    fun `the other-ten button really swaps, it asks the computer and the label follows the set it answers with`() {
         show()
         compose.onNodeWithText("Ver 1–10").performClick()
+        assertEquals(listOf("swap"), calls)
         compose.onNodeWithText("ORDENADOR · 1–10").assertIsDisplayed()
         compose.onNodeWithContentDescription("Escritorio 1, abierto").assertExists()
-        compose.onNodeWithText("Escritorio 1 vacío").assertIsDisplayed()
         compose.onNodeWithText("Ver 11–20").performClick()
+        assertEquals(listOf("swap", "swap"), calls)
         compose.onNodeWithText("ORDENADOR · 11–20").assertIsDisplayed()
+    }
+
+    @Test
+    fun `without an answer the page does not pretend, the button asks and the set stays as the computer said`() {
+        compose.setContent { NativePage(snap(), onSwap = { calls += "swap" }, onFocus = {}, onClose = {}, onMove = { _, _ -> }, picture = { null }) }
+        compose.onNodeWithText("Ver 1–10").performClick()
+        compose.onNodeWithText("ORDENADOR · 11–20").assertIsDisplayed()
+        compose.onNodeWithText("Ver 1–10").assertIsDisplayed()
+        assertEquals(listOf("swap"), calls)
     }
 
     @Test
@@ -150,15 +174,16 @@ class NativePageTest {
     }
 
     @Test
-    fun `holding a carried window over the other-ten button turns to them, and a drop there moves to that desktop`() {
+    fun `holding a carried window over the other-ten button swaps once, and a drop there moves to that desktop`() {
         show()
         val handle = compose.onNodeWithContentDescription("Llevar claude a otro escritorio")
         val from = handle.fetchSemanticsNode().boundsInRoot.center
         val swap = compose.onNodeWithContentDescription("Ver los escritorios 1–10").fetchSemanticsNode().boundsInRoot.center
         handle.performTouchInput { down(center); repeat(10) { moveBy(Offset((swap.x - from.x) / 10, (swap.y - from.y) / 10)) } }
         compose.onNodeWithText("Ver 11–20").assertIsDisplayed()
+        assertEquals("one swap for the whole hover", listOf("swap"), calls)
         val pill = compose.onNodeWithContentDescription("Escritorio 5").fetchSemanticsNode().boundsInRoot.center
         handle.performTouchInput { repeat(10) { moveBy(Offset((pill.x - swap.x) / 10, (pill.y - swap.y) / 10)) }; up() }
-        assertEquals(listOf("move 0xa1 5"), calls)
+        assertEquals(listOf("swap", "move 0xa1 5"), calls)
     }
 }
