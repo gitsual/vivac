@@ -15,6 +15,7 @@
 #   Get-NetButtonXaml / Set-NetButtonText   a PanelKit button with a label that can change
 #   Get-NetSwitchXaml $t $name          an on/off switch
 #   Get-NetStatXaml $t $icon $label $value   a datum cell of the connection grid
+#   Get-NetSignalMap / Get-NetSignalMapXaml $t $nets $label   the half dial of networks by signal
 #
 # Everything returns XAML text, parsed once by the caller.
 
@@ -132,5 +133,64 @@ function Get-NetStatXaml($t, [string]$Icon, [string]$Label, [string]$Value) {
         "<TextBlock Text=`"$x`" FontSize=`"13`" FontWeight=`"Bold`" Foreground=`"#$($t.text)`" TextTrimming=`"CharacterEllipsis`" ToolTip=`"$x`"/></StackPanel></Grid></Border>"
 }
 
+# The signal map: a half dial, the machine at the bottom centre and a dot per
+# network, nearer the stronger its signal. Wi-Fi gives no direction, so a
+# dot's bearing comes from its name (FNV-1a of the UTF-8 bytes) and never
+# moves between two drawings. linux/lib/vivacpanel/network.py (signal_map) is
+# the same geometry; the two tests pin the same numbers.
+function Get-NetNameKey([string]$Name) {
+    [uint64]$h = 2166136261
+    [uint64]$mask = 4294967295
+    foreach ($b in [Text.Encoding]::UTF8.GetBytes($Name)) { $h = (($h -bxor [uint64]$b) * 16777619) -band $mask }
+    [uint32]$h
+}
+
+# Where each dot goes: 25 px from the machine at full signal, 100 px at none,
+# the twelve strongest only, the connected one first. Nets carry Ssid, Signal
+# and Connected.
+function Get-NetSignalMap($Nets, [int]$W = 396, [int]$H = 88) {
+    $cx = $W / 2.0; $cy = $H - 4.0
+    $low = 12 * [Math]::PI / 180
+    $sorted = @($Nets | Sort-Object @{ Expression = { [bool]$_.Connected }; Descending = $true }, @{ Expression = { [int]$_.Signal }; Descending = $true }, Ssid | Select-Object -First 12)
+    $dots = foreach ($n in $sorted) {
+        $r = 100 - 0.75 * [Math]::Max(0, [Math]::Min(100, [int]$n.Signal))
+        $high = [Math]::Asin([Math]::Min(1.0, ($cy - 8) / $r))
+        $key = [uint64](Get-NetNameKey ([string]$n.Ssid))
+        $angle = $low + ((($key -shr 1) % 1000) / 999.0) * ($high - $low)
+        $side = if ($key -band 1) { -1 } else { 1 }
+        [pscustomobject]@{ Ssid = [string]$n.Ssid; Signal = [int]$n.Signal; InUse = [bool]$n.Connected
+            X = [Math]::Round($cx + $side * $r * [Math]::Cos($angle), 1); Y = [Math]::Round($cy - $r * [Math]::Sin($angle), 1) }
+    }
+    [pscustomobject]@{ W = $W; H = $H; Cx = $cx; Cy = $cy; Rings = @(40, 70, 100); Dots = @($dots) }
+}
+
+# The map as XAML: three rings, a line to the connected network, the dots
+# (each names its network when the pointer rests on it) and the machine.
+function Get-NetSignalMapXaml($t, $Nets, [string]$Label, [string]$Extra = '') {
+    $m = Get-NetSignalMap $Nets
+    $inv = [Globalization.CultureInfo]::InvariantCulture
+    $num = { param($v) ([double]$v).ToString('0.#', $inv) }
+    $name = [Security.SecurityElement]::Escape($Label)
+    $x = ''
+    $alpha = @('38', '26', '1A')
+    for ($i = 0; $i -lt $m.Rings.Count; $i++) {
+        $r = $m.Rings[$i]
+        $x += "<Path Data=`"M $(& $num ($m.Cx - $r)) $(& $num $m.Cy) A $r $r 0 0 1 $(& $num ($m.Cx + $r)) $(& $num $m.Cy)`" Stroke=`"#$($alpha[$i])$($t.text)`" StrokeThickness=`"1`"/>"
+    }
+    foreach ($d in $m.Dots) {
+        if ($d.InUse) { $x += "<Line X1=`"$(& $num $m.Cx)`" Y1=`"$(& $num $m.Cy)`" X2=`"$(& $num $d.X)`" Y2=`"$(& $num $d.Y)`" Stroke=`"#$($t.accent)`" StrokeThickness=`"1.5`"/>" }
+    }
+    for ($i = $m.Dots.Count - 1; $i -ge 0; $i--) {
+        $d = $m.Dots[$i]
+        $size = 6; $fill = "BF$($t.textSecondary)"
+        if ($d.InUse) { $size = 9; $fill = $t.accent }
+        $tip = [Security.SecurityElement]::Escape("$($d.Ssid) - $($d.Signal) %")
+        $x += "<Ellipse Width=`"$size`" Height=`"$size`" Canvas.Left=`"$(& $num ($d.X - $size / 2.0))`" Canvas.Top=`"$(& $num ($d.Y - $size / 2.0))`" Fill=`"#$fill`" ToolTip=`"$tip`"/>"
+    }
+    $x += "<Ellipse Width=`"7`" Height=`"7`" Canvas.Left=`"$(& $num ($m.Cx - 3.5))`" Canvas.Top=`"$(& $num ($m.Cy - 3.5))`" Fill=`"#$($t.text)`"/>"
+    "<Border Height=`"$($m.H)`" CornerRadius=`"10`" Background=`"#$($t.surface)`" ClipToBounds=`"True`" ToolTip=`"$name`" AutomationProperties.Name=`"$name`" $Extra>" +
+        "<Canvas Width=`"$($m.W)`" Height=`"$($m.H)`" HorizontalAlignment=`"Center`" ClipToBounds=`"True`">$x</Canvas></Border>"
+}
+
 Export-ModuleMember -Function Initialize-NetIcons, Get-NetIconXaml, Get-NetTileXaml, Get-NetBarCount, Get-NetBarsXaml,
-    Get-NetButtonXaml, Set-NetButtonText, Get-NetSwitchXaml, Get-NetStatXaml
+    Get-NetButtonXaml, Set-NetButtonText, Get-NetSwitchXaml, Get-NetStatXaml, Get-NetNameKey, Get-NetSignalMap, Get-NetSignalMapXaml

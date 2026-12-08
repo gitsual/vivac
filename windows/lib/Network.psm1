@@ -216,6 +216,7 @@ function Show-Network([switch]$NoShow, [hashtable]$Registry, [ValidateSet('wifi'
       </Border>
 
       <StackPanel x:Name="WifiPane">
+        <ContentControl x:Name="SignalMap" Focusable="False" Margin="0,0,0,12" Visibility="Collapsed"/>
         <Border Background="#$($t.surface)" CornerRadius="12" Padding="14" Margin="0,0,0,12">
           <StackPanel>
             <Grid>
@@ -306,7 +307,7 @@ function Show-Network([switch]$NoShow, [hashtable]$Registry, [ValidateSet('wifi'
     $f = @{}
     foreach ($n in 'Subtitle', 'Scan', 'Scroll', 'TabWifi', 'TabEth', 'TabWifiBody', 'TabEthBody', 'WifiPane', 'EthPane', 'CurSsid', 'CurCheck', 'CurState',
         'Radio', 'ConnDetail', 'SpeedNum', 'SpeedUnit', 'SparkBox', 'Spark', 'SparkArea', 'SparkLine', 'CurStats', 'Disconnect', 'ForgetCur', 'WifiSettings',
-        'WifiCards', 'WifiCardRows', 'NetsTitle', 'NetsPill', 'NetsCount', 'NetsNote', 'Nets', 'Ask', 'AskTitle', 'Key', 'AskError', 'AskGo', 'AskCancel',
+        'SignalMap', 'WifiCards', 'WifiCardRows', 'NetsTitle', 'NetsPill', 'NetsCount', 'NetsNote', 'Nets', 'Ask', 'AskTitle', 'Key', 'AskError', 'AskGo', 'AskCancel',
         'Adapters', 'NetSettings', 'Ncpa') {
         $f[$n] = $window.FindName($n)
     }
@@ -511,6 +512,17 @@ function Show-Network([switch]$NoShow, [hashtable]$Registry, [ValidateSet('wifi'
             [void]$f.WifiCardRows.Children.Add((& $inline $x))
         }
         $f.WifiCards.Visibility = if ($cards.Count) { 'Visible' } else { 'Collapsed' }
+
+        # The signal map: every network in range, the connected one too.
+        $inRange = @()
+        if ($hasIf -and $s.RadioOn) { $inRange = @($s.Networks) }
+        if ($inRange.Count) {
+            $f.SignalMap.Content = & $inline (Get-NetSignalMapXaml $t $inRange (T 'net.map' @([string][Math]::Min(12, $inRange.Count))))
+            $f.SignalMap.Visibility = 'Visible'
+        } else {
+            $f.SignalMap.Content = $null
+            $f.SignalMap.Visibility = 'Collapsed'
+        }
 
         & $renderNets
         & $drawSpark

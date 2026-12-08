@@ -106,6 +106,39 @@ Case 'only a machine with two Wi-Fi adapters lists them, naming the one that car
     Assert-True ((-not $r[0].Carries) -and $r[1].Carries) 'the second one carries'
 }
 
+foreach ($m in 'Surfaces', 'PanelKit', 'NetIcons') { Import-Module (Join-Path $root "lib\$m.psm1") }
+# The signal map. linux/lib/vivacpanel/network.py (signal_map) places the dots
+# the same way: the numbers below are the ones its test pins.
+Case 'a name gives the same bearing key as on Linux, accents included' {
+    Assert-Equal ([uint32]2670018301) (Get-NetNameKey 'casa')
+    Assert-Equal ([uint32]3974591148) (Get-NetNameKey ('Se' + [char]0x00F1 + 'al'))
+}
+Case 'the signal map puts a network where Linux puts it, nearer the stronger it is' {
+    $nets = @([pscustomobject]@{ Ssid = 'Open'; Signal = 30; Connected = $false },
+        [pscustomobject]@{ Ssid = 'casa'; Signal = 80; Connected = $true },
+        [pscustomobject]@{ Ssid = 'Library'; Signal = 56; Connected = $false })
+    $m = Get-NetSignalMap $nets
+    Assert-Equal 'casa Library Open' (@($m.Dots | ForEach-Object { $_.Ssid }) -join ' ')
+    Assert-True $m.Dots[0].InUse 'the connected one first'
+    Assert-True ([Math]::Abs($m.Dots[0].X - 161.4) -lt 0.11 -and [Math]::Abs($m.Dots[0].Y - 67.9) -lt 0.11) "casa at $($m.Dots[0].X), $($m.Dots[0].Y)"
+    $r = @($m.Dots | ForEach-Object { [Math]::Round([Math]::Sqrt([Math]::Pow($_.X - $m.Cx, 2) + [Math]::Pow($_.Y - $m.Cy, 2)) * 2) / 2 })
+    Assert-Equal '40 58 77.5' (($r | ForEach-Object { $_.ToString([Globalization.CultureInfo]::InvariantCulture) }) -join ' ')
+    foreach ($d in $m.Dots) { Assert-True ($d.X -ge 8 -and $d.X -le $m.W - 8 -and $d.Y -ge 6 -and $d.Y -lt $m.Cy) "inside: $($d.Ssid)" }
+}
+Case 'the signal map keeps the twelve strongest and draws one dot each, plus the machine' {
+    $many = @(1..30 | ForEach-Object { [pscustomobject]@{ Ssid = "n$_"; Signal = $_; Connected = $false } })
+    $m = Get-NetSignalMap $many
+    Assert-Equal 12 $m.Dots.Count
+    Assert-Equal 'n30' $m.Dots[0].Ssid
+    $t = Get-PanelTokens (Get-Palette)
+    $x = Get-NetSignalMapXaml $t $many 'Signal map: 12 networks'
+    Assert-Equal 13 ([regex]::Matches($x, '<Ellipse ')).Count
+    Assert-True ($x -notmatch '\d,\d+"') 'no decimal commas, whatever the system language'
+    $el = ConvertTo-PanelElement $x
+    Assert-True ($el -is [Windows.FrameworkElement]) 'it parses'
+    Assert-True ((Get-NetSignalMapXaml $t @([pscustomobject]@{ Ssid = 'a & <b>'; Signal = 50; Connected = $true }) 'x') -match 'a &amp; &lt;b&gt;') 'names escaped'
+}
+
 $dir = New-TempProfile
 try {
     foreach ($name in Get-VivacCatalogue) {
