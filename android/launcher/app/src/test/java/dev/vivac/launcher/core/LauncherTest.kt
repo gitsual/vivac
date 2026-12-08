@@ -1469,4 +1469,33 @@ class LauncherTest {
         assertEquals("the computer went away: back to the camp", 0, l.page)
         assertFalse(l.pcPage)
     }
+
+    @Test
+    fun `the computer's screen page right of the camp is there only while its session is online`() {
+        val l = launcher()
+        l.showPage(Launcher.SCREEN_PAGE)
+        assertEquals("no screen: the camp stays", 0, l.page)
+        l.screenAvailable(true)
+        assertTrue(l.screenPage)
+        l.showPage(Launcher.SCREEN_PAGE)
+        assertEquals(Launcher.SCREEN_PAGE, l.page)
+        assertTrue("Back from the screen goes to the camp", l.canGoBack)
+        assertTrue(l.back())
+        assertEquals(0, l.page)
+        l.showPage(Launcher.SCREEN_PAGE)
+        l.onHomePressed()
+        assertEquals("Home goes to the camp", 0, l.page)
+        l.showPage(Launcher.SCREEN_PAGE)
+        l.pcAvailable(true)
+        l.pcAvailable(false)
+        assertEquals("the touchpad going away leaves the screen alone", Launcher.SCREEN_PAGE, l.page)
+        l.openAdder()
+        assertEquals("the screen is no ladera to add apps to", null, l.addingTo)
+        l.screenAvailable(false)
+        assertEquals("the session went away: back to the camp", 0, l.page)
+        assertFalse(l.screenPage)
+        l.showPage(1)
+        l.screenAvailable(false)
+        assertEquals("a ladera is not touched when the screen goes", 1, l.page)
+    }
 }

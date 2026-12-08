@@ -60,6 +60,8 @@ fun LauncherApp(
     status: dev.vivac.launcher.campamento.PhoneStatus = dev.vivac.launcher.campamento.PhoneStatus(),
     /** The link to the computer, sought while vivac is on screen; its page shows left of the camp when it answers. */
     pc: dev.vivac.launcher.pc.PcLink? = null,
+    /** The computer's screen, kept connected while vivac is on screen; its page shows right of the camp while online. */
+    screen: dev.vivac.launcher.pc.ScreenSession? = null,
 ) {
     val lifecycle = androidx.lifecycle.compose.LocalLifecycleOwner.current.lifecycle
     if (pc != null) androidx.compose.runtime.LaunchedEffect(pc, lifecycle) {
@@ -68,6 +70,19 @@ fun LauncherApp(
     val pcState = pc?.state?.collectAsState()?.value
     val pcOnline = pcState as? dev.vivac.launcher.pc.PcState.Online
     androidx.compose.runtime.LaunchedEffect(pcOnline != null) { launcher.pcAvailable(pcOnline != null) }
+    if (screen != null) androidx.compose.runtime.LaunchedEffect(screen, lifecycle) {
+        lifecycle.repeatOnLifecycle(androidx.lifecycle.Lifecycle.State.STARTED) { screen.run() }
+    }
+    val screenOnline = screen?.state?.collectAsState()?.value is dev.vivac.launcher.pc.ScreenState.Online
+    androidx.compose.runtime.LaunchedEffect(screenOnline) { launcher.screenAvailable(screenOnline) }
+    // Pictures are asked for only while the screen's page is in view; elsewhere the session waits, connected.
+    if (screen != null) {
+        val started = androidx.lifecycle.compose.LocalLifecycleOwner.current.lifecycle.currentStateFlow.collectAsState().value
+            .isAtLeast(androidx.lifecycle.Lifecycle.State.STARTED)
+        val inView = started && launcher.page == Launcher.SCREEN_PAGE && launcher.screen == Screen.CAMPAMENTO
+        androidx.compose.runtime.LaunchedEffect(inView) { screen.visible = inView }
+        androidx.compose.runtime.DisposableEffect(screen) { onDispose { screen.visible = false } }
+    }
     BackHandler(enabled = launcher.canGoBack) { launcher.back() }
     // The phone's notices, for the shade and for vivac's chats widgets.
     val noNoticesHere = remember { kotlinx.coroutines.flow.MutableStateFlow(emptyList<dev.vivac.launcher.avisos.Aviso>()) }
@@ -138,6 +153,7 @@ fun LauncherApp(
             veil = launcher.veil.alpha,
             onTwoFinger = launcher::onTwoFinger,
             stackOf = launcher::stackOf,
+            screen = screen?.takeIf { screenOnline }?.let { s -> { m -> dev.vivac.launcher.pc.ScreenPage(s, m) } },
             pad = pcOnline?.let { online -> { m -> dev.vivac.launcher.pc.PadScreen(online, { line -> pc?.send(line) }, { launcher.showPage(0) }, m) } },
             onStack = launcher::stackOn,
             onUnstack = launcher::unstack,

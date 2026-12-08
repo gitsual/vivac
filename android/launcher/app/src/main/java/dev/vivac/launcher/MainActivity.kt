@@ -49,6 +49,8 @@ class MainActivity : ComponentActivity() {
     private val status by lazy { dev.vivac.launcher.apps.AndroidStatus(this) }
     private var stamp by mutableStateOf("")
     /** The computer, reached over the cable or the network while vivac is on screen. */
+    /** The computer's screen over VNC (127.0.0.1:5900, adb reverse), kept while vivac is on screen. */
+    private val screenSession by lazy { dev.vivac.launcher.pc.ScreenSession() }
     private val pc by lazy { dev.vivac.launcher.pc.PcLink(dev.vivac.launcher.pc.PairReceiver.store(this), dev.vivac.launcher.pc.SocketDialer()) }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -75,7 +77,7 @@ class MainActivity : ComponentActivity() {
             val counts by Dots.liveCounts.collectAsState()
             CompositionLocalProvider(LocalDots provides dots, dev.vivac.launcher.apps.LocalCounts provides counts, dev.vivac.launcher.apps.LocalAppIcons provides icons) {
                 val connections by status.live.collectAsState()
-                facts?.let { LauncherApp(launcher, stamp, it, actions, views, drag, connections, pc) }
+                facts?.let { LauncherApp(launcher, stamp, it, actions, views, drag, connections, pc, screenSession) }
             }
         }
     }
