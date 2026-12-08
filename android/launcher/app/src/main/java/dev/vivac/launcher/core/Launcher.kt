@@ -170,8 +170,17 @@ class Launcher(
     var apps by mutableStateOf(emptyList<InstalledApp>()); private set
     var home by mutableStateOf(Home.decode(store.get(KEY_DOCK), store.get(KEY_PINNED), store.get(KEY_HIDDEN))); private set
     var board by mutableStateOf(loadBoard()); private set
-    /** The home page in view: 0 is the Campamento, 1 onwards the laderas. */
+    /** The home page in view: 0 is the Campamento, 1 onwards the laderas, -1 the computer's (while it answers). */
     var page by mutableStateOf(0); private set
+
+    /** Whether the computer answers, so its page waits left of the camp. */
+    var pcPage by mutableStateOf(false); private set
+
+    /** The computer came or went; gone, its page goes too and the camp shows. */
+    fun pcAvailable(on: Boolean) {
+        pcPage = on
+        if (!on && page < 0) page = 0
+    }
     /** The widget whose card is open (after a long press on it). */
     var editing by mutableStateOf<Int?>(null); private set
     var screen by mutableStateOf(Screen.CAMPAMENTO); private set
@@ -740,13 +749,15 @@ class Launcher(
 
     /** Back: from the Petate to the camp. False when there was nowhere to go back to. */
     /** Whether Back has something to do; on the camp's first page it does not, as on any home screen. */
-    val canGoBack: Boolean get() = screen != Screen.CAMPAMENTO || editing != null || editingQuick || page > 0
+    val canGoBack: Boolean get() = screen != Screen.CAMPAMENTO || editing != null || editingQuick || page != 0
 
     fun back(): Boolean {
         if (editing != null) { editing = null; return true }
         if (editingQuick) { editingQuick = false; return true }
         // On a ladera, Back walks to the page before, down to the camp.
         if (screen == Screen.CAMPAMENTO && page > 0) { page -= 1; return true }
+        // From the computer's page, Back comes home.
+        if (screen == Screen.CAMPAMENTO && page < 0) { page = 0; return true }
         if (screen == Screen.CAMPAMENTO) return false
         screen = Screen.CAMPAMENTO
         return true
@@ -1088,7 +1099,7 @@ class Launcher(
     private fun ladera(): Int = page.takeIf { it > 0 } ?: (board.pages - 1).takeIf { it > 0 } ?: 1
 
     /** Shows [page]: the camp, a ladera, or the empty one past the last, where a new ladera starts. */
-    fun showPage(page: Int) { this.page = page.coerceIn(0, board.pages) }
+    fun showPage(page: Int) { this.page = page.coerceIn(if (pcPage) -1 else 0, board.pages) }
 
     /** The ladera the app picker is adding to, while it is open. */
     var addingTo by mutableStateOf<Int?>(null); private set

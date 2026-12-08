@@ -71,6 +71,7 @@ import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.unit.round
 import dev.vivac.launcher.core.Zone
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.drop
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.runtime.LaunchedEffect
@@ -166,11 +167,18 @@ fun CampamentoScreen(
     /** vivac's shade (Android's when vivac may not read notifications). */
     onOpenAvisos: () -> Unit = onShowNotifications,
     status: PhoneStatus = PhoneStatus(),
+    /** The computer's page, left of the camp (page -1), while the computer answers. */
+    pad: (@Composable (Modifier) -> Unit)? = null,
 ) {
     drag.locked = locked
+    // With the computer's page first, the pager's index is the launcher's page plus one.
+    val lead = if (pad != null) 1 else 0
     val dp = LocalDensity.current.density
     val drop: (Held, Spot) -> Unit = { h, spot -> onDrop(h.app.packageName, h.from, spot.zone, spot.index) }
     var rootOrigin by remember { mutableStateOf(Offset.Zero) }
+    // Where the computer's pad is on screen while its page shows: the camp's own gestures leave it alone.
+    var padArea by remember { mutableStateOf<androidx.compose.ui.geometry.Rect?>(null) }
+    val onPad: (Offset) -> Boolean = { at -> padArea?.contains(at + rootOrigin) == true }
     // The settings button's centre on screen: the summit of the rings and the source of the beam.
     var lamp by remember { mutableStateOf<Offset?>(null) }
     val currentPage by rememberUpdatedState(page)
@@ -202,8 +210,8 @@ fun CampamentoScreen(
             // Over the phone's wallpaper, a night veil keeps the camp readable.
             .background(if (wallpaper) Ink.deep.copy(alpha = veil) else Ink.deep)
             .onGloballyPositioned { drag.screen = it.boundsInRoot(); rootOrigin = it.positionInRoot() }
-            .twoFingers(twoFingerState, onTwoFinger)
-            .swipes({ at -> drag.overWidget(at + rootOrigin) }, onSwipe)
+            .twoFingers(twoFingerState, onTwoFinger, onPad)
+            .swipes({ at -> drag.overWidget(at + rootOrigin) || onPad(at) }, onSwipe)
             .pointerInput(Unit) { detectTapGestures(onTap = { onStopEditing() }, onDoubleTap = { onDoubleTap() }, onLongPress = { onCampMenu() }) },
     ) {
         // The rings and the headlamp's beam are centred on the settings button, wherever it is laid out.
@@ -229,10 +237,13 @@ fun CampamentoScreen(
                     battery = (facts.batteryPercent to facts.charging).takeIf { bare },
                 ) { lamp = it }
             }
-            val pager = rememberPagerState(initialPage = page) { shownPages }
+            // A new pager when the computer's page comes or goes, so the camp keeps its place on screen.
+            val pager = androidx.compose.runtime.key(lead) { rememberPagerState(initialPage = page + lead) { shownPages + lead } }
             // The launcher decides the page (home, a widget sent elsewhere); a swipe tells it where you went.
-            LaunchedEffect(page) { if (pager.currentPage != page) pager.animateScrollToPage(page) }
-            LaunchedEffect(pager) { snapshotFlow { pager.settledPage }.collect(onPage) }
+            LaunchedEffect(page, pager) { if (pager.currentPage != page + lead) pager.animateScrollToPage(page + lead) }
+            // Only where a swipe settles: the first value is where the pager already was, and on its way to a page
+            // the launcher chose it could undo that choice.
+            LaunchedEffect(pager) { snapshotFlow { pager.settledPage }.drop(1).collect { onPage(it - lead) } }
             val card: @Composable (Placed) -> Unit = { w ->
                 val spot = Spot(Zone.Ladera(w.page), board.onPage(w.page).indexOf(w))
                 val grip = remember(w.id, w.page) { CardGrip(drag, HeldWidget(w.id, Zone.Ladera(w.page), widgetLabel(w.id)), { onEditWidget(w.id) }, onWidgetDrop) }
@@ -255,8 +266,13 @@ fun CampamentoScreen(
                 into,
                 pageSpacing = 24.dp,
                 verticalAlignment = Alignment.Top,
-                beyondViewportPageCount = if (drag.held != null) shownPages else 0,
-            ) { p ->
+                beyondViewportPageCount = if (drag.held != null) shownPages + lead else 0,
+            ) { index ->
+                val p = index - lead
+                if (p < 0 && pad != null) Box(Modifier.fillMaxSize().onGloballyPositioned { padArea = it.boundsInRoot() }) {
+                    androidx.compose.runtime.DisposableEffect(Unit) { onDispose { padArea = null } }
+                    pad(Modifier.fillMaxSize())
+                } else
                 Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(14.dp)) {
                     if (p == 0 && !wide) Clock(stamp)
                     if (p >= 1 && board.onPage(p).isEmpty()) NewLadera(p, drag, onAddApps, Modifier.weight(1f))
@@ -339,7 +355,7 @@ fun CampamentoScreen(
                         }
                         Column(Modifier.weight(1f).fillMaxHeight().padding(bottom = 8.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                             pages(Modifier.weight(1f))
-                            PageDots(shownPages, page)
+                            PageDots(shownPages + lead, page + lead)
                         }
                         // Names do not fit a rail: icons only (TalkBack still reads the names).
                         androidx.compose.runtime.CompositionLocalProvider(dev.vivac.launcher.theme.LocalLabels provides false) {
@@ -351,7 +367,7 @@ fun CampamentoScreen(
                 Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(14.dp)) {
                     header()
                     pages(Modifier.weight(1f))
-                    PageDots(shownPages, page)
+                    PageDots(shownPages + lead, page + lead)
                     DockCard(apps, home, onOpenApp, onAppMenu, drag, drop)
                 }
             }

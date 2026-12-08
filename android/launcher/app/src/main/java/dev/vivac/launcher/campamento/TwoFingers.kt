@@ -1,6 +1,7 @@
 package dev.vivac.launcher.campamento
 
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.foundation.gestures.awaitEachGesture
@@ -30,10 +31,15 @@ class TwoFingerState { var active = false }
  * reports what they did when the last one lifts. It consumes nothing; the one-finger swipe handlers ask [state]
  * and stay quiet for a two-finger gesture.
  */
-fun Modifier.twoFingers(state: TwoFingerState, onGesture: (TwoFinger) -> Unit): Modifier = pointerInput(Unit) {
+fun Modifier.twoFingers(state: TwoFingerState, onGesture: (TwoFinger) -> Unit, skip: (Offset) -> Boolean = { false }): Modifier = pointerInput(Unit) {
     awaitEachGesture {
-        awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+        val first = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
         state.active = false
+        // A gesture that starts where another surface owns the fingers (the computer's pad) is not the camp's.
+        if (skip(first.position)) {
+            do { val e = awaitPointerEvent(PointerEventPass.Initial) } while (e.changes.any { it.pressed })
+            return@awaitEachGesture
+        }
         var startDistance = 0f
         var startY = 0f
         var endDistance = 0f

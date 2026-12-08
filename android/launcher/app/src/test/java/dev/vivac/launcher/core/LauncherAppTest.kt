@@ -1635,4 +1635,47 @@ class LauncherAppTest {
     }
 
     private val WidgetSizeRow = dev.vivac.launcher.campamento.WidgetSize.ROW_DP.toFloat()
+
+    @Test
+    fun `with the computer answering, the page left of the camp is its touchpad`() {
+        store.values[TwoFinger.TWO_UP.key] = Gesture.SEARCH.name
+        val conn = dev.vivac.launcher.pc.FakeConn("OK arch")
+        val link = dev.vivac.launcher.pc.PcLink(
+            object : dev.vivac.launcher.pc.PairingStore {
+                override fun load() = dev.vivac.launcher.pc.Pairing("t0k", "arch", null, 8223)
+                override fun save(p: dev.vivac.launcher.pc.Pairing) = Unit
+            },
+            { _, _, _ -> conn },
+            probeMs = 5, keepAliveMs = 50,
+        )
+        launcher = Launcher(FakeSource(listOf(termux, maps, settings)), store, actions, widgets).also { it.refresh() }
+        compose.setContent { LauncherApp(launcher, "mar 17 nov · 15:48", facts, actions, views, pc = link) }
+        compose.onNodeWithTag("pad").assertDoesNotExist()
+        compose.waitUntil(5000) { launcher.pcPage }
+        compose.runOnUiThread { launcher.showPage(-1) }
+        compose.waitForIdle()
+        compose.onNodeWithTag("pad").assertIsDisplayed()
+        compose.onNodeWithText("USB").assertExists()
+        compose.onNodeWithTag("pad").performTouchInput { click(center) }
+        compose.waitUntil(3000) { "c left" in conn.written }
+        // Two fingers on the pad scroll the computer; they are not also the camp's own two-finger gesture.
+        compose.onNodeWithTag("pad").performMultiModalInput {
+            touch {
+                down(0, Offset(centerX - 100f, centerY + 200f))
+                down(1, Offset(centerX + 100f, centerY + 200f))
+                repeat(10) { step ->
+                    moveTo(0, Offset(centerX - 100f, centerY + 400f - 60f * (step + 1)))
+                    moveTo(1, Offset(centerX + 100f, centerY + 400f - 60f * (step + 1)))
+                }
+                up(0)
+                up(1)
+            }
+        }
+        compose.waitUntil(3000) { conn.written.any { it.startsWith("w ") } }
+        assertEquals(Screen.CAMPAMENTO, launcher.screen)
+        assertEquals(-1, launcher.page)
+        compose.onNodeWithText("Campamento").performClick()
+        compose.waitForIdle()
+        assertEquals(0, launcher.page)
+    }
 }

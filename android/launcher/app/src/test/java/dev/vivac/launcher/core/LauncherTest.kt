@@ -1449,4 +1449,24 @@ class LauncherTest {
         assertEquals(null, launcher().vivacWidget(id))
         assertTrue(widgets.calls.none { it.startsWith("delete") })
     }
+
+    @Test
+    fun `the computer's page left of the camp is there only while the computer answers`() {
+        val l = launcher()
+        l.showPage(-1)
+        assertEquals("no computer: the camp is the first page", 0, l.page)
+        l.pcAvailable(true)
+        l.showPage(-1)
+        assertEquals(-1, l.page)
+        assertTrue("Back from the computer's page goes to the camp", l.canGoBack)
+        assertTrue(l.back())
+        assertEquals(0, l.page)
+        l.showPage(-1)
+        l.onHomePressed()
+        assertEquals("Home goes to the camp", 0, l.page)
+        l.showPage(-1)
+        l.pcAvailable(false)
+        assertEquals("the computer went away: back to the camp", 0, l.page)
+        assertFalse(l.pcPage)
+    }
 }

@@ -10,6 +10,8 @@
     <uses-permission android:name="android.permission.PACKAGE_USAGE_STATS" tools:ignore="ProtectedPermissions" />
     <!-- Seeing (not using) the network: the camp shows Wi-Fi and Tailscale like a status bar. Granted on install. -->
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+    <!-- The computer's touchpad: a TCP line to it, over adb reverse (127.0.0.1) or Tailscale. -->
+    <uses-permission android:name="android.permission.INTERNET" />
     <!-- Auto-rotation from the shade; you grant it in Android's settings, vivac asks only when you use it. -->
     <uses-permission android:name="android.permission.WRITE_SETTINGS" tools:ignore="ProtectedPermissions" />
     <!-- "Desinstalar" opens the system confirmation; Android requires this to send ACTION_DELETE. -->
@@ -121,5 +123,14 @@
                 <action android:name="android.service.notification.NotificationListenerService" />
             </intent-filter>
         </service>
+        <!-- The computer pairs over adb (am broadcast); DUMP keeps every app but the shell from sending it. -->
+        <receiver
+            android:name=".pc.PairReceiver"
+            android:exported="true"
+            android:permission="android.permission.DUMP">
+            <intent-filter>
+                <action android:name="dev.vivac.launcher.PC_PAIR" />
+            </intent-filter>
+        </receiver>
     </application>
 </manifest>

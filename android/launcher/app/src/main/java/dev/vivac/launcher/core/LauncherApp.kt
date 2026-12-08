@@ -12,6 +12,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.collectAsState
+import androidx.lifecycle.repeatOnLifecycle
 import androidx.compose.runtime.CompositionLocalProvider
 import dev.vivac.launcher.ajustes.SettingsActions
 import dev.vivac.launcher.ajustes.SettingsScreen
@@ -57,7 +58,16 @@ fun LauncherApp(
     drag: DragBoard = remember { DragBoard() },
     /** The phone's connections, shown top right on the camp. */
     status: dev.vivac.launcher.campamento.PhoneStatus = dev.vivac.launcher.campamento.PhoneStatus(),
+    /** The link to the computer, sought while vivac is on screen; its page shows left of the camp when it answers. */
+    pc: dev.vivac.launcher.pc.PcLink? = null,
 ) {
+    val lifecycle = androidx.lifecycle.compose.LocalLifecycleOwner.current.lifecycle
+    if (pc != null) androidx.compose.runtime.LaunchedEffect(pc, lifecycle) {
+        lifecycle.repeatOnLifecycle(androidx.lifecycle.Lifecycle.State.STARTED) { pc.run() }
+    }
+    val pcState = pc?.state?.collectAsState()?.value
+    val pcOnline = pcState as? dev.vivac.launcher.pc.PcState.Online
+    androidx.compose.runtime.LaunchedEffect(pcOnline != null) { launcher.pcAvailable(pcOnline != null) }
     BackHandler(enabled = launcher.canGoBack) { launcher.back() }
     // The phone's notices, for the shade and for vivac's chats widgets.
     val noNoticesHere = remember { kotlinx.coroutines.flow.MutableStateFlow(emptyList<dev.vivac.launcher.avisos.Aviso>()) }
@@ -128,6 +138,7 @@ fun LauncherApp(
             veil = launcher.veil.alpha,
             onTwoFinger = launcher::onTwoFinger,
             stackOf = launcher::stackOf,
+            pad = pcOnline?.let { online -> { m -> dev.vivac.launcher.pc.PadScreen(online, { line -> pc?.send(line) }, { launcher.showPage(0) }, m) } },
             onStack = launcher::stackOn,
             onUnstack = launcher::unstack,
             onRemoveWidget = launcher::removeWidget,

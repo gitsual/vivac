@@ -48,6 +48,8 @@ class MainActivity : ComponentActivity() {
     /** Mobile signal, Wi-Fi and Tailscale, followed while vivac is in front. */
     private val status by lazy { dev.vivac.launcher.apps.AndroidStatus(this) }
     private var stamp by mutableStateOf("")
+    /** The computer, reached over the cable or the network while vivac is on screen. */
+    private val pc by lazy { dev.vivac.launcher.pc.PcLink(dev.vivac.launcher.pc.PairReceiver.store(this), dev.vivac.launcher.pc.SocketDialer()) }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -73,7 +75,7 @@ class MainActivity : ComponentActivity() {
             val counts by Dots.liveCounts.collectAsState()
             CompositionLocalProvider(LocalDots provides dots, dev.vivac.launcher.apps.LocalCounts provides counts, dev.vivac.launcher.apps.LocalAppIcons provides icons) {
                 val connections by status.live.collectAsState()
-                facts?.let { LauncherApp(launcher, stamp, it, actions, views, drag, connections) }
+                facts?.let { LauncherApp(launcher, stamp, it, actions, views, drag, connections, pc) }
             }
         }
     }
