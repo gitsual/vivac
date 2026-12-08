@@ -47,7 +47,16 @@ wav="${*: -1}"
 printf 'stt %s %s lang=%s\n' "$(basename "$wav")" "$(stat -c %s "$wav")" "${1-}" >>"$CALLS"
 printf '  hola   desde la voz\n'
 FAKE
+cat >"$sandbox/bin/aapt2" <<'FAKE'
+#!/usr/bin/env bash
+[[ -e "$sandbox_flag" ]] && printf "package: name='dev.vivac.launcher' versionCode='77' versionName='1.7'\n"
+exit 0
+FAKE
 chmod +x "$sandbox/bin"/*
+mkdir -p "$sandbox/apk"
+head -c 300001 /dev/urandom >"$sandbox/apk/app-release.apk"
+printf '{"version":3,"elements":[{"type":"SINGLE","versionCode":42,"versionName":"1.4"}]}\n' >"$sandbox/apk/output-metadata.json"
+export VIVAC_PAD_APK="$sandbox/apk/app-release.apk" sandbox_flag="$sandbox/aapt-on"
 
 port="$(python3 -c 'import socket; s=socket.socket(); s.bind(("127.0.0.1",0)); print(s.getsockname()[1])')"
 export PATH="$sandbox/bin:$PATH" CALLS="$sandbox/calls" ADB="$sandbox/bin/adb" WTYPE="$sandbox/bin/wtype"
@@ -210,6 +219,44 @@ out="$(relay "$tok" ping)"
 kill "$target" 2>/dev/null || true
 [[ "$(head -n1 <<<"$out")" == OK ]] || fail "relay with target: $out"
 [[ "$out" == *'RFB 003.008'* && "$out" == *ping* ]] || fail "relay did not carry bytes both ways: $out"
+
+# u?: the newest launcher APK. "u <versionCode> <nbytes>\n" + the bytes, or "u none\n".
+upd() {
+	python3 - "$port" "${TOKEN-$tok}" "$1" <<'PY'
+import hashlib, socket, sys
+port, token, cmd =int(sys.argv[1]), sys.argv[2], sys.argv[3]
+s = socket.create_connection(("127.0.0.1", port), 5)
+f = s.makefile("rwb", buffering=0)
+f.write(("VIVAC-PAD 1 %s\n" % token).encode())
+ok = f.readline()
+if not ok.startswith(b"OK"):
+    print(ok.decode().strip()); sys.exit(0)
+f.write((cmd + "\n").encode())
+head = f.readline().decode().rstrip("\n")
+parts = head.split(" ")
+if len(parts) == 3:
+    want = int(parts[2]); data = b""
+    while len(data) < want:
+        d = f.read(want - len(data))
+        if not d: break
+        data += d
+    f.write(b"p\n")
+    after = f.readline()
+    open(sys.argv[3] + ".out" if False else "/dev/null", "wb")
+    sys.stdout.write("%s|%s|%s\n" % (head, hashlib.sha256(data).hexdigest(), after.decode().strip()))
+else:
+    print(head)
+PY
+}
+want_sha="$(sha256sum "$sandbox/apk/app-release.apk" | cut -d' ' -f1)"
+[[ "$(upd 'u?')" == "u 42 300001|$want_sha|pong" ]] || fail "u? with metadata: $(upd 'u?')"
+[[ "$(TOKEN=wrong upd 'u?')" == NO ]] || fail "u? answered with a bad token"
+mv "$sandbox/apk/output-metadata.json" "$sandbox/apk/meta.off"
+[[ "$(upd 'u?')" == "u none" ]] || fail "u? without versionCode source: $(upd 'u?')"
+: >"$sandbox_flag"
+[[ "$(upd 'u?')" == "u 77 300001|$want_sha|pong" ]] || fail "u? aapt2 fallback: $(upd 'u?')"
+rm -f "$sandbox_flag" "$sandbox/apk/app-release.apk"
+[[ "$(upd 'u?')" == "u none" ]] || fail "u? without apk: $(upd 'u?')"
 
 # Pairing and reverse for the phone that is "device", once; never for the offline one.
 sleep 0.6

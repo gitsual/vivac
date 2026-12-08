@@ -15,6 +15,15 @@ Also: s on|off (vivac-phone-screen on|off, in the background) and
 v NBYTES followed by that many bytes of a 16 kHz mono WAV (transcribed in the
 background and typed like t). No reply to either.
 
+u? asks for the newest launcher APK: the reply is "u <versionCode> <nbytes>\\n"
+followed by exactly nbytes of the file, or "u none\\n" when there is no APK or
+no versionCode. The APK is VIVAC_PAD_APK (default
+/home/lorty/m2/hipurbia-os/android/launcher/app/build/outputs/apk/release/app-release.apk);
+the versionCode is elements[0].versionCode of output-metadata.json next to it
+(Gradle writes it on every build), else "aapt2 dump badging" if aapt2 is on PATH.
+The reply is sent whole by the client's own thread (so it never interleaves with
+other replies on that socket); other clients are not blocked, each has a thread.
+
 It listens on 127.0.0.1 (the phone reaches it through adb reverse over the USB
 cable), on this computer's Tailscale address and on its LAN addresses, never on
 0.0.0.0. Port 8224 (VIVAC_SCREEN_PORT) is the screen relay: the same addresses
@@ -24,6 +33,7 @@ NOSCREEN (wayvnc not there) or NO.
 import fcntl
 import hmac
 import ipaddress
+import json
 import os
 import re
 import secrets
@@ -50,6 +60,7 @@ SINK = os.environ.get("VIVAC_PAD_SINK")
 WATCH = float(os.environ.get("VIVAC_PAD_WATCH", "5"))
 TS_CHECK = float(os.environ.get("VIVAC_PAD_TS_CHECK", "30"))
 STATE = os.path.join(os.environ.get("XDG_STATE_HOME") or os.path.expanduser("~/.local/state"), "vivac", "pc-pad")
+APK = os.environ.get("VIVAC_PAD_APK") or "/home/lorty/m2/hipurbia-os/android/launcher/app/build/outputs/apk/release/app-release.apk"
 CLAMP = 2000
 RECEIVER = "dev.vivac.launcher/.pc.PairReceiver"
 
@@ -280,6 +291,8 @@ class Client(threading.Thread):
             self.combo(rest, line)
         elif cmd == "s":
             self.screen(rest, line)
+        elif line == "u?":
+            self.update()
         elif line:
             self.warn(cmd, line)
 
@@ -329,6 +342,19 @@ class Client(threading.Thread):
     def type_text(self, text):
         type_text(text)
 
+    def update(self):
+        """u? : "u <versionCode> <nbytes>\\n" + the APK, or "u none\\n"."""
+        try:
+            version = apk_version(APK)
+            with open(APK, "rb") as f:
+                data = f.read()
+        except OSError:
+            version, data = None, b""
+        if version is None or not data:
+            self.conn.sendall(b"u none\n")
+            return
+        self.conn.sendall(("u %d %d\n" % (version, len(data))).encode() + data)
+
     def screen(self, rest, line):
         if rest not in ("on", "off"):
             self.warn("s", line)
@@ -363,6 +389,21 @@ class Client(threading.Thread):
             return True
         threading.Thread(target=transcribe_and_type, args=(data,), daemon=True).start()
         return True
+
+
+def apk_version(apk):
+    """versionCode of the APK: output-metadata.json beside it, else aapt2; None if unknown."""
+    try:
+        with open(os.path.join(os.path.dirname(apk), "output-metadata.json"), encoding="utf-8") as f:
+            return int(json.load(f)["elements"][0]["versionCode"])
+    except (OSError, ValueError, KeyError, IndexError, TypeError):
+        pass
+    try:
+        out = subprocess.run(["aapt2", "dump", "badging", apk], capture_output=True, text=True, timeout=20).stdout
+    except (OSError, subprocess.SubprocessError):
+        return None
+    m = re.search(r"versionCode='(\d+)'", out)
+    return int(m.group(1)) if m else None
 
 
 def type_text(text):

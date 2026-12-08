@@ -22,7 +22,7 @@ a6e7674979d2751e40c52a0b0f984bfe601ac21438eaeb4831fc078a48abc23f  dotfiles/bridg
 5284f27d93bbbf730ed9bc3b53ebbf021528505ef46f630e6068445f83af00a1  dotfiles/bridge/.local/bin/vivac-link
 7bd7a30ecb9076f1290b8e93567e8a01439dae0b549fec9473d985d24890e070  dotfiles/bridge/.local/bin/vivac-localsend
 901374e5bfed46f823646709ca31f47ec31f91fbc06945a430079dfed778c978  dotfiles/bridge/.local/bin/vivac-mouse
-2e69424a1d10e7bc86e5de763536876b4536a9a0285b3231247c57b3df469f4b  dotfiles/bridge/.local/bin/vivac-pc-pad
+570a16454f898c972a4f70538935cb49f12545a83ec68f4406c6a774ee05fc4d  dotfiles/bridge/.local/bin/vivac-pc-pad
 3e236351ab946d96290d6ee9fcdb8f9bf7afc2917f4bf001914d72361cfeef7a  dotfiles/bridge/.local/bin/vivac-phone
 d8693d4cfe2ee4a6ddae2aee5cdfbd02b886ed4aa92630653d0191cb5391d182  dotfiles/bridge/.local/bin/vivac-phone-pull
 f75b751da50b6f98d73e6bac9ea5d1c2a3a0a1bece206a83d1db9ae141d1222f  dotfiles/bridge/.local/bin/vivac-phone-screen
