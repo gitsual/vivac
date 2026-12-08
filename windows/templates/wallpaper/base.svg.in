@@ -26,4 +26,3 @@
 <path d="M0 1770 620 1560 1230 1800 2000 1450 2840 1780 3840 1510V2160H0Z" fill="#@COLOR_SURFACE:dim@"/>
 <path d="M0 1980 930 1780 1670 2000 2710 1640 3840 1920V2160H0Z" fill="url(#front)"/>
 <path d="m1670 2000 1040-360 1130 280" fill="none" stroke="#@COLOR_MUTED@" stroke-opacity=".25" stroke-width="2"/>
-<g fill="#@COLOR_FG@" opacity=".7" font-family="sans-serif"><text x="180" y="1930" font-size="34" letter-spacing="12">@THEME_TITLE:upper@</text><text x="183" y="1974" font-size="15" letter-spacing="6" opacity=".55">@THEME_ESSENCE:upper@</text></g>

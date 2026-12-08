@@ -43,18 +43,21 @@ sed -i '$d' "$sandbox/templates/wofi/.config/wofi/style.css.in"
 run >/dev/null || fail 'did not return to green after removing the bad line'
 
 # --- one token reaches every consumer ----------------------------------------------
-before="$(grep -rl 'E1777D\|225, 119, 125' "$sandbox/dotfiles" | LC_ALL=C sort)"
+# Wallpapers are left out, as the gate leaves them out: a wallpaper is drawn
+# once per theme by scripts/make-wallpaper.sh, not re-rendered with the
+# dotfiles, so the one committed under dotfiles/ keeps its own theme's accent.
+before="$(grep -rl --exclude-dir=wallpapers 'E1777D\|225, 119, 125' "$sandbox/dotfiles" | LC_ALL=C sort)"
 [[ -n "$before" ]] || fail 'no consumer references the accent colour'
 consumers="$(printf '%s\n' "$before" | grep -c .)"
 sed -i 's/^COLOR_ACCENT=.*/COLOR_ACCENT=ABCDEF/' "$sandbox/theme.conf"
 run >/dev/null 2>&1 && fail 'gate accepted stale renders after a palette change'
 run --render >/dev/null
-after="$(grep -rl 'ABCDEF\|171, 205, 239' "$sandbox/dotfiles" | LC_ALL=C sort)"
+after="$(grep -rl --exclude-dir=wallpapers 'ABCDEF\|171, 205, 239' "$sandbox/dotfiles" | LC_ALL=C sort)"
 [[ "$before" == "$after" ]] || {
 	printf 'propagation: consumers before %s\n after %s\n' "$before" "$after" >&2
 	exit 1
 }
-grep -rq 'E1777D\|225, 119, 125' "$sandbox/dotfiles" && fail 'the old accent value survived a re-render'
+grep -rq --exclude-dir=wallpapers 'E1777D\|225, 119, 125' "$sandbox/dotfiles" && fail 'the old accent value survived a re-render'
 
 # The terminal pair is intentionally separate: changing the palette accent
 # must not touch it.
