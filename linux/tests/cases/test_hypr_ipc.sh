@@ -63,6 +63,7 @@ expect_expr 'hl.dsp.focus({ workspace = 3 })' workspace 3
 expect_expr 'hl.dsp.focus({ workspace = "e+1" })' workspace e+1
 expect_expr 'hl.dsp.focus({ workspace = "e-1" })' workspace e-1
 expect_expr 'hl.dsp.window.move({ workspace = 10 })' movetoworkspace 10
+expect_expr 'hl.dsp.workspace.move({ workspace = "2", monitor = "HDMI-A-1" })' moveworkspacetomonitor 2 HDMI-A-1
 expect_expr 'hl.dsp.dpms({ action = "on" })' dpms on
 expect_expr 'hl.dsp.dpms({ action = "off" })' dpms off
 expect_expr 'hl.dsp.focus({ window = "address:0x5581f2a0" })' focuswindow address:0x5581f2a0

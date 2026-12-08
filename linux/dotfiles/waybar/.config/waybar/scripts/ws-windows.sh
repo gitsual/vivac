@@ -20,6 +20,9 @@ n="${1:-}"
 	printf 'ws-windows: workspace must be 1..10, got %s\n' "$n" >&2
 	exit 2
 }
+# While the computer is on its second set (hypr/scripts/ws-set.sh) button N
+# is workspace N+10.
+[[ -f "${XDG_CONFIG_HOME:-$HOME/.config}/hypr/generated/ws_set.lua" ]] && n=$((n + 10))
 clients="$(hyprctl clients -j 2>/dev/null || echo '[]')"
 # address<TAB>class<TAB>title, in focus order (most recent first).
 mapfile -t rows < <(jq -r --argjson n "$n" '

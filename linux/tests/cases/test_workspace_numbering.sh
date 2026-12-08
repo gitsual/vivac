@@ -52,7 +52,7 @@ for n, name in enumerate(buttons, 1):
     if ws is None: problems.append(name + " is not defined"); continue
     if ws.get("return-type") != "json" or "signal" not in ws or "interval" in ws: problems.append(name + " would poll or ignore the signal")
     if not ws.get("exec", "").endswith("ws-render.sh %d" % n): problems.append(name + " does not render workspace %d" % n)
-    if not ws.get("on-click", "").endswith("dispatch.sh workspace %d" % n): problems.append(name + " does not switch to workspace %d on click" % n)
+    if not ws.get("on-click", "").endswith("ws-go.sh %d" % n): problems.append(name + " does not switch to workspace %d on click" % n)
     if not ws.get("on-scroll-up", "").endswith("workspace e-1") or not ws.get("on-scroll-down", "").endswith("workspace e+1"): problems.append(name + " lost the scroll wheel")
 if problems:
     print(sys.argv[2] + ": " + "; ".join(problems), file=sys.stderr); sys.exit(1)

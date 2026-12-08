@@ -76,6 +76,27 @@ SUPER+ALT+7	hypr	dispatch	workspace 17	help.hypr.phone_ws_7
 SUPER+ALT+8	hypr	dispatch	workspace 18	help.hypr.phone_ws_8
 SUPER+ALT+9	hypr	dispatch	workspace 19	help.hypr.phone_ws_9
 SUPER+ALT+0	hypr	dispatch	workspace 20	help.hypr.phone_ws_10
+ALT+Tab	hypr	exec	$HOME/.config/hypr/scripts/ws-set.sh toggle	help.hypr.ws_set
+ALT+1	hypr	dispatch	workspace 11	help.hypr.ws2_1
+ALT+2	hypr	dispatch	workspace 12	help.hypr.ws2_2
+ALT+3	hypr	dispatch	workspace 13	help.hypr.ws2_3
+ALT+4	hypr	dispatch	workspace 14	help.hypr.ws2_4
+ALT+5	hypr	dispatch	workspace 15	help.hypr.ws2_5
+ALT+6	hypr	dispatch	workspace 16	help.hypr.ws2_6
+ALT+7	hypr	dispatch	workspace 17	help.hypr.ws2_7
+ALT+8	hypr	dispatch	workspace 18	help.hypr.ws2_8
+ALT+9	hypr	dispatch	workspace 19	help.hypr.ws2_9
+ALT+0	hypr	dispatch	workspace 20	help.hypr.ws2_10
+ALT+SHIFT+1	hypr	dispatch	movetoworkspace 11	help.hypr.ws2_move_1
+ALT+SHIFT+2	hypr	dispatch	movetoworkspace 12	help.hypr.ws2_move_2
+ALT+SHIFT+3	hypr	dispatch	movetoworkspace 13	help.hypr.ws2_move_3
+ALT+SHIFT+4	hypr	dispatch	movetoworkspace 14	help.hypr.ws2_move_4
+ALT+SHIFT+5	hypr	dispatch	movetoworkspace 15	help.hypr.ws2_move_5
+ALT+SHIFT+6	hypr	dispatch	movetoworkspace 16	help.hypr.ws2_move_6
+ALT+SHIFT+7	hypr	dispatch	movetoworkspace 17	help.hypr.ws2_move_7
+ALT+SHIFT+8	hypr	dispatch	movetoworkspace 18	help.hypr.ws2_move_8
+ALT+SHIFT+9	hypr	dispatch	movetoworkspace 19	help.hypr.ws2_move_9
+ALT+SHIFT+0	hypr	dispatch	movetoworkspace 20	help.hypr.ws2_move_10
 SUPER+bracketright	hypr	dispatch	workspace e+1	help.hypr.ws_next
 SUPER+bracketleft	hypr	dispatch	workspace e-1	help.hypr.ws_prev
 Ctrl+T	browser	doc	docs/keys.md#browser	help.browser.new_tab

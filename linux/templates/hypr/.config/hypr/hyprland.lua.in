@@ -253,6 +253,52 @@ hl.bind("SUPER + ALT + 8", hl.dsp.focus({ workspace = 18 }))
 hl.bind("SUPER + ALT + 9", hl.dsp.focus({ workspace = 19 }))
 -- @help: hypr help.hypr.phone_ws_10
 hl.bind("SUPER + ALT + 0", hl.dsp.focus({ workspace = 20 }))
+-- Super+number between 1-10 and 11-20 on the computer (11-20 are the phone's
+-- while it is a screen, under Alt+number).
+-- @help: hypr help.hypr.ws_set
+hl.bind("ALT + Tab", hl.dsp.exec_cmd("$HOME/.config/hypr/scripts/ws-set.sh toggle"))
+-- Alt+number goes to 11-20 and Alt+Shift+number sends the window there,
+-- wherever they are: here, or on the phone while it is a screen.
+-- @help: hypr help.hypr.ws2_1
+hl.bind("ALT + 1", hl.dsp.focus({ workspace = 11 }))
+-- @help: hypr help.hypr.ws2_2
+hl.bind("ALT + 2", hl.dsp.focus({ workspace = 12 }))
+-- @help: hypr help.hypr.ws2_3
+hl.bind("ALT + 3", hl.dsp.focus({ workspace = 13 }))
+-- @help: hypr help.hypr.ws2_4
+hl.bind("ALT + 4", hl.dsp.focus({ workspace = 14 }))
+-- @help: hypr help.hypr.ws2_5
+hl.bind("ALT + 5", hl.dsp.focus({ workspace = 15 }))
+-- @help: hypr help.hypr.ws2_6
+hl.bind("ALT + 6", hl.dsp.focus({ workspace = 16 }))
+-- @help: hypr help.hypr.ws2_7
+hl.bind("ALT + 7", hl.dsp.focus({ workspace = 17 }))
+-- @help: hypr help.hypr.ws2_8
+hl.bind("ALT + 8", hl.dsp.focus({ workspace = 18 }))
+-- @help: hypr help.hypr.ws2_9
+hl.bind("ALT + 9", hl.dsp.focus({ workspace = 19 }))
+-- @help: hypr help.hypr.ws2_10
+hl.bind("ALT + 0", hl.dsp.focus({ workspace = 20 }))
+-- @help: hypr help.hypr.ws2_move_1
+hl.bind("ALT + SHIFT + 1", hl.dsp.window.move({ workspace = 11 }))
+-- @help: hypr help.hypr.ws2_move_2
+hl.bind("ALT + SHIFT + 2", hl.dsp.window.move({ workspace = 12 }))
+-- @help: hypr help.hypr.ws2_move_3
+hl.bind("ALT + SHIFT + 3", hl.dsp.window.move({ workspace = 13 }))
+-- @help: hypr help.hypr.ws2_move_4
+hl.bind("ALT + SHIFT + 4", hl.dsp.window.move({ workspace = 14 }))
+-- @help: hypr help.hypr.ws2_move_5
+hl.bind("ALT + SHIFT + 5", hl.dsp.window.move({ workspace = 15 }))
+-- @help: hypr help.hypr.ws2_move_6
+hl.bind("ALT + SHIFT + 6", hl.dsp.window.move({ workspace = 16 }))
+-- @help: hypr help.hypr.ws2_move_7
+hl.bind("ALT + SHIFT + 7", hl.dsp.window.move({ workspace = 17 }))
+-- @help: hypr help.hypr.ws2_move_8
+hl.bind("ALT + SHIFT + 8", hl.dsp.window.move({ workspace = 18 }))
+-- @help: hypr help.hypr.ws2_move_9
+hl.bind("ALT + SHIFT + 9", hl.dsp.window.move({ workspace = 19 }))
+-- @help: hypr help.hypr.ws2_move_10
+hl.bind("ALT + SHIFT + 0", hl.dsp.window.move({ workspace = 20 }))
 -- Walk the numbered workspaces in order and wrap at the ends (e = existing,
 -- with wraparound). Special workspaces are never part of this sequence.
 -- @help: hypr help.hypr.ws_next
@@ -316,6 +362,11 @@ hl.on("hyprland.start", function()
 		hl.exec_cmd(entry.cmd)
 	end
 end)
+
+-- The computer's second set of workspaces (scripts/ws-set.sh): Super+number on
+-- 11-20 while it is on, absent otherwise. Read after the binds it replaces.
+package.loaded["generated.ws_set"] = nil
+pcall(require, "generated.ws_set")
 
 -- The owner's file comes last and is the only thing here run under pcall: a
 -- missing local.lua is the normal case, and a broken one is logged and

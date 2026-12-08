@@ -128,6 +128,12 @@ hypr_dispatch_expr() {
 			return 0
 		fi
 		;;
+	moveworkspacetomonitor)
+		if ((${#args[@]} == 2)) && [[ "${args[0]}" =~ ^[0-9]+$ && "${args[1]}" =~ ^[A-Za-z0-9_-]+$ ]]; then
+			printf 'hl.dsp.workspace.move({ workspace = "%s", monitor = "%s" })\n' "${args[0]}" "${args[1]}"
+			return 0
+		fi
+		;;
 	dpms)
 		if ((${#args[@]} == 1)) && [[ "${args[0]}" == on || "${args[0]}" == off ]]; then
 			printf 'hl.dsp.dpms({ action = "%s" })\n' "${args[0]}"

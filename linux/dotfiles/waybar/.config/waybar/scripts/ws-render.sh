@@ -8,8 +8,7 @@
 #
 # Every one of the ten workspaces is a button carrying its number; an
 # occupied one adds one glyph per window, an empty one shows the number
-# alone. A window the catalogue lists under "hidden" (a background app such
-# as a torrent client) counts for nothing here: no glyph, no tooltip line. The active workspace is bold and underlined, an urgent one bold
+# alone. The active workspace is bold and underlined, an urgent one bold
 # and italic, so the two never rely on colour alone. Nothing a window
 # controls (class, title) reaches the markup: glyphs come from the catalogue
 # and titles go to the tooltip HTML-escaped.
@@ -20,6 +19,12 @@ set -Eeuo pipefail
 
 cache="${WS_CACHE:-${XDG_RUNTIME_DIR:-/tmp}/waybar-ws.json}"
 icons="${WS_ICONS:-${XDG_CONFIG_HOME:-$HOME/.config}/waybar/workspace-icons.json}"
+
+# While the computer is on its second set (hypr/scripts/ws-set.sh) button N
+# is workspace N+10.
+set_fragment="${XDG_CONFIG_HOME:-$HOME/.config}/hypr/generated/ws_set.lua"
+offset=0
+[[ -f "$set_fragment" ]] && offset=10
 
 only="${1:-}"
 if [[ -n "$only" && ! "$only" =~ ^([1-9]|10)$ ]]; then
@@ -37,7 +42,7 @@ if [[ ! -r "$cache" ]]; then
 	exit 0
 fi
 
-jq -c --slurpfile catalogue "$icons" --arg only "$only" '
+jq -c --slurpfile catalogue "$icons" --arg only "$only" --argjson offset "$offset" '
 	$catalogue[0] as $cat
 	| def by_prefix($table; $name):
 		[ $table | to_entries[] | .key as $k | select(($name | type) == "string" and ($name | startswith($k))) ]
@@ -64,12 +69,12 @@ jq -c --slurpfile catalogue "$icons" --arg only "$only" '
 		  else { markup: $label, class: "empty" } end
 		| . + { tooltip: ([ $windows[] | (.title // "") | @html ] | join(", ")) };
 	if $only != "" then
-		button($only | tonumber) | { text: .markup, tooltip: .tooltip, class: .class }
+		button(($only | tonumber) + $offset) | { text: .markup, tooltip: .tooltip, class: .class }
 	else
-	[ range(1; 11) as $n | button($n).markup ] as $buttons
+	[ range(1; 11) as $n | button($n + $offset).markup ] as $buttons
 	| {
 		text: ($buttons | join("  ")),
-		tooltip: ([ $state.workspaces[]? | select(.id >= 1 and .id <= 10)
+		tooltip: ([ $state.workspaces[]? | select(.id >= 1 + $offset and .id <= 10 + $offset)
 			| .windows |= map(select(hidden(.) | not)) | select((.windows | length) > 0)
 			| (.id | tostring) + ": " + ([ .windows[] | (.title // "") | @html ] | join(", ")) ] | join("\n")),
 		class: (if ([ $state.workspaces[]? | select(.urgent // false) ] | length) > 0 then "ws urgent" else "ws" end)
