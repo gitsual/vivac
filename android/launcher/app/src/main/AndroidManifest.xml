@@ -20,6 +20,8 @@
     <uses-permission android:name="android.permission.REQUEST_DELETE_PACKAGES" />
     <!-- "Actualizar desde el ordenador": vivac installs the computer's newer build over itself. -->
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
+    <!-- With it (a normal permission), Android 12+ installs vivac's own updates without asking each time. -->
+    <uses-permission android:name="android.permission.UPDATE_PACKAGES_WITHOUT_USER_ACTION" />
 
     <!-- Optional, asked only when you turn on contact or calendar search in vivac's settings. -->
     <uses-permission android:name="android.permission.READ_CONTACTS" />
