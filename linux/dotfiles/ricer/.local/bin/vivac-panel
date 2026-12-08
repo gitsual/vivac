@@ -10,6 +10,7 @@
     vivac-panel system [TAB]   cpu | memory | disk | gpu
     vivac-panel osd volume     a passing level indicator after a volume key
     vivac-panel updates        what is pending, by origin, and whether to restart
+    vivac-panel updates launch the update itself, on the workspace in view
     vivac-panel menu           everything to open, by category, with a calculator
     vivac-panel waybar KIND    one line of JSON for the bar (usb, security)
     vivac-panel PANEL ... --hover        opened by resting the pointer on its
@@ -82,5 +83,137 @@ def main(argv: list[str]) -> int:
     return module.main(*rest) if rest else module.main()
 
 
+# ---------------------------------------------------------------- the server
+# Loading GTK into Python is over half a second of every launch. So one
+# resident process loads it once and waits on a socket; a launch hands it its
+# arguments and environment and the server forks: the child is the launch it
+# would have been, minus most of the loading. The server never opens a display
+# or a bus and never starts a thread (so it stops short of importing Gtk
+# itself, which does all three), and the fork is a clean copy. When the code
+# under lib/vivacpanel changes it steps down, and the launch that found it
+# stale (or found none) runs on its own and starts a new one for the next.
+
+def _runtime() -> Path:
+    return Path(os.environ.get("XDG_RUNTIME_DIR") or f"/tmp/vivac-{os.getuid()}")
+
+
+def _code_stamp() -> tuple:
+    files = sorted((REPO / "lib" / "vivacpanel").glob("*.py")) + [SELF]
+    return tuple((f.name, f.stat().st_mtime_ns) for f in files)
+
+
+def ask_server(argv: list[str]) -> bool:
+    """Hand this launch to the resident process; False when there is none to take it."""
+    import json
+    import socket
+    try:
+        with socket.socket(socket.AF_UNIX) as s:
+            s.settimeout(1.0)
+            s.connect(str(_runtime() / "vivac-panel.sock"))
+            s.sendall(json.dumps({"argv": argv, "env": dict(os.environ), "cwd": os.getcwd()}).encode())
+            s.shutdown(socket.SHUT_WR)
+            return s.recv(8) == b"ok"
+    except (OSError, ValueError):
+        return False
+
+
+def start_server() -> None:
+    import subprocess
+    try:
+        subprocess.Popen(["/usr/bin/python3", str(SELF), "--serve"], start_new_session=True,
+                         stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    except OSError:
+        pass
+
+
+def serve() -> int:
+    import json
+    import signal
+    import socket
+    path = _runtime() / "vivac-panel.sock"
+    probe = socket.socket(socket.AF_UNIX)
+    try:
+        probe.connect(str(path))
+        return 0  # one is serving already
+    except OSError:
+        pass
+    finally:
+        probe.close()
+    try:
+        path.unlink()
+    except OSError:
+        pass
+    stamp = _code_stamp()
+    try:  # everything but Gtk itself: importing it opens the display and starts threads
+        import gi
+        gi.require_version("Gtk", "4.0")
+        gi.require_version("Gdk", "4.0")
+        from gi.repository import Gdk, Gio, GLib, Pango  # noqa: F401
+    except (ImportError, ValueError):
+        pass
+    for kind in PANELS:
+        try:
+            importlib.import_module(f"vivacpanel.{kind}")
+        except Exception:  # a panel that does not load here fails in its own launch, where it can say so
+            pass
+    if len(os.listdir("/proc/self/task")) != 1:
+        return 1  # something loaded started a thread: a fork would copy half a process
+    srv = socket.socket(socket.AF_UNIX)
+    old = os.umask(0o177)
+    try:
+        srv.bind(str(path))
+    finally:
+        os.umask(old)
+    srv.listen(8)
+    (_runtime() / "vivac-panel.pid").write_text(f"{os.getpid()}\n")
+    signal.signal(signal.SIGCHLD, signal.SIG_IGN)  # children are never waited for
+    while True:
+        conn, _ = srv.accept()
+        try:
+            data = b""
+            while chunk := conn.recv(65536):
+                data += chunk
+            req = json.loads(data)
+            fresh = _code_stamp() == stamp
+        except (OSError, ValueError):
+            conn.close()
+            continue
+        if not fresh:
+            try:
+                conn.sendall(b"no")
+                conn.close()
+                srv.close()
+                path.unlink()
+            except OSError:
+                pass
+            return 0
+        if os.fork() == 0:
+            rc = 1
+            try:
+                srv.close()
+                os.environ.clear()
+                os.environ.update(req["env"])
+                os.chdir(req.get("cwd") or "/")
+                signal.signal(signal.SIGCHLD, signal.SIG_DFL)
+                conn.sendall(b"ok")
+                conn.close()
+                rc = main(list(req["argv"])) or 0
+            except SystemExit as e:
+                rc = e.code if isinstance(e.code, int) else 1
+            except BaseException:
+                import traceback
+                traceback.print_exc()
+            finally:
+                os._exit(rc)
+        conn.close()
+
+
 if __name__ == "__main__":
-    sys.exit(main(sys.argv[1:]))
+    args = sys.argv[1:]
+    if args[:1] == ["--serve"]:
+        sys.exit(serve())
+    if args and args[0] in PANELS and os.environ.get("VIVAC_PANEL_SERVER") != "off":
+        if ask_server(args):
+            sys.exit(0)
+        start_server()
+    sys.exit(main(args))
