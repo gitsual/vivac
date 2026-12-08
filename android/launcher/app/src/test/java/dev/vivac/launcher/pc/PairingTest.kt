@@ -34,4 +34,17 @@ class PairingTest {
         receiver.onReceive(context, Intent(PairReceiver.ACTION).putExtra("token", "new").putExtra("port", 9000))
         assertEquals(Pairing("new", "ordenador", null, 9000), PairReceiver.store(context).load())
     }
+
+    @Test
+    fun `the home network address is kept, and a pairing saved before it existed still loads`() {
+        store.save(Pairing("t", "arch", "100.1.2.3", 8223, lan = "192.168.1.5"))
+        assertEquals("192.168.1.5", store.load()?.lan)
+        val old = context.getSharedPreferences("pc-old", Context.MODE_PRIVATE)
+        old.edit().putString("token", "t").commit()
+        assertEquals(Pairing("t", "ordenador", null, Pairing.PORT), PrefsPairing(old).load())
+        PairReceiver().onReceive(context, Intent(PairReceiver.ACTION).putExtra("token", "k").putExtra("lan", "192.168.1.9"))
+        assertEquals("192.168.1.9", PairReceiver.store(context).load()?.lan)
+        PairReceiver().onReceive(context, Intent(PairReceiver.ACTION).putExtra("token", "k").putExtra("lan", " "))
+        assertNull(PairReceiver.store(context).load()?.lan)
+    }
 }

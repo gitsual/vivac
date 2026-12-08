@@ -6,6 +6,7 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
+import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -27,6 +28,9 @@ class FakeConn(vararg answers: String, private val failWrites: Boolean = false) 
         if (line == Pad.PING && pongs) replies += Pad.PONG
     }
 
+    val blobs = CopyOnWriteArrayList<ByteArray>()
+
+    override fun writeBytes(bytes: ByteArray) { written += "<${bytes.size} bytes>"; blobs += bytes }
     override fun readLine(): String? = replies.poll(50, TimeUnit.MILLISECONDS)
     override fun close() { closed = true }
 }
@@ -131,5 +135,39 @@ class PcLinkTest {
         val l = link(paired = pairing.copy(wifi = null)) { null }
         running(l) { while (dials.size < 3) kotlinx.coroutines.delay(5) }
         assertTrue(dials.all { it == "127.0.0.1:8223" })
+    }
+
+    @Test
+    fun `the home network comes before Tailscale, and both count as Wi-Fi`() {
+        val tailscale = FakeConn("OK arch")
+        val l = link(paired = pairing.copy(lan = "192.168.1.5")) { if (it == "100.1.2.3") tailscale else null }
+        assertEquals(PcState.Online(Route.WIFI, "arch"), running(l) { l.state.first { it is PcState.Online } })
+        assertEquals(listOf("127.0.0.1:8223", "192.168.1.5:8223", "100.1.2.3:8223"), dials.take(3))
+    }
+
+    @Test
+    fun `screen on and off, and a voice note goes as its line then exactly its bytes, in order with the rest`() {
+        val usb = FakeConn("OK arch")
+        val l = link { if (it == "127.0.0.1") usb else null }
+        l.voice(byteArrayOf(9)) // offline: dropped
+        running(l) {
+            l.state.first { it is PcState.Online }
+            l.screen(true); l.voice(byteArrayOf(1, 2, 3)); l.send("m 1 1"); l.screen(false)
+            while (usb.written.none { it == "s off" }) kotlinx.coroutines.delay(5)
+        }
+        assertEquals(listOf("s on", "v 3", "<3 bytes>", "m 1 1", "s off"), usb.written.drop(1).filter { it != Pad.PING })
+        assertArrayEquals(byteArrayOf(1, 2, 3), usb.blobs.single())
+    }
+
+    @Test
+    fun `a real socket carries a line and then raw bytes`() {
+        java.net.ServerSocket(0, 1, java.net.InetAddress.getLoopbackAddress()).use { server ->
+            val got = java.util.concurrent.CompletableFuture<ByteArray>()
+            val peer = Thread { server.accept().use { s -> got.complete(s.getInputStream().readNBytes(7)) } }.apply { start() }
+            val c = SocketDialer().dial("127.0.0.1", server.localPort, 500)!!
+            c.writeLine("v 3"); c.writeBytes(byteArrayOf(1, 2, 3))
+            assertArrayEquals("v 3\n".toByteArray() + byteArrayOf(1, 2, 3), got.get(2, TimeUnit.SECONDS))
+            c.close(); peer.join(2000)
+        }
     }
 }

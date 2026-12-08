@@ -38,7 +38,7 @@ class RfbTest {
         assertEquals(640, c.frame.width)
         assertEquals(480, c.frame.height)
         assertEquals(640 * 480, c.frame.pixels.size)
-        assertEquals(0xFF000000.toInt(), c.frame.pixels[0])
+        assertEquals(0, c.frame.pixels[0]) // nothing drawn yet: transparent
     }
 
     @Test
@@ -133,15 +133,26 @@ class RfbTest {
         val v0 = c.frame.version
         assertTrue(c.readMessage())
         val p = c.frame.pixels
-        assertEquals(0xFF000000.toInt(), p[0])
+        assertEquals(0, p[0]) // never drawn: transparent
         assertEquals(0xFF112233.toInt(), p[1])
         assertEquals(0xFFFFFFFF.toInt(), p[2])
         assertTrue(c.frame.version > v0)
         assertEquals(0, c.lastType)
         assertTrue(c.readMessage())
-        assertEquals(0xFF010203.toInt(), c.frame.pixels[1 * 4 + 3])
+        assertEquals(0, c.frame.pixels[1 * 4 + 3]) // the key colour turns transparent
         c.readMessage() // still in step: next message parses
-        assertEquals(0xFF010203.toInt(), c.frame.pixels[7])
+        assertEquals(0, c.frame.pixels[7])
+    }
+
+    @Test
+    fun `the key colour 010203 turns transparent in raw rects, its neighbours stay opaque`() {
+        val c = up(Wire.update(Wire.rawRect(0, 0, 4, 1, 0x010203, 0x010204, 0x000203, 0x000000)))
+        assertTrue(c.readMessage())
+        val p = c.frame.pixels
+        assertEquals(0, p[0])
+        assertEquals(0xFF010204.toInt(), p[1])
+        assertEquals(0xFF000203.toInt(), p[2])
+        assertEquals(0xFF000000.toInt(), p[3])
     }
 
     @Test
@@ -204,7 +215,7 @@ class RfbTest {
         assertEquals(2, c.frame.height)
         assertEquals(6, c.frame.pixels.size)
         assertEquals(0xFFABCDEF.toInt(), c.frame.pixels[5])
-        assertEquals(0xFF000000.toInt(), c.frame.pixels[0])
+        assertEquals(0, c.frame.pixels[0]) // cleared to transparent
         assertTrue(c.frame.version > v)
     }
 

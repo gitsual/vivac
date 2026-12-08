@@ -28,7 +28,7 @@ class RfbFrame {
 
     internal fun reset(w: Int, h: Int) = synchronized(this) {
         width = w; height = h
-        pixels = IntArray(w * h) { OPAQUE_BLACK }
+        pixels = IntArray(w * h)
         version++
     }
 
@@ -39,7 +39,6 @@ class RfbFrame {
         true
     }
 
-    private companion object { const val OPAQUE_BLACK = 0xFF000000.toInt() }
 }
 
 /** X11 keysyms for the keys the phone can type. */
@@ -61,10 +60,11 @@ object Keysyms {
 
 /**
  * A minimal RFB (VNC) 3.3/3.7/3.8 client with security None, 32-bit true colour, and the Raw, CopyRect and DesktopSize
- * encodings. Blocking: [handshake] and [readMessage] belong to one reader thread; [requestUpdate], [pointer] and [key]
+ * encodings, plus ZRLE (preferred) when [zrle] is set, for the network where bytes are dear. Blocking: [handshake] and [readMessage] belong to one reader thread; [requestUpdate], [pointer] and [key]
  * may be called from any thread.
  */
-class RfbClient(input: InputStream, output: OutputStream) {
+class RfbClient(input: InputStream, output: OutputStream, private val zrle: Boolean = false) {
+    private val zrleDecoder by lazy { Zrle() }
     private val din = DataInputStream(BufferedInputStream(input, 64 * 1024))
     private val dout = DataOutputStream(BufferedOutputStream(output, 4 * 1024))
     private val writeLock = Any()
@@ -117,7 +117,8 @@ class RfbClient(input: InputStream, output: OutputStream) {
         dout.writeShort(255); dout.writeShort(255); dout.writeShort(255)
         dout.writeByte(16); dout.writeByte(8); dout.writeByte(0)
         dout.write(ByteArray(3))
-        dout.writeByte(2); dout.writeByte(0); dout.writeShort(3)
+        dout.writeByte(2); dout.writeByte(0); dout.writeShort(if (zrle) 4 else 3)
+        if (zrle) dout.writeInt(Zrle.ENCODING)
         dout.writeInt(ENC_RAW); dout.writeInt(ENC_COPY_RECT); dout.writeInt(ENC_DESKTOP_SIZE)
         dout.flush()
     }
@@ -170,6 +171,7 @@ class RfbClient(input: InputStream, output: OutputStream) {
             when (val enc = din.readInt()) {
                 ENC_RAW -> changed = readRaw(x, y, w, h) || changed
                 ENC_COPY_RECT -> { copyRect(x, y, w, h, din.readUnsignedShort(), din.readUnsignedShort()); changed = true }
+                Zrle.ENCODING -> { if (zrleDecoder.read(din, frame, x, y, w, h)) changed = true }
                 ENC_DESKTOP_SIZE -> { checkSize(w, h); frame.reset(w, h); changed = true }
                 else -> throw RfbException("unknown encoding $enc")
             }
@@ -192,8 +194,8 @@ class RfbClient(input: InputStream, output: OutputStream) {
                 var o = py * fw + x
                 var i = 0
                 repeat(n) {
-                    out[o++] = (buf[i].toInt() and 0xFF) or ((buf[i + 1].toInt() and 0xFF) shl 8) or
-                        ((buf[i + 2].toInt() and 0xFF) shl 16) or OPAQUE
+                    out[o++] = argb((buf[i].toInt() and 0xFF) or ((buf[i + 1].toInt() and 0xFF) shl 8) or
+                        ((buf[i + 2].toInt() and 0xFF) shl 16))
                     i += 4
                 }
                 touched = true
@@ -239,6 +241,12 @@ class RfbClient(input: InputStream, output: OutputStream) {
         const val ENC_DESKTOP_SIZE = -223
         const val MAX_TEXT = 4096
         const val MAX_PIXELS = 64 * 1024 * 1024 / 4
-        const val OPAQUE = 0xFF000000.toInt()
     }
 }
+
+/** The RGB the PC paints the phone monitor's background with; it shows as see-through so the camp shows behind. */
+internal const val KEY_RGB = 0x010203
+
+/** Opaque ARGB for a 0xRRGGBB pixel, except the key colour, which becomes fully transparent. */
+@Suppress("NOTHING_TO_INLINE")
+internal inline fun argb(rgb: Int): Int = if (rgb == KEY_RGB) 0 else rgb or 0xFF000000.toInt()

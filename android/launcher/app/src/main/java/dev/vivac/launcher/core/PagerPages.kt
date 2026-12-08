@@ -9,21 +9,23 @@ sealed interface PageView {
 }
 
 /**
- * The home pager's pages, left to right: the computer's touchpad (while it answers), the camp, the computer's
- * screen (while its session is online), then the laderas and the empty one past the last. [shown] counts the camp,
- * the laderas and that empty one, as the camp always has. Maps the launcher's page to the pager's index and back.
+ * The home pager's pages, left to right: the computer's screen (while its session is online), the computer's
+ * touchpad (while it answers), the camp, then the laderas and the empty one past the last. Whichever of the screen
+ * and the pad shows sits directly left of the camp; nothing comes between the camp and the first ladera. [shown]
+ * counts the camp, the laderas and that empty one, as the camp always has. Maps the launcher's page to the pager's
+ * index and back.
  */
 data class PagerPages(val pad: Boolean, val screen: Boolean, val shown: Int) {
-    private val lead = if (pad) 1 else 0
-    private val afterCamp = if (screen) 1 else 0
-    val count: Int = shown + lead + afterCamp
+    private val screenAt = if (screen) 0 else -1
+    private val padAt = if (pad) (if (screen) 1 else 0) else -1
+    private val camp = (if (screen) 1 else 0) + (if (pad) 1 else 0)
+    val count: Int = shown + camp
 
     /** The pager index for the launcher's [page]; a page not shown falls on the camp, one past the end on the last. */
     fun indexOf(page: Int): Int = when {
-        page == Launcher.SCREEN_PAGE -> if (screen) lead + 1 else lead
-        page < 0 -> if (pad) 0 else lead
-        page == 0 -> lead
-        else -> (lead + afterCamp + page).coerceAtMost(count - 1)
+        page == Launcher.SCREEN_PAGE -> if (screen) screenAt else camp
+        page < 0 -> if (pad) padAt else camp
+        else -> (camp + page).coerceAtMost(count - 1)
     }
 
     fun pageAt(index: Int): Int = when (val v = viewAt(index)) {
@@ -34,9 +36,9 @@ data class PagerPages(val pad: Boolean, val screen: Boolean, val shown: Int) {
     }
 
     fun viewAt(index: Int): PageView = when {
-        index < lead -> PageView.Pad
-        index == lead -> PageView.Camp
-        screen && index == lead + 1 -> PageView.Screen
-        else -> PageView.Ladera(index - lead - afterCamp)
+        index == screenAt -> PageView.Screen
+        index == padAt -> PageView.Pad
+        index == camp -> PageView.Camp
+        else -> PageView.Ladera(index - camp)
     }
 }

@@ -9,11 +9,11 @@ import android.content.SharedPreferences
 class PrefsPairing(private val prefs: SharedPreferences) : PairingStore {
     override fun load(): Pairing? {
         val token = prefs.getString("token", null) ?: return null
-        return Pairing(token, prefs.getString("host", null) ?: "ordenador", prefs.getString("wifi", null), prefs.getInt("port", Pairing.PORT))
+        return Pairing(token, prefs.getString("host", null) ?: "ordenador", prefs.getString("wifi", null), prefs.getInt("port", Pairing.PORT), prefs.getString("lan", null))
     }
 
     override fun save(p: Pairing) {
-        prefs.edit().putString("token", p.token).putString("host", p.host).putString("wifi", p.wifi).putInt("port", p.port).apply()
+        prefs.edit().putString("token", p.token).putString("host", p.host).putString("wifi", p.wifi).putInt("port", p.port).putString("lan", p.lan).apply()
     }
 }
 
@@ -31,6 +31,7 @@ class PairReceiver : BroadcastReceiver() {
                 intent.getStringExtra("host") ?: "ordenador",
                 intent.getStringExtra("wifi")?.takeIf { it.isNotBlank() },
                 intent.getIntExtra("port", Pairing.PORT),
+                intent.getStringExtra("lan")?.takeIf { it.isNotBlank() },
             ),
         )
     }

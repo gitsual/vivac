@@ -18,6 +18,8 @@ import java.net.SocketTimeoutException
 /** One open line to the computer. Blocking; a broken line throws [IOException]. */
 interface Conn {
     fun writeLine(line: String)
+    /** Raw bytes, straight after whatever was written before. */
+    fun writeBytes(bytes: ByteArray)
     /** The next line, or null when none came in time or the computer hung up. */
     fun readLine(): String?
     fun close()
@@ -43,11 +45,22 @@ class PcLink(
 ) {
     private val live = MutableStateFlow<PcState>(PcState.Offline)
     val state: StateFlow<PcState> = live.asStateFlow()
-    private val outbox = Channel<String>(Channel.UNLIMITED)
+    /** Everything written to the computer goes through here and is written by [serve] alone, so nothing interleaves. */
+    private val outbox = Channel<Out>(Channel.UNLIMITED)
+
+    private class Out(val line: String, val bytes: ByteArray? = null)
 
     /** Sends [line] to the computer; dropped while it is not there, never kept for later. */
-    fun send(line: String) {
-        if (live.value is PcState.Online) outbox.trySend(line)
+    fun send(line: String) = post(Out(line))
+
+    /** Turns the computer's screen sharing on or off. */
+    fun screen(on: Boolean) = send(Pad.screen(on))
+
+    /** Sends a voice note (a whole WAV file): its line, then exactly its bytes. The computer does not answer. */
+    fun voice(wav: ByteArray) = post(Out(Pad.voice(wav.size), wav))
+
+    private fun post(out: Out) {
+        if (live.value is PcState.Online) outbox.trySend(out)
     }
 
     /** Looks for the computer and talks to it until cancelled (while vivac is on screen). */
@@ -69,7 +82,7 @@ class PcLink(
     }
 
     private fun open(p: Pairing): Pair<Conn, PcState.Online>? {
-        val routes = listOfNotNull(Route.USB to LOOPBACK, p.wifi?.let { Route.WIFI to it })
+        val routes = listOfNotNull(Route.USB to LOOPBACK, p.lan?.let { Route.WIFI to it }, p.wifi?.let { Route.WIFI to it })
         for ((route, host) in routes) {
             val conn = dialer.dial(host, p.port, dialMs) ?: continue
             val name = try { conn.writeLine(Pad.hello(p.token)); Pad.accepted(conn.readLine()) } catch (_: IOException) { null }
@@ -81,8 +94,8 @@ class PcLink(
 
     private suspend fun serve(conn: Conn) {
         while (true) {
-            val line = withTimeoutOrNull(keepAliveMs) { outbox.receive() }
-            if (line != null) { conn.writeLine(line); continue }
+            val out = withTimeoutOrNull(keepAliveMs) { outbox.receive() }
+            if (out != null) { conn.writeLine(out.line); out.bytes?.let(conn::writeBytes); continue }
             conn.writeLine(Pad.PING)
             if (conn.readLine() != Pad.PONG) return
         }
@@ -105,8 +118,10 @@ class SocketDialer(private val readMs: Int = 2000) : Dialer {
 
     private class SocketConn(private val s: Socket) : Conn {
         private val reader = s.getInputStream().bufferedReader(Charsets.UTF_8)
-        private val writer = s.getOutputStream().bufferedWriter(Charsets.UTF_8)
+        private val out = s.getOutputStream()
+        private val writer = out.bufferedWriter(Charsets.UTF_8)
         override fun writeLine(line: String) { writer.write(line); writer.write("\n"); writer.flush() }
+        override fun writeBytes(bytes: ByteArray) { out.write(bytes); out.flush() }
         override fun readLine(): String? = try { reader.readLine() } catch (_: SocketTimeoutException) { null }
         override fun close() = s.close()
     }

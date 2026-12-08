@@ -1649,7 +1649,8 @@ class LauncherAppTest {
             probeMs = 5, keepAliveMs = 50,
         )
         launcher = Launcher(FakeSource(listOf(termux, maps, settings)), store, actions, widgets).also { it.refresh() }
-        compose.setContent { LauncherApp(launcher, "mar 17 nov · 15:48", facts, actions, views, pc = link) }
+        val note = dev.vivac.launcher.pc.VoiceNote(dev.vivac.launcher.pc.FakeRecorder(), send = link::voice)
+        compose.setContent { LauncherApp(launcher, "mar 17 nov · 15:48", facts, actions, views, pc = link, voice = note, mic = dev.vivac.launcher.pc.FakeMic()) }
         compose.onNodeWithTag("pad").assertDoesNotExist()
         compose.waitUntil(5000) { launcher.pcPage }
         compose.runOnUiThread { launcher.showPage(-1) }
@@ -1674,13 +1675,19 @@ class LauncherAppTest {
         compose.waitUntil(3000) { conn.written.any { it.startsWith("w ") } }
         assertEquals(Screen.CAMPAMENTO, launcher.screen)
         assertEquals(-1, launcher.page)
+        // The phone's screen is asked for, and a voice note goes to the computer.
+        compose.onNode(androidx.compose.ui.test.isToggleable()).performClick()
+        compose.waitUntil(3000) { "s on" in conn.written }
+        compose.onNodeWithText("Grabar").performClick()
+        compose.onNodeWithText("Enviar").performClick()
+        compose.waitUntil(3000) { "v 48" in conn.written && "<48 bytes>" in conn.written }
         compose.onNodeWithText("Campamento").performClick()
         compose.waitForIdle()
         assertEquals(0, launcher.page)
     }
 
     @Test
-    fun `with the computer's screen online, the page right of the camp shows it and keeps it while away`() {
+    fun `with the computer's screen online, the page left of the camp shows it and keeps it while away`() {
         store.values[TwoFinger.TWO_UP.key] = Gesture.SEARCH.name
         val conn = dev.vivac.launcher.pc.FakeRfbConn()
         conn.server.feed(dev.vivac.launcher.pc.Wire.hello38(40, 20, "arch"))
@@ -1690,8 +1697,8 @@ class LauncherAppTest {
         compose.waitUntil(5000) { launcher.screenPage }
         assertFalse("not in view, no pictures asked for", session.visible)
         compose.onNodeWithTag("screen").assertDoesNotExist()
-        // A swipe left from the camp lands on the computer's screen, right of it.
-        compose.onRoot().performTouchInput { swipe(Offset(width * 0.8f, centerY), Offset(width * 0.2f, centerY), 250) }
+        // A swipe right from the camp lands on the computer's screen, left of it.
+        compose.onRoot().performTouchInput { swipe(Offset(width * 0.2f, centerY), Offset(width * 0.8f, centerY), 250) }
         compose.mainClock.advanceTimeBy(2_000)
         compose.waitForIdle()
         assertEquals(Launcher.SCREEN_PAGE, launcher.page)

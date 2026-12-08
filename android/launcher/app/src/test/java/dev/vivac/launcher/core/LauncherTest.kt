@@ -1471,7 +1471,7 @@ class LauncherTest {
     }
 
     @Test
-    fun `the computer's screen page right of the camp is there only while its session is online`() {
+    fun `the computer's screen page left of the camp is there only while its session is online`() {
         val l = launcher()
         l.showPage(Launcher.SCREEN_PAGE)
         assertEquals("no screen: the camp stays", 0, l.page)

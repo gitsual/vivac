@@ -1,6 +1,8 @@
 package dev.vivac.launcher.pc
 
-import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.ExecutorCoroutineDispatcher
+import kotlinx.coroutines.asCoroutineDispatcher
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
@@ -11,16 +13,18 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
+import org.junit.After
 import org.junit.Test
 import java.io.ByteArrayOutputStream
 import java.io.IOException
 import java.io.OutputStream
 import java.net.ServerSocket
 import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicInteger
 
 /** The computer's end of one connection. */
-class FakeRfbConn(private val failWritesAfter: Int = Int.MAX_VALUE) : RfbConn {
+class FakeRfbConn(private val failWritesAfter: Int = Int.MAX_VALUE, override val route: Route = Route.USB) : RfbConn {
     val server = ServerEnd()
     private val said = ByteArrayOutputStream()
     @Volatile var closed = false
@@ -54,15 +58,26 @@ class ScreenSessionTest {
     private val conns = CopyOnWriteArrayList<FakeRfbConn>()
     private val dials = AtomicInteger()
 
-    private fun session(vararg lines: FakeRfbConn) = ScreenSession(
+    // Each test gets its own threads (the reader blocks one), so nothing a test leaves behind can starve the next.
+    private val pools = CopyOnWriteArrayList<ExecutorCoroutineDispatcher>()
+    private fun pool(threads: Int) = Executors.newFixedThreadPool(threads) { r -> Thread(r, "screen-io").apply { isDaemon = true } }
+        .asCoroutineDispatcher().also { pools += it }
+    private val io = pool(4)
+
+    @After fun stop() {
+        conns.forEach { it.close() } // a reader still blocked in a fake line gives its thread back
+        pools.forEach { it.close() }
+    }
+
+    private fun session(vararg lines: FakeRfbConn, on: CoroutineDispatcher = io) = ScreenSession(
         { dials.incrementAndGet(); lines.getOrNull(conns.size)?.also { conns += it } ?: throw IOException("nobody") },
-        io = Dispatchers.Default, retryMs = 10,
+        io = on, retryMs = 10,
     )
 
     private fun hello(c: FakeRfbConn, w: Int = 4, h: Int = 2) = c.server.feed(Wire.hello38(w, h, "pc"))
 
     private fun <T> running(s: ScreenSession, body: suspend () -> T): T = runBlocking {
-        val job = launch(Dispatchers.Default) { s.run() }
+        val job = launch(io) { s.run() }
         try { withTimeout(5000) { body() } } finally { job.cancelAndJoin() }
     }
 
@@ -270,9 +285,46 @@ class ScreenSessionTest {
                 }
             }
             peer.start()
-            val s = ScreenSession(SocketScreenDialer(port = server.localPort), Dispatchers.Default, 10)
+            val s = ScreenSession(SocketScreenDialer(port = server.localPort), io, 10)
             running(s) { assertEquals(ScreenState.Online(3, 3, "real"), s.online()) }
             peer.join(3000)
         }
+    }
+
+    @Test(timeout = 10000)
+    fun `over the network it asks for ZRLE first and for at most ten pictures a second`() {
+        val c = FakeRfbConn(route = Route.WIFI)
+        val s = session(c)
+        s.visible = true
+        running(s) {
+            hello(c)
+            assertEquals(ScreenState.Online(4, 2, "pc", Route.WIFI), s.online())
+            c.awaitSaid(4 + 10)
+            val t0 = System.nanoTime()
+            c.server.feed(pixelsUpdate())
+            c.awaitSaid(4 + 20)
+            assertTrue((System.nanoTime() - t0) / 1_000_000 >= 90)
+        }
+        assertEquals(4, java.nio.ByteBuffer.wrap(c.said(), 36, 2).short.toInt())
+        assertEquals(16, java.nio.ByteBuffer.wrap(c.said(), 38, 4).int)
+    }
+
+    @Test(timeout = 10000)
+    fun `the cable over the default port stays USB`() {
+        val c = FakeRfbConn()
+        val s = session(c)
+        running(s) { hello(c); assertEquals(Route.USB, s.online().route) }
+        assertEquals(3, java.nio.ByteBuffer.wrap(c.said(), 36, 2).short.toInt())
+    }
+
+    @Test(timeout = 10000)
+    fun `cancelling frees the reader even when the writer never got a thread`() {
+        // One thread: the reader takes it and blocks, so the writer and the pacer are never run. Cancelling must still
+        // close the line from the cancelling side, or the session never ends (the hang this guards against).
+        val c = FakeRfbConn(); hello(c)
+        val s = session(c, on = pool(1))
+        running(s) { s.online() }
+        assertTrue("cancelling closes the line", c.closed)
+        assertEquals(ScreenState.Offline, s.state.value)
     }
 }

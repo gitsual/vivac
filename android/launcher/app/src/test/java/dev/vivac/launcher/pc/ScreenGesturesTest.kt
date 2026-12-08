@@ -40,6 +40,29 @@ class ScreenGesturesTest {
     }
 
     @Test
+    fun `holding still for the long press clicks right at once, and the lift then adds nothing`() {
+        val t = touch()
+        t.update(0, listOf(Pt(10f, 20f)))
+        assertEquals("too early", emptyList<PointerOut>(), t.onHold(400))
+        assertEquals(listOf(PointerOut(4, 10, 20), PointerOut(0, 10, 20)), t.onHold(500))
+        assertEquals("fires once", emptyList<PointerOut>(), t.onHold(900))
+        assertEquals("moving after the hold does nothing", emptyList<PointerOut>(), t.update(950, listOf(Pt(60f, 60f))))
+        assertEquals("nor a second finger", emptyList<PointerOut>(), t.update(960, listOf(Pt(60f, 60f), Pt(70f, 70f))))
+        assertEquals(emptyList<PointerOut>(), t.update(1000, emptyList()))
+        assertEquals("the next touch starts afresh", emptyList<PointerOut>(), t.update(2000, listOf(Pt(30f, 30f))))
+        assertEquals(listOf(PointerOut(1, 30, 30), PointerOut(0, 30, 30)), t.update(2100, emptyList()))
+    }
+
+    @Test
+    fun `the hold timer does nothing when no finger waits still`() {
+        val t = touch()
+        assertEquals("idle", emptyList<PointerOut>(), t.onHold(500))
+        t.update(0, listOf(Pt(10f, 10f)))
+        t.update(10, listOf(Pt(30f, 10f)))
+        assertEquals("dragging", emptyList<PointerOut>(), t.onHold(600))
+    }
+
+    @Test
     fun `one finger dragging holds the left button`() {
         val t = touch()
         t.update(0, listOf(Pt(10f, 10f)))

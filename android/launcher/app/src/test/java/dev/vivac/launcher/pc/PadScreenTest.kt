@@ -5,8 +5,14 @@ import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
-import androidx.compose.ui.test.performImeAction
-import androidx.compose.ui.test.performTextInput
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.test.assertHeightIsAtLeast
+import androidx.compose.ui.test.assertIsOff
+import androidx.compose.ui.test.assertIsOn
+import androidx.compose.ui.test.isToggleable
+import androidx.compose.ui.unit.dp
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.hasText
@@ -21,6 +27,7 @@ class PadScreenTest {
     @get:Rule val compose = createComposeRule()
     private val sent = mutableListOf<String>()
     private var left = 0
+    private var voiced = 0
 
     private fun show(state: PcState.Online = PcState.Online(Route.USB, "arch")) {
         compose.setContent { PadScreen(state, { sent += it }, { left++ }) }
@@ -47,18 +54,45 @@ class PadScreenTest {
     }
 
     @Test
-    fun `text is typed on the computer, and the keys send their combos`() {
+    fun `the keys send their combos, and every control is big enough for a finger`() {
         show()
-        compose.onNodeWithTag("type").performTextInput("hola ñ")
-        compose.onNodeWithText("Enviar").performClick()
-        compose.onNodeWithTag("type").performTextInput("otra")
-        compose.onNodeWithTag("type").performImeAction()
-        compose.onNodeWithText("Enviar").performClick() // empty: nothing
         for ((label, _) in PadKeys.ALL) {
             compose.onNodeWithTag("keys").performScrollToNode(hasText(label))
-            compose.onNodeWithText(label).performClick()
+            compose.onNodeWithText(label).assertHeightIsAtLeast(48.dp).performClick()
         }
+        listOf("Clic", "Clic derecho", "Campamento", "Pantalla del móvil").forEach { compose.onNodeWithText(it).assertHeightIsAtLeast(48.dp) }
         compose.waitForIdle()
-        assertEquals(listOf("t hola ñ", "t otra") + PadKeys.ALL.map { "k ${it.second}" }, sent)
+        assertEquals(PadKeys.ALL.map { "k ${it.second}" }, sent)
+    }
+
+    @Test
+    fun `typing is gone, speaking takes its place`() {
+        val note = VoiceNote(FakeRecorder(), send = { voiced++ })
+        compose.setContent { PadScreen(PcState.Online(Route.USB, "arch"), { sent += it }, { left++ }, voice = VoicePort(note, FakeMic(), {})) }
+        compose.onNodeWithTag("type").assertDoesNotExist()
+        compose.onNodeWithText("Grabar").performClick()
+        compose.onNodeWithText("Enviar").performClick()
+        compose.waitForIdle()
+        assertEquals(1, voiced)
+    }
+
+    @Test
+    fun `the phone's screen toggle shows what was asked until the computer follows, or gives up`() {
+        var on by mutableStateOf(false)
+        val asked = mutableListOf<Boolean>()
+        compose.setContent { PadScreen(PcState.Online(Route.USB, "arch"), { sent += it }, { left++ }, screenOn = on, setScreen = { asked += it }) }
+        val toggle = compose.onNode(isToggleable())
+        toggle.assertIsOff().performClick()
+        assertEquals(listOf(true), asked)
+        toggle.assertIsOn()
+        compose.mainClock.advanceTimeBy(SCREEN_WAIT_MS + 100)
+        toggle.assertIsOff() // the computer never followed
+        toggle.performClick()
+        on = true // it did, this time
+        compose.mainClock.advanceTimeBy(SCREEN_WAIT_MS + 100)
+        toggle.assertIsOn()
+        toggle.performClick()
+        assertEquals(listOf(true, true, false), asked)
+        toggle.assertIsOff()
     }
 }

@@ -9,7 +9,10 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performMultiModalInput
-import androidx.compose.ui.test.performTextInput
+import androidx.compose.ui.test.assertHeightIsAtLeast
+import androidx.compose.ui.test.assertIsOn
+import androidx.compose.ui.test.isToggleable
+import androidx.compose.ui.unit.dp
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.swipe
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -18,6 +21,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
 import org.junit.After
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -87,6 +91,24 @@ class ScreenPageTest {
     }
 
     @Test
+    fun `holding a finger still right-clicks while it is still down, and the lift adds nothing`() {
+        compose.setContent { ScreenPage(session) }
+        online()
+        compose.mainClock.autoAdvance = false
+        compose.onNodeWithTag("screen").performTouchInput { down(center) }
+        compose.mainClock.advanceTimeBy(300)
+        Thread.sleep(200)
+        assertEquals("not yet", emptyList<Int>(), pointers().map { it.mask })
+        compose.mainClock.advanceTimeBy(300)
+        compose.waitUntil(3000) { pointers().map { it.mask } == listOf(4, 0) }
+        compose.onNodeWithTag("screen").performTouchInput { up() }
+        compose.mainClock.autoAdvance = true
+        compose.waitForIdle()
+        Thread.sleep(200)
+        assertEquals(listOf(4, 0), pointers().map { it.mask })
+    }
+
+    @Test
     fun `the edges are left to the pager`() {
         compose.setContent { ScreenPage(session) }
         online()
@@ -117,19 +139,32 @@ class ScreenPageTest {
     }
 
     @Test
-    fun `the keyboard types on the computer and sends the keys a phone lacks`() {
-        compose.setContent { ScreenPage(session) }
+    fun `the controls send the keys a phone lacks and a voice note, all big enough for a finger`() {
+        var voiced = 0
+        val note = VoiceNote(FakeRecorder(), send = { voiced++ })
+        compose.setContent { ScreenPage(session, voice = VoicePort(note, FakeMic(), {})) }
         online()
-        compose.onNodeWithContentDescription("Teclado").performClick()
-        compose.onNodeWithTag("screen-line").performTextInput("hi")
-        compose.onNodeWithText("Enviar").performClick()
-        compose.waitUntil(3000) { keys().size == 4 }
+        compose.onNodeWithTag("screen-line").assertDoesNotExist()
+        compose.onNodeWithContentDescription("Voz y teclas").assertHeightIsAtLeast(48.dp).performClick()
         listOf("Intro" to Keysyms.RETURN, "Borrar" to Keysyms.BACKSPACE, "Esc" to Keysyms.ESCAPE, "Tab" to Keysyms.TAB).forEach { (label, sym) ->
-            compose.onNodeWithText(label).performClick()
+            compose.onNodeWithText(label).assertHeightIsAtLeast(48.dp).performClick()
             compose.waitUntil(3000) { keys().takeLast(2) == listOf(Said.Key(true, sym), Said.Key(false, sym)) }
         }
-        assertTrue(keys().take(2) == listOf(Said.Key(true, 'h'.code), Said.Key(false, 'h'.code)))
-        compose.onNodeWithContentDescription("Teclado").performClick()
-        compose.onNodeWithText("Enviar").assertDoesNotExist()
+        compose.onNodeWithText("Grabar").performClick()
+        compose.onNodeWithText("Enviar").performClick()
+        compose.waitForIdle()
+        assertTrue(voiced == 1)
+        compose.onNodeWithContentDescription("Voz y teclas").performClick()
+        compose.onNodeWithText("Intro").assertDoesNotExist()
+    }
+
+    @Test
+    fun `it says how the screen is reached, and the toggle turns the phone's screen off`() {
+        val asked = mutableListOf<Boolean>()
+        compose.setContent { ScreenPage(session, setScreen = { asked += it }) }
+        online()
+        compose.onNodeWithText("USB").assertExists()
+        compose.onNode(isToggleable()).assertIsOn().assertHeightIsAtLeast(48.dp).performClick()
+        assertTrue(asked == listOf(false))
     }
 }

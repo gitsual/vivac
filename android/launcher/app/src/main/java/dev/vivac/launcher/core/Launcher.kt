@@ -182,7 +182,7 @@ class Launcher(
         if (!on && page == -1) page = 0
     }
 
-    /** Whether the computer's screen session is online, so its page waits right of the camp ([SCREEN_PAGE]). */
+    /** Whether the computer's screen session is online, so its page waits left of the camp, past the touchpad ([SCREEN_PAGE]). */
     var screenPage by mutableStateOf(false); private set
 
     /** The computer's screen came or went; gone while in view, the camp shows. */
@@ -1296,7 +1296,7 @@ class Launcher(
 
     companion object {
         /**
-         * The computer's screen page, right of the camp. Negative, so every rule for laderas (page > 0) leaves it
+         * The computer's screen page, leftmost, past the touchpad. Negative, so every rule for laderas (page > 0) leaves it
          * out and Back from it goes home as from the touchpad; not -1, which is the touchpad; and small, so no page
          * arithmetic can overflow on it.
          */

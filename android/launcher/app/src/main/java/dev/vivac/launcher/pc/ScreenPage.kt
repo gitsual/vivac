@@ -3,6 +3,8 @@ package dev.vivac.launcher.pc
 import android.graphics.Bitmap
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.Arrangement
@@ -13,9 +15,6 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.KeyboardActions
-import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -34,7 +33,6 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
@@ -59,7 +57,7 @@ private class FrameCanvas {
         if (w <= 0 || h <= 0) return null
         if (bitmap?.width != w || bitmap?.height != h) {
             pixels = IntArray(w * h)
-            bitmap = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888).also { image = it.asImageBitmap() }
+            bitmap = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888).also { it.setHasAlpha(true); image = it.asImageBitmap() }
         }
         // The frame may have grown since its size was read: keep the last picture until the next frame.
         if (frame.copyInto(pixels)) bitmap!!.setPixels(pixels, 0, w, 0, 0, w, h)
@@ -69,11 +67,18 @@ private class FrameCanvas {
 
 /**
  * The computer's screen, filling its page: the picture aspect-fit, touches driving its pointer ([ScreenTouch]),
- * and a keyboard behind a corner button. Strips [SCREEN_EDGE] wide at the left and right edges are left alone, so a
+ * a top bar with the route and the screen toggle, and a voice bar and spare keys behind a corner button. Strips [SCREEN_EDGE] wide at the left and right edges are left alone, so a
  * swipe that starts there turns the page.
  */
 @Composable
-fun ScreenPage(session: ScreenSession, modifier: Modifier = Modifier) {
+fun ScreenPage(
+    session: ScreenSession,
+    modifier: Modifier = Modifier,
+    /** Speaking to the computer, in the controls panel; absent, no voice bar. */
+    voice: VoicePort? = null,
+    /** Turns the phone's screen on or off; off, the session drops and this page goes away. */
+    setScreen: (Boolean) -> Unit = {},
+) {
     val state by session.state.collectAsState()
     val tick by session.frames.collectAsState()
     val density = LocalDensity.current
@@ -81,9 +86,11 @@ fun ScreenPage(session: ScreenSession, modifier: Modifier = Modifier) {
     val step = with(density) { SCREEN_SCROLL_STEP.toPx() }
     val slop = with(density) { 8.dp.toPx() }
     var size by remember { mutableStateOf(IntSize.Zero) }
-    var typing by remember { mutableStateOf(false) }
+    var controls by remember { mutableStateOf(false) }
     val canvas = remember { FrameCanvas() }
-    Box(modifier.fillMaxSize().background(Ink.deep)) {
+    // No background of its own: the PC's key colour arrives transparent, so the camp's wallpaper shows through,
+    // around the picture (letterbox) and while offline as well.
+    Box(modifier.fillMaxSize()) {
         val online = state as? ScreenState.Online
         val frame = session.frame
         val fit = online?.let { Fit.of(size.width.toFloat(), size.height.toFloat(), it.width, it.height) }
@@ -103,13 +110,25 @@ fun ScreenPage(session: ScreenSession, modifier: Modifier = Modifier) {
                         val t = touch.value ?: return@awaitEachGesture
                         first.consume()
                         t.update(first.uptimeMillis, listOf(Pt(first.position.x, first.position.y))).forEach { session.pointer(it.mask, it.x, it.y) }
-                        do {
-                            val e = awaitPointerEvent()
+                        // Until the long press is due, wait for the next event no longer than what is left of it:
+                        // if none comes in time the finger has held still, and the right click goes out at once.
+                        var at = first.uptimeMillis
+                        var holdDue = true
+                        var fingers = true
+                        while (fingers) {
+                            val left = first.uptimeMillis + LONG_PRESS_MS - at
+                            val e = if (holdDue) withTimeoutOrNull(left.coerceAtLeast(0L)) { awaitPointerEvent() } else awaitPointerEvent()
+                            if (e == null) {
+                                holdDue = false
+                                t.onHold(first.uptimeMillis + LONG_PRESS_MS).forEach { session.pointer(it.mask, it.x, it.y) }
+                                continue
+                            }
                             e.changes.forEach { it.consume() }
                             val down = e.changes.filter { it.pressed }.map { Pt(it.position.x, it.position.y) }
-                            val at = e.changes.maxOf { it.uptimeMillis }
+                            at = e.changes.maxOf { it.uptimeMillis }
                             t.update(at, down).forEach { session.pointer(it.mask, it.x, it.y) }
-                        } while (down.isNotEmpty())
+                            fingers = down.isNotEmpty()
+                        }
                     }
                 },
         ) {
@@ -124,38 +143,44 @@ fun ScreenPage(session: ScreenSession, modifier: Modifier = Modifier) {
             Modifier.align(Alignment.Center).padding(24.dp),
             style = Type.body,
         )
-        Column(Modifier.align(Alignment.BottomEnd).padding(horizontal = SCREEN_EDGE, vertical = 8.dp), horizontalAlignment = Alignment.End) {
-            if (typing) Keyboard(session)
+        // Only as wide as their own contents, so the screen around them keeps its touches.
+        if (online != null) Row(
+            Modifier.align(Alignment.TopCenter).padding(horizontal = SCREEN_EDGE, vertical = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            Text(
+                online.route.label,
+                style = Type.cota.copy(color = Ink.okText),
+                modifier = Modifier.background(Ink.deep.copy(alpha = 0.7f), RoundedCornerShape(8.dp)).border(1.dp, Ink.ok, RoundedCornerShape(8.dp)).padding(horizontal = 8.dp, vertical = 2.dp),
+            )
+            ScreenToggle(true, setScreen)
+        }
+        Column(
+            Modifier.align(Alignment.BottomEnd).padding(horizontal = SCREEN_EDGE, vertical = 8.dp),
+            horizontalAlignment = Alignment.End,
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            if (controls) Controls(session, voice)
             TextButton(
-                onClick = { typing = !typing },
-                modifier = Modifier.background(Ink.deep.copy(alpha = 0.7f), RoundedCornerShape(12.dp)).semantics { contentDescription = "Teclado" },
-            ) { Text("⌨", style = Type.label.copy(color = Ink.accentText)) }
+                onClick = { controls = !controls },
+                modifier = Modifier.heightIn(min = PC_TOUCH).background(Ink.deep.copy(alpha = 0.7f), RoundedCornerShape(12.dp)).semantics { contentDescription = "Voz y teclas" },
+            ) { Text("⌨ Voz y teclas", style = Type.label.copy(color = Ink.accentText)) }
         }
     }
 }
 
-/** A line typed on the computer, and the keys a phone keyboard lacks. */
+/** A voice note for the computer, and the keys a phone keyboard lacks. */
 @Composable
-private fun Keyboard(session: ScreenSession) {
-    var line by remember { mutableStateOf("") }
-    val send = { if (line.isNotEmpty()) session.type(line); line = "" }
+private fun Controls(session: ScreenSession, voice: VoicePort?) {
     Column(
         Modifier.fillMaxWidth().background(Ink.deep.copy(alpha = 0.9f), RoundedCornerShape(12.dp)).padding(8.dp),
-        verticalArrangement = Arrangement.spacedBy(4.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            OutlinedTextField(
-                line, { line = it },
-                Modifier.weight(1f).testTag("screen-line"),
-                singleLine = true,
-                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
-                keyboardActions = KeyboardActions(onSend = { send() }),
-            )
-            TextButton(onClick = send) { Text("Enviar", style = Type.label.copy(color = Ink.accentText)) }
-        }
-        Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+        voice?.let { VoiceBar(it) }
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             listOf("Intro" to Keysyms.RETURN, "Borrar" to Keysyms.BACKSPACE, "Esc" to Keysyms.ESCAPE, "Tab" to Keysyms.TAB).forEach { (label, sym) ->
-                TextButton(onClick = { session.press(sym) }) { Text(label, style = Type.label.copy(color = Ink.accentText)) }
+                PcButton(label, Modifier.weight(1f)) { session.press(sym) }
             }
         }
     }

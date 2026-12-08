@@ -17,20 +17,30 @@ class PagerPagesTest {
     }
 
     @Test
-    fun `the pad leads and the screen follows the camp`() {
+    fun `the screen leads, then the pad, then the camp and the laderas`() {
         val p = PagerPages(pad = true, screen = true, shown = 2)
         assertEquals(4, p.count)
-        assertEquals(listOf(PageView.Pad, PageView.Camp, PageView.Screen, PageView.Ladera(1)), (0 until 4).map(p::viewAt))
-        assertEquals(listOf(-1, 0, Launcher.SCREEN_PAGE, 1), (0 until 4).map(p::pageAt))
-        assertEquals(listOf(0, 1, 2, 3), listOf(-1, 0, Launcher.SCREEN_PAGE, 1).map(p::indexOf))
+        assertEquals(listOf(PageView.Screen, PageView.Pad, PageView.Camp, PageView.Ladera(1)), (0 until 4).map(p::viewAt))
+        assertEquals(listOf(Launcher.SCREEN_PAGE, -1, 0, 1), (0 until 4).map(p::pageAt))
+        assertEquals(listOf(0, 1, 2, 3), listOf(Launcher.SCREEN_PAGE, -1, 0, 1).map(p::indexOf))
     }
 
     @Test
-    fun `the screen alone sits at index one`() {
+    fun `the screen alone sits directly left of the camp`() {
         val p = PagerPages(pad = false, screen = true, shown = 2)
-        assertEquals(listOf(PageView.Camp, PageView.Screen, PageView.Ladera(1)), (0 until 3).map(p::viewAt))
-        assertEquals(1, p.indexOf(Launcher.SCREEN_PAGE))
+        assertEquals(listOf(PageView.Screen, PageView.Camp, PageView.Ladera(1)), (0 until 3).map(p::viewAt))
+        assertEquals(listOf(Launcher.SCREEN_PAGE, 0, 1), (0 until 3).map(p::pageAt))
+        assertEquals(0, p.indexOf(Launcher.SCREEN_PAGE))
         assertEquals(2, p.indexOf(1))
+        assertEquals("the pad not shown falls on the camp", 1, p.indexOf(-1))
+    }
+
+    @Test
+    fun `the pad alone sits directly left of the camp`() {
+        val p = PagerPages(pad = true, screen = false, shown = 2)
+        assertEquals(listOf(PageView.Pad, PageView.Camp, PageView.Ladera(1)), (0 until 3).map(p::viewAt))
         assertEquals(0, p.indexOf(-1))
+        assertEquals("the screen not shown falls on the camp", 1, p.indexOf(Launcher.SCREEN_PAGE))
+        assertEquals(2, p.indexOf(1))
     }
 }

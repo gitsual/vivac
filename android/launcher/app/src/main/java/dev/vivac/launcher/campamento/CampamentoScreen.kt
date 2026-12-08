@@ -167,14 +167,12 @@ fun CampamentoScreen(
     /** vivac's shade (Android's when vivac may not read notifications). */
     onOpenAvisos: () -> Unit = onShowNotifications,
     status: PhoneStatus = PhoneStatus(),
-    /** The computer's page, left of the camp (page -1), while the computer answers. */
+    /** The computer's touchpad, directly left of the camp (page -1), while the computer answers. */
     pad: (@Composable (Modifier) -> Unit)? = null,
-    /** The computer's screen, right of the camp ([dev.vivac.launcher.core.Launcher.SCREEN_PAGE]), while its session is online. */
+    /** The computer's screen, left of the touchpad (or of the camp without one) ([dev.vivac.launcher.core.Launcher.SCREEN_PAGE]), while its session is online. */
     screen: (@Composable (Modifier) -> Unit)? = null,
 ) {
     drag.locked = locked
-    // With the computer's page first, the pager's index is the launcher's page plus one.
-    val lead = if (pad != null) 1 else 0
     val dp = LocalDensity.current.density
     val drop: (Held, Spot) -> Unit = { h, spot -> onDrop(h.app.packageName, h.from, spot.zone, spot.index) }
     var rootOrigin by remember { mutableStateOf(Offset.Zero) }
@@ -242,9 +240,9 @@ fun CampamentoScreen(
                     battery = (facts.batteryPercent to facts.charging).takeIf { bare },
                 ) { lamp = it }
             }
-            // A new pager when the computer's page comes or goes, so the camp keeps its place on screen.
-            // Likewise when the computer's screen comes or goes.
-            val pager = androidx.compose.runtime.key(lead, screen != null) { rememberPagerState(initialPage = layout.indexOf(page)) { layout.count } }
+            // A new pager when the computer's touchpad or screen comes or goes: both sit left of the camp, so either
+            // shifts the camp's index, and a fresh pager keeps the camp in its place on screen.
+            val pager = androidx.compose.runtime.key(pad != null, screen != null) { rememberPagerState(initialPage = layout.indexOf(page)) { layout.count } }
             // The launcher decides the page (home, a widget sent elsewhere); a swipe tells it where you went.
             LaunchedEffect(page, pager) { layout.indexOf(page).let { if (pager.currentPage != it) pager.animateScrollToPage(it) } }
             // Only where a swipe settles: the first value is where the pager already was, and on its way to a page

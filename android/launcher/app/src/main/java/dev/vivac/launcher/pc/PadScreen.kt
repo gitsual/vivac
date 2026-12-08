@@ -13,13 +13,12 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.KeyboardActions
-import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.foundation.layout.heightIn
+import kotlinx.coroutines.delay
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -29,7 +28,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import dev.vivac.launcher.theme.Ink
@@ -37,12 +35,26 @@ import dev.vivac.launcher.theme.Type
 
 /**
  * The computer's page, left of the camp: the whole middle is a touchpad for the computer's mouse, with its two
- * buttons, a line to type into the computer and the keys a phone keyboard lacks. Its head says which computer and
+ * buttons, a voice bar to dictate to it, the keys a phone keyboard lacks and the toggle that makes the phone its screen. Its head says which computer and
  * how it is reached, and is where a swipe turns back to the camp (the pad itself keeps every finger).
  */
 @Composable
-fun PadScreen(state: PcState.Online, send: (String) -> Unit, onLeave: () -> Unit, modifier: Modifier = Modifier) {
+fun PadScreen(
+    state: PcState.Online,
+    send: (String) -> Unit,
+    onLeave: () -> Unit,
+    modifier: Modifier = Modifier,
+    /** Speaking to the computer; absent, no voice bar. */
+    voice: VoicePort? = null,
+    /** Whether the phone is the computer's extra screen now (its screen session is online). */
+    screenOn: Boolean = false,
+    setScreen: (Boolean) -> Unit = {},
+) {
     val out by rememberUpdatedState(send)
+    // Optimistic: the toggle shows what was asked until the session catches up, or for SCREEN_WAIT_MS at most.
+    var wanted by remember { mutableStateOf<Boolean?>(null) }
+    LaunchedEffect(screenOn) { if (wanted == screenOn) wanted = null }
+    LaunchedEffect(wanted) { if (wanted != null) { delay(SCREEN_WAIT_MS); wanted = null } }
     Column(modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             Text(state.host, style = Type.section, modifier = Modifier.weight(1f))
@@ -51,8 +63,9 @@ fun PadScreen(state: PcState.Online, send: (String) -> Unit, onLeave: () -> Unit
                 style = Type.cota.copy(color = Ink.okText),
                 modifier = Modifier.border(1.dp, Ink.ok, RoundedCornerShape(8.dp)).padding(horizontal = 8.dp, vertical = 2.dp),
             )
-            TextButton(onClick = onLeave) { Text("Campamento", style = Type.label.copy(color = Ink.accentText)) }
+            TextButton(onClick = onLeave, modifier = Modifier.heightIn(min = PC_TOUCH)) { Text("Campamento", style = Type.label.copy(color = Ink.accentText)) }
         }
+        ScreenToggle(wanted ?: screenOn, { wanted = it; setScreen(it) }, Modifier.fillMaxWidth())
         val slop = with(androidx.compose.ui.platform.LocalDensity.current) { 8.dp.toPx() }
         val gestures = remember(slop) { PadGestures({ out(it) }, slop) }
         Box(
@@ -90,39 +103,15 @@ fun PadScreen(state: PcState.Online, send: (String) -> Unit, onLeave: () -> Unit
             )
         }
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            PadButton("Clic", Modifier.weight(1f)) { out(Pad.click(Button.LEFT)) }
-            PadButton("Clic derecho", Modifier.weight(1f)) { out(Pad.click(Button.RIGHT)) }
+            PcButton("Clic", Modifier.weight(1f)) { out(Pad.click(Button.LEFT)) }
+            PcButton("Clic derecho", Modifier.weight(1f)) { out(Pad.click(Button.RIGHT)) }
         }
-        var text by remember { mutableStateOf("") }
-        val typeIt = { Pad.type(text)?.let(out); text = "" }
-        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            OutlinedTextField(
-                text,
-                { text = it },
-                Modifier.weight(1f).testTag("type"),
-                singleLine = true,
-                textStyle = Type.body,
-                placeholder = { Text("Escribir en el ordenador", style = Type.small) },
-                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
-                keyboardActions = KeyboardActions(onSend = { typeIt() }),
-                colors = OutlinedTextFieldDefaults.colors(
-                    focusedBorderColor = Ink.primary,
-                    unfocusedBorderColor = Ink.borderControl,
-                    cursorColor = Ink.primary,
-                ),
-            )
-            PadButton("Enviar") { typeIt() }
-        }
+        voice?.let { VoiceBar(it) }
         LazyRow(Modifier.fillMaxWidth().testTag("keys"), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            items(PadKeys.ALL) { (label, combo) -> PadButton(label) { out(Pad.key(combo)) } }
+            items(PadKeys.ALL) { (label, combo) -> PcButton(label) { out(Pad.key(combo)) } }
         }
     }
 }
 
-@Composable
-private fun PadButton(label: String, modifier: Modifier = Modifier, onClick: () -> Unit) {
-    TextButton(
-        onClick,
-        modifier.background(Ink.field, RoundedCornerShape(14.dp)).border(1.dp, Ink.borderControl, RoundedCornerShape(14.dp)),
-    ) { Text(label, style = Type.label) }
-}
+/** How long the screen toggle shows a request the computer has not yet followed. */
+const val SCREEN_WAIT_MS = 6_000L

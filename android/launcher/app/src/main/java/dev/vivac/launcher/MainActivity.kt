@@ -50,8 +50,10 @@ class MainActivity : ComponentActivity() {
     private var stamp by mutableStateOf("")
     /** The computer, reached over the cable or the network while vivac is on screen. */
     /** The computer's screen over VNC (127.0.0.1:5900, adb reverse), kept while vivac is on screen. */
-    private val screenSession by lazy { dev.vivac.launcher.pc.ScreenSession() }
-    private val pc by lazy { dev.vivac.launcher.pc.PcLink(dev.vivac.launcher.pc.PairReceiver.store(this), dev.vivac.launcher.pc.SocketDialer()) }
+    private val screenSession by lazy { dev.vivac.launcher.pc.ScreenSession(screenDialer(this)) }
+    private val pc by lazy { dev.vivac.launcher.pc.PcLink(dev.vivac.launcher.pc.PairReceiver.store(this), pcDialer) }
+    /** One voice note for the computer, recorded on the phone and sent as a WAV over the link. */
+    private val voice by lazy { dev.vivac.launcher.pc.VoiceNote(dev.vivac.launcher.pc.AudioRecorder(), send = { pc.voice(it) }) }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -77,7 +79,7 @@ class MainActivity : ComponentActivity() {
             val counts by Dots.liveCounts.collectAsState()
             CompositionLocalProvider(LocalDots provides dots, dev.vivac.launcher.apps.LocalCounts provides counts, dev.vivac.launcher.apps.LocalAppIcons provides icons) {
                 val connections by status.live.collectAsState()
-                facts?.let { LauncherApp(launcher, stamp, it, actions, views, drag, connections, pc, screenSession) }
+                facts?.let { LauncherApp(launcher, stamp, it, actions, views, drag, connections, pc, screenSession, voice) }
             }
         }
     }
@@ -200,5 +202,14 @@ class MainActivity : ComponentActivity() {
     companion object {
         /** What vivac-os's SystemUI sends, through the AvisosEntry alias, when you pull down on the home screen. */
         const val ACTION_OPEN_AVISOS = "dev.vivac.launcher.action.OPEN_AVISOS"
+
+        val REAL_SCREEN_DIALER: (android.content.Context) -> dev.vivac.launcher.pc.ScreenDialer =
+            { dev.vivac.launcher.pc.PairedScreenDialer(dev.vivac.launcher.pc.PairReceiver.store(it)) }
+        val REAL_PC_DIALER: dev.vivac.launcher.pc.Dialer = dev.vivac.launcher.pc.SocketDialer()
+
+        /** How the computer's screen is dialed; tests swap it so they never reach a live desktop. */
+        @androidx.annotation.VisibleForTesting var screenDialer = REAL_SCREEN_DIALER
+        /** How the computer's touchpad link is dialed; likewise swapped by tests. */
+        @androidx.annotation.VisibleForTesting var pcDialer = REAL_PC_DIALER
     }
 }

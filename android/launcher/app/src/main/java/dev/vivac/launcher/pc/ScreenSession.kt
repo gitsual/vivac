@@ -2,6 +2,7 @@ package dev.vivac.launcher.pc
 
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.coroutineScope
@@ -11,6 +12,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
 import java.io.Closeable
 import java.io.IOException
@@ -24,13 +26,18 @@ sealed interface ScreenState {
     /** No screen: nobody is serving it, or the line dropped. */
     object Offline : ScreenState
 
-    data class Online(val width: Int, val height: Int, val name: String) : ScreenState
+    /** [route] says how the picture comes: the cable (full rate, raw pixels) or the network (ZRLE, at most 10/s). */
+    data class Online(val width: Int, val height: Int, val name: String, val route: Route = Route.USB) : ScreenState
 }
 
 /** One open line to the screen server. Closing it unblocks a read in progress. */
 interface RfbConn : Closeable {
     val input: InputStream
     val output: OutputStream
+    /** How this line reaches the computer. */
+    val route: Route get() = Route.USB
+    /** Bounds each read to [ms] (0: forever); lines that cannot time out ignore it. */
+    fun readTimeout(ms: Int) {}
 }
 
 fun interface ScreenDialer {
@@ -57,7 +64,62 @@ class SocketScreenDialer(
             override val input: InputStream = s.getInputStream()
             override val output: OutputStream = s.getOutputStream()
             override fun close() = s.close()
+            override fun readTimeout(ms: Int) { s.soTimeout = ms }
         }
+    }
+}
+
+/**
+ * Finds the screen the way [PcLink] finds the computer: the cable first ([usb], wayvnc straight through adb reverse),
+ * then the paired computer's home address and its Tailscale one on [port], where vivac-pc-pad asks for the pairing key
+ * (`VIVAC-SCREEN 1 <token>`) and, on `OK`, relays the line to wayvnc. Anything else (`NOSCREEN`, `NO`, silence) is
+ * a failed route; with none left [dial] throws.
+ */
+class PairedScreenDialer(
+    private val store: PairingStore,
+    private val usb: ScreenDialer = SocketScreenDialer(),
+    private val port: Int = PORT,
+    private val net: (host: String, port: Int) -> RfbConn = { h, p -> SocketScreenDialer(h, p).dial() },
+    /** How long the server may take to answer the key; a peer that accepts and stays silent must not hang the dial. */
+    private val handshakeMs: Int = HANDSHAKE_MS,
+) : ScreenDialer {
+    override fun dial(): RfbConn {
+        try { return usb.dial() } catch (_: IOException) { }
+        val p = store.load() ?: throw IOException("not paired")
+        for (host in listOfNotNull(p.lan, p.wifi)) {
+            val conn = try { net(host, port) } catch (_: IOException) { continue }
+            val answer = try {
+                conn.readTimeout(handshakeMs)
+                conn.output.write("VIVAC-SCREEN 1 ${p.token}\n".toByteArray(Charsets.UTF_8))
+                conn.output.flush()
+                line(conn.input)
+            } catch (_: IOException) { null }
+            if (answer == "OK") {
+                // From here on the line is a VNC stream that may rightly stay quiet for long.
+                conn.readTimeout(0)
+                return object : RfbConn by conn { override val route = Route.WIFI }
+            }
+            conn.close()
+        }
+        throw IOException("no screen on the network")
+    }
+
+    /** One short line, read byte by byte so the RFB bytes after it stay in the stream; null on hang-up or garbage. */
+    private fun line(input: InputStream): String? {
+        val sb = StringBuilder()
+        while (sb.length < MAX_LINE) {
+            val b = input.read()
+            if (b < 0) return null
+            if (b == '\n'.code) return sb.toString()
+            sb.append(b.toChar())
+        }
+        return null
+    }
+
+    companion object {
+        const val PORT = 8224
+        const val HANDSHAKE_MS = 3000
+        private const val MAX_LINE = 64
     }
 }
 
@@ -70,6 +132,9 @@ class ScreenSession(
     private val dialer: ScreenDialer = SocketScreenDialer(),
     private val io: CoroutineDispatcher = Dispatchers.IO,
     private val retryMs: Long = 3000,
+    /** Least time between two update requests over the network (≤ 10 a second); the cable asks at full rate. */
+    private val netGapMs: Long = 100,
+    private val clock: () -> Long = { System.nanoTime() / 1_000_000 },
 ) {
     private val live = MutableStateFlow<ScreenState>(ScreenState.Offline)
     val state: StateFlow<ScreenState> = live.asStateFlow()
@@ -89,6 +154,9 @@ class ScreenSession(
 
     private val outbox = Channel<(RfbClient) -> Unit>(Channel.UNLIMITED)
     private val outstanding = AtomicBoolean(false)
+    /** A wish to ask for the next update; the pacer of the current line turns it into a request when allowed. */
+    private val wake = Channel<Unit>(Channel.CONFLATED)
+    @Volatile private var lastRequest = 0L
     @Volatile private var wantFull = true
 
     /** Whether the picture is on screen. Updates are requested only while it is; the line stays up either way. */
@@ -97,7 +165,7 @@ class ScreenSession(
             val was = field
             field = value
             if (value == was) return
-            if (value) outbox.trySend(::requestIfWanted) else wantFull = true
+            if (value) wake.trySend(Unit) else wantFull = true
         }
 
     fun pointer(mask: Int, x: Int, y: Int) = send { it.pointer(mask, x, y) }
@@ -119,6 +187,7 @@ class ScreenSession(
         if (visible && outstanding.compareAndSet(false, true)) {
             val full = wantFull
             wantFull = false
+            lastRequest = clock()
             c.requestUpdate(incremental = !full)
         }
     }
@@ -140,8 +209,24 @@ class ScreenSession(
     }
 
     private suspend fun serve(conn: RfbConn) = coroutineScope {
-        val c = RfbClient(conn.input, conn.output)
+        val route = conn.route
+        val gap = if (route == Route.WIFI) netGapMs else 0L
+        val c = RfbClient(conn.input, conn.output, zrle = route == Route.WIFI)
+        // The reader below blocks in the line and never sees cancellation; closing the line is what frees it. Do it
+        // from the cancelling thread itself: relying on another coroutine's `finally` hangs forever when that
+        // coroutine was cancelled before it ever got a thread (its body, finally included, then never runs).
+        val closer = launch(start = CoroutineStart.UNDISPATCHED) {
+            suspendCancellableCoroutine<Unit> { it.invokeOnCancellation { conn.close() } }
+        }
         val ready = CompletableDeferred<Unit>()
+        val pacer = launch {
+            ready.await()
+            for (u in wake) {
+                val wait = lastRequest + gap - clock()
+                if (wait > 0) delay(wait)
+                outbox.trySend(::requestIfWanted)
+            }
+        }
         val writer = launch {
             try {
                 ready.await() // nothing is written before the handshake is done
@@ -158,24 +243,27 @@ class ScreenSession(
             outstanding.set(false)
             wantFull = true
             client = c
-            live.value = ScreenState.Online(server.width, server.height, server.name)
-            ticks.value++
-            outbox.trySend(::requestIfWanted)
+            lastRequest = 0L
+            ticks.value++ // before Online, so whoever sees Online also sees the new line counted
+            live.value = ScreenState.Online(server.width, server.height, server.name, route)
+            wake.trySend(Unit)
             ready.complete(Unit)
             while (true) {
                 val changed = c.readMessage()
-                if (c.lastType == UPDATE) { outstanding.set(false); outbox.trySend(::requestIfWanted) }
-                if (changed) follow(c, server)
+                if (c.lastType == UPDATE) { outstanding.set(false); wake.trySend(Unit) }
+                if (changed) follow(c, server, route)
             }
         } catch (_: IOException) {
         } finally {
             writer.cancel()
+            pacer.cancel()
+            closer.cancel()
             conn.close()
         }
     }
 
-    private fun follow(c: RfbClient, server: RfbServer) {
-        val now = ScreenState.Online(c.frame.width, c.frame.height, server.name)
+    private fun follow(c: RfbClient, server: RfbServer, route: Route) {
+        val now = ScreenState.Online(c.frame.width, c.frame.height, server.name, route)
         if (live.value != now) live.value = now
         ticks.value++
     }

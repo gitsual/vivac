@@ -60,9 +60,16 @@ fun LauncherApp(
     status: dev.vivac.launcher.campamento.PhoneStatus = dev.vivac.launcher.campamento.PhoneStatus(),
     /** The link to the computer, sought while vivac is on screen; its page shows left of the camp when it answers. */
     pc: dev.vivac.launcher.pc.PcLink? = null,
-    /** The computer's screen, kept connected while vivac is on screen; its page shows right of the camp while online. */
+    /** The computer's screen, kept connected while vivac is on screen; its page shows left of the camp (past the touchpad) while online. */
     screen: dev.vivac.launcher.pc.ScreenSession? = null,
+    /** One voice note for the computer, shared by its two pages (only one shows at a time). */
+    voice: dev.vivac.launcher.pc.VoiceNote? = null,
+    /** The microphone's permission; by default Android's, asked at runtime. */
+    mic: dev.vivac.launcher.pc.MicPermission? = null,
 ) {
+    val micPort = mic ?: dev.vivac.launcher.pc.rememberMicPermission()
+    val voicePort = voice?.let { remember(it, micPort) { dev.vivac.launcher.pc.VoicePort(it, micPort, actions::say) } }
+    val setScreen: (Boolean) -> Unit = { on -> pc?.screen(on) }
     val lifecycle = androidx.lifecycle.compose.LocalLifecycleOwner.current.lifecycle
     if (pc != null) androidx.compose.runtime.LaunchedEffect(pc, lifecycle) {
         lifecycle.repeatOnLifecycle(androidx.lifecycle.Lifecycle.State.STARTED) { pc.run() }
@@ -153,8 +160,8 @@ fun LauncherApp(
             veil = launcher.veil.alpha,
             onTwoFinger = launcher::onTwoFinger,
             stackOf = launcher::stackOf,
-            screen = screen?.takeIf { screenOnline }?.let { s -> { m -> dev.vivac.launcher.pc.ScreenPage(s, m) } },
-            pad = pcOnline?.let { online -> { m -> dev.vivac.launcher.pc.PadScreen(online, { line -> pc?.send(line) }, { launcher.showPage(0) }, m) } },
+            screen = screen?.takeIf { screenOnline }?.let { s -> { m -> dev.vivac.launcher.pc.ScreenPage(s, m, voicePort, setScreen) } },
+            pad = pcOnline?.let { online -> { m -> dev.vivac.launcher.pc.PadScreen(online, { line -> pc?.send(line) }, { launcher.showPage(0) }, m, voicePort, screenOnline, setScreen) } },
             onStack = launcher::stackOn,
             onUnstack = launcher::unstack,
             onRemoveWidget = launcher::removeWidget,

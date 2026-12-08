@@ -16,6 +16,10 @@ object Pad {
     fun press(button: Button, down: Boolean) = "b ${button.wire} ${if (down) 1 else 0}"
     fun key(combo: String) = "k $combo"
     /** Text to type as it is, accents and all; one line, so a new line becomes a space. Nothing for nothing. */
+    /** Turns the computer's screen sharing (vivac-pc-pad starts or stops wayvnc) on or off. */
+    fun screen(on: Boolean) = if (on) "s on" else "s off"
+    /** Announces a voice note: exactly [bytes] bytes of WAV follow the line. */
+    fun voice(bytes: Int) = "v $bytes"
     fun type(text: String): String? = text.replace('\n', ' ').takeIf { it.isNotEmpty() }?.let { "t $it" }
 
     /** The computer's name when it took the key, null when it did not answer or refused. */
@@ -25,7 +29,7 @@ object Pad {
 
 enum class Button(val wire: String) { LEFT("left"), RIGHT("right"), MIDDLE("middle") }
 
-/** How the phone reaches the computer: the cable (adb reverse) or the network (Tailscale). */
+/** How the phone reaches the computer: the cable (adb reverse) or the network (home network or Tailscale). */
 enum class Route(val label: String) { USB("USB"), WIFI("Wi‑Fi") }
 
 sealed interface PcState {
@@ -35,8 +39,8 @@ sealed interface PcState {
     data class Online(val route: Route, val host: String) : PcState
 }
 
-/** What the computer gives the phone, over adb, to be let in. */
-data class Pairing(val token: String, val host: String, val wifi: String?, val port: Int) {
+/** What the computer gives the phone, over adb, to be let in: [wifi] is its Tailscale address, [lan] its home one. */
+data class Pairing(val token: String, val host: String, val wifi: String?, val port: Int, val lan: String? = null) {
     companion object { const val PORT = 8223 }
 }
 
