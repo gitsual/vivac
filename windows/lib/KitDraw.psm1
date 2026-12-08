@@ -70,7 +70,7 @@ function Get-KitWindowXamlV2($t, [string]$Title, [int]$Width, [string]$Body) {
         WindowStyle="None" AllowsTransparency="True" Background="Transparent"
         ResizeMode="NoResize" WindowStartupLocation="CenterScreen" Topmost="True" ShowInTaskbar="False"
         FontFamily="$script:KitFont" FontSize="13" Foreground="#$($t['text'])" UseLayoutRounding="True" SnapsToDevicePixels="True">
-  <Border Background="#F2$($t['bg'])" BorderBrush="#$($t['accent'])" BorderThickness="2" CornerRadius="14" Padding="14,14,14,10">
+  <Border Background="#F2$($t['bg'])" BorderBrush="#$($t['accent'])" BorderThickness="0,0,0,3" CornerRadius="12" Padding="12">
 $Body
   </Border>
 </Window>
@@ -89,14 +89,14 @@ function Get-KitPanelXamlV2($t, [string]$Glyph, [string]$Title, [string]$Body, [
     @"
 <Grid>
   <DockPanel>
-    <Grid DockPanel.Dock="Top" Margin="2,0,2,14">
+    <Grid DockPanel.Dock="Top" Margin="2,0,2,12">
       <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
-      <Border Width="36" Height="36" CornerRadius="10" Background="#$($t['surface'])">
-        <TextBlock x:Name="HeadGlyph" Text="$Glyph" FontFamily="$script:KitIconFont" FontSize="18" Foreground="#$($t['accent'])" HorizontalAlignment="Center" VerticalAlignment="Center"/>
+      <Border Width="24" Height="24" CornerRadius="8" Background="#$($t['surface'])">
+        <TextBlock x:Name="HeadGlyph" Text="$Glyph" FontFamily="$script:KitIconFont" FontSize="14" Foreground="#$($t['accent'])" HorizontalAlignment="Center" VerticalAlignment="Center"/>
       </Border>
-      <StackPanel Grid.Column="1" Margin="12,0,8,0" VerticalAlignment="Center">
-        <TextBlock Text="$safe" FontSize="15" FontWeight="Bold" Foreground="#$($t['text'])"/>
-        <TextBlock x:Name="Subtitle" FontSize="12" Foreground="#$($t['textSecondary'])" TextTrimming="CharacterEllipsis"/>
+      <StackPanel Grid.Column="1" Margin="8,0,8,0" VerticalAlignment="Center">
+        <TextBlock Text="$safe" FontSize="13" FontWeight="Bold" Foreground="#$($t['text'])"/>
+        <TextBlock x:Name="Subtitle" FontSize="11" Foreground="#$($t['textSecondary'])" TextTrimming="CharacterEllipsis"/>
       </StackPanel>
       <StackPanel x:Name="HeaderRight" Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Center"/>
     </Grid>

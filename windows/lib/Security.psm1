@@ -493,7 +493,7 @@ function Show-Security([switch]$NoShow, [hashtable]$Registry) {
         $issues = "<Border BorderBrush=`"#$($t.line)`" BorderThickness=`"0,1,0,0`" Margin=`"0,10,0,0`" Padding=`"0,8,0,0`"><StackPanel>$(-join $rows)</StackPanel></Border>"
     }
     $hero = @"
-<Border Background="#$($t.surface)" CornerRadius="12" Padding="16" BorderThickness="1" BorderBrush="#$tone">
+<Border Background="#$($t.surface)" CornerRadius="10" Padding="16" BorderThickness="1" BorderBrush="#$tone">
   <StackPanel>
     <StackPanel Orientation="Horizontal">
       <Border Width="72" Height="72" CornerRadius="20" Background="#$soft" BorderBrush="#$tone" BorderThickness="2">

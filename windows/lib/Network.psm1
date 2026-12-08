@@ -197,27 +197,27 @@ function Show-Network([switch]$NoShow, [hashtable]$Registry, [ValidateSet('wifi'
   <DockPanel>
     <Grid DockPanel.Dock="Top" Margin="2,0,2,12">
       <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
-      <Border Width="36" Height="36" CornerRadius="10" Background="#$($t.surface)"><Grid HorizontalAlignment="Center" VerticalAlignment="Center">$(Get-NetIconXaml 'wifi' 18 $t.accent)</Grid></Border>
-      <StackPanel Grid.Column="1" Margin="12,0,8,0" VerticalAlignment="Center">
-        <TextBlock Text="$(ConvertTo-NetXml (T 'net.title'))" FontSize="15" FontWeight="Bold" Foreground="#$($t.text)"/>
-        <TextBlock x:Name="Subtitle" FontSize="12" Foreground="#$($t.textSecondary)" TextTrimming="CharacterEllipsis"/>
+      <Border Width="24" Height="24" CornerRadius="8" Background="#$($t.surface)"><Grid HorizontalAlignment="Center" VerticalAlignment="Center">$(Get-NetIconXaml 'wifi' 14 $t.accent)</Grid></Border>
+      <StackPanel Grid.Column="1" Margin="8,0,8,0" VerticalAlignment="Center">
+        <TextBlock Text="$(ConvertTo-NetXml (T 'net.title'))" FontSize="13" FontWeight="Bold" Foreground="#$($t.text)"/>
+        <TextBlock x:Name="Subtitle" FontSize="11" Foreground="#$($t.textSecondary)" TextTrimming="CharacterEllipsis"/>
       </StackPanel>
-      <Grid x:Name="HeaderRight" Grid.Column="2">$(Get-NetButtonXaml $t 'Scan' '' 'refresh' 'neutral' 36 'Width="36"')</Grid>
+      <Grid x:Name="HeaderRight" Grid.Column="2">$(Get-NetButtonXaml $t 'Scan' '' 'refresh' 'neutral' 28 'Width="28"')</Grid>
     </Grid>
     <Border x:Name="Foot" DockPanel.Dock="Bottom" Margin="0,10,0,0" Padding="2,8,0,0" BorderBrush="#$($t.line)" BorderThickness="0,1,0,0">$(Get-KitHintsXamlV2 $t $hints)</Border>
     <ScrollViewer x:Name="Scroll" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
     <StackPanel>
-      <Border Background="#$($t.surface)" CornerRadius="12" Padding="4" Margin="0,0,0,12">
+      <Border Background="#$($t.surface)" CornerRadius="10" Padding="2" Margin="0,0,0,12">
         <Grid>
-          <Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width="4"/><ColumnDefinition/></Grid.ColumnDefinitions>
-          <Border x:Name="TabWifi" CornerRadius="9" Padding="0,8" Cursor="Hand" Background="Transparent"><ContentControl x:Name="TabWifiBody" HorizontalAlignment="Center"/></Border>
-          <Border x:Name="TabEth" Grid.Column="2" CornerRadius="9" Padding="0,8" Cursor="Hand" Background="Transparent"><ContentControl x:Name="TabEthBody" HorizontalAlignment="Center"/></Border>
+          <Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width="2"/><ColumnDefinition/></Grid.ColumnDefinitions>
+          <Border x:Name="TabWifi" CornerRadius="8" Padding="0,3" BorderThickness="0,0,0,2" BorderBrush="Transparent" Cursor="Hand" Background="Transparent"><ContentControl x:Name="TabWifiBody" HorizontalAlignment="Center"/></Border>
+          <Border x:Name="TabEth" Grid.Column="2" CornerRadius="8" Padding="0,3" BorderThickness="0,0,0,2" BorderBrush="Transparent" Cursor="Hand" Background="Transparent"><ContentControl x:Name="TabEthBody" HorizontalAlignment="Center"/></Border>
         </Grid>
       </Border>
 
       <StackPanel x:Name="WifiPane">
         <ContentControl x:Name="SignalMap" Focusable="False" Margin="0,0,0,12" Visibility="Collapsed"/>
-        <Border Background="#$($t.surface)" CornerRadius="12" Padding="14" Margin="0,0,0,12">
+        <Border Background="#$($t.surface)" CornerRadius="10" Padding="14" Margin="0,0,0,12">
           <StackPanel>
             <Grid>
               <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
@@ -255,7 +255,7 @@ function Show-Network([switch]$NoShow, [hashtable]$Registry, [ValidateSet('wifi'
             </StackPanel>
           </StackPanel>
         </Border>
-        <Border x:Name="WifiCards" Background="#$($t.surface)" CornerRadius="12" Padding="12,10" Margin="0,0,0,12" Visibility="Collapsed">
+        <Border x:Name="WifiCards" Background="#$($t.surface)" CornerRadius="10" Padding="12,10" Margin="0,0,0,12" Visibility="Collapsed">
           <StackPanel>
             <TextBlock Text="$(ConvertTo-NetXml ((T 'net.wifi_adapters').ToUpper()))" FontSize="12" FontWeight="Bold" Foreground="#$($t.muted)" Margin="0,0,0,6"/>
             <StackPanel x:Name="WifiCardRows"/>
@@ -269,7 +269,7 @@ function Show-Network([switch]$NoShow, [hashtable]$Registry, [ValidateSet('wifi'
           </StackPanel>
         </DockPanel>
         <StackPanel x:Name="Nets"/>
-        <Border x:Name="Ask" Background="#$($t.surface)" CornerRadius="12" Padding="12" Margin="0,4,0,0" Visibility="Collapsed" BorderBrush="#$($t.accent)" BorderThickness="1">
+        <Border x:Name="Ask" Background="#$($t.surface)" CornerRadius="10" Padding="12" Margin="0,4,0,0" Visibility="Collapsed" BorderBrush="#$($t.accent)" BorderThickness="1">
           <StackPanel>
             <TextBlock x:Name="AskTitle" FontSize="13" FontWeight="Bold" Foreground="#$($t.text)" TextTrimming="CharacterEllipsis"/>
             <Border Background="#$($t.bg)" CornerRadius="10" Padding="10,8" Margin="0,8,0,0">
@@ -337,16 +337,19 @@ function Show-Network([switch]$NoShow, [hashtable]$Registry, [ValidateSet('wifi'
         }
         foreach ($tab in @(@('wifi', 'wifi', 'Wi-Fi', ''), @('eth', 'ethernet', 'Ethernet', $speed))) {
             $on = ($st.Tab -eq 'wifi' -and $tab[0] -eq 'wifi') -or ($st.Tab -eq 'ethernet' -and $tab[0] -eq 'eth')
-            $fg = $t.text; $fill = 'Transparent'
-            if ($on) { $fg = $t.actionText; $fill = "#$($t.actionFill)" }
+            # The design's slim tabs: the quiet text, and the open one on the
+            # raised surface with the accent line under it.
+            $fg = $t.textSecondary; $weight = 'Normal'
+            if ($on) { $fg = $t.text; $weight = 'Bold' }
             $extra = ''
             if ($tab[3]) { $extra = "<TextBlock Text=`"$(ConvertTo-NetXml $tab[3])`" FontSize=`"11`" Foreground=`"#$(if ($on) { $fg } else { $t.muted })`" Margin=`"8,0,0,0`" VerticalAlignment=`"Center`"/>" }
-            $x = "<StackPanel Orientation=`"Horizontal`">$(Get-NetIconXaml $tab[1] 14 $fg 2 'Margin="0,0,8,0" VerticalAlignment="Center"')<TextBlock Text=`"$($tab[2])`" FontSize=`"13`" FontWeight=`"Bold`" Foreground=`"#$fg`" VerticalAlignment=`"Center`"/>$extra</StackPanel>"
+            $x = "<StackPanel Orientation=`"Horizontal`">$(Get-NetIconXaml $tab[1] 14 $fg 2 'Margin="0,0,8,0" VerticalAlignment="Center"')<TextBlock Text=`"$($tab[2])`" FontSize=`"13`" FontWeight=`"$weight`" Foreground=`"#$fg`" VerticalAlignment=`"Center`"/>$extra</StackPanel>"
             $tabHost = $f["Tab$(if ($tab[0] -eq 'wifi') { 'Wifi' } else { 'Eth' })"]
             $body2 = $f["Tab$(if ($tab[0] -eq 'wifi') { 'Wifi' } else { 'Eth' })Body"]
             $body2.Content = & $inline $x
-            $tabHost.Background = & $brush $(if ($on) { $t.actionFill } else { $t.surface })
-            if (-not $on) { $tabHost.Background = [Windows.Media.Brushes]::Transparent }
+            $tabHost.Background = & $brush $t.surfaceAlt
+            $tabHost.BorderBrush = & $brush $t.accent
+            if (-not $on) { $tabHost.Background = [Windows.Media.Brushes]::Transparent; $tabHost.BorderBrush = [Windows.Media.Brushes]::Transparent }
         }
     }
 
@@ -565,7 +568,7 @@ function Show-Network([switch]$NoShow, [hashtable]$Registry, [ValidateSet('wifi'
             if ($a.Up -and $a.Dhcp) { $btns += Get-NetButtonXaml $t 'Renew' (T 'net.renew') 'restart' 'neutral' 32 }
             if ($btns) { $btns = "<StackPanel Orientation=`"Horizontal`" Margin=`"0,8,0,0`">$btns</StackPanel>" }
             $x = @"
-<Border Background="#$($t.surface)" CornerRadius="12" Padding="12" Margin="0,0,0,12">
+<Border Background="#$($t.surface)" CornerRadius="10" Padding="12" Margin="0,0,0,12">
   <StackPanel>
     <Grid>
       <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>

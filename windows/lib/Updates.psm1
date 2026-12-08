@@ -204,7 +204,7 @@ function Show-Updates([switch]$NoShow, [hashtable]$Registry) {
 
     $card = {
         param([string]$Inner, [string]$Margin = '0')
-        "<Border Margin=`"$Margin`" Background=`"#$($t.surface)`" CornerRadius=`"12`" Padding=`"14`">$Inner</Border>"
+        "<Border Margin=`"$Margin`" Background=`"#$($t.surface)`" CornerRadius=`"10`" Padding=`"14`">$Inner</Border>"
     }
 
     $render = {

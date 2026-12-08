@@ -165,7 +165,7 @@ function Get-WindowXaml([string]$Title, [int]$Width, [int]$Height, [string]$Body
         WindowStyle="None" AllowsTransparency="True" Background="Transparent"
         ResizeMode="NoResize" WindowStartupLocation="CenterScreen" Topmost="True" ShowInTaskbar="False"
         FontFamily="JetBrainsMono Nerd Font, Cascadia Mono, Consolas" FontSize="14" Foreground="#$($p['COLOR_FG'])">
-  <Border Background="#F2$($p['COLOR_BG'])" BorderBrush="#$($p['COLOR_ACCENT'])" BorderThickness="2" CornerRadius="12" Padding="18">
+  <Border Background="#F2$($p['COLOR_BG'])" BorderBrush="#$($p['COLOR_ACCENT'])" BorderThickness="0,0,0,3" CornerRadius="12" Padding="16">
 $Body
   </Border>
 </Window>
@@ -771,7 +771,7 @@ function Show-Power([switch]$NoShow, [hashtable]$Registry, [string]$Arm) {
         $bar = ''
         if ($e.Danger) { $bar = "<Border Height=`"3`" CornerRadius=`"2`" Margin=`"18,0,18,0`" VerticalAlignment=`"Bottom`" Background=`"#$($t.alert)`"/>" }
         $cells += @"
-<Border x:Name="B$i" Height="160" Margin="5" CornerRadius="12" Background="#$($t.surface)" BorderThickness="2" BorderBrush="Transparent" Cursor="Hand">
+<Border x:Name="B$i" Height="160" Margin="5" CornerRadius="10" Background="#$($t.surface)" BorderThickness="2" BorderBrush="Transparent" Cursor="Hand">
   <Grid>
     <StackPanel VerticalAlignment="Center">
       <TextBlock HorizontalAlignment="Center" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" FontSize="32" Foreground="#$iconColor" Text="$($e.Glyph)"/>
@@ -872,7 +872,7 @@ function Show-ThemePicker([switch]$NoShow, [hashtable]$Registry) {
     $body = @"
 <StackPanel>
   <UniformGrid x:Name="Cards" Columns="4"/>
-  <Border x:Name="FromImage" Margin="4,10,4,0" CornerRadius="12" Padding="12" Background="#$($t.surface)" Cursor="Hand">
+  <Border x:Name="FromImage" Margin="4,10,4,0" CornerRadius="10" Padding="12" Background="#$($t.surface)" Cursor="Hand">
     <DockPanel>
       <Border DockPanel.Dock="Right" VerticalAlignment="Center" CornerRadius="6" Padding="7,1" BorderThickness="1" BorderBrush="#$($t.line)"><TextBlock FontSize="12" Text="I" Foreground="#$($t.text)"/></Border>
       <Border Width="38" Height="38" CornerRadius="10" Background="#$($t.surfaceAlt)"><TextBlock FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" FontSize="18" Foreground="#$($t.accent)" Text="$([char]0xEB9F)" HorizontalAlignment="Center" VerticalAlignment="Center"/></Border>
@@ -895,7 +895,7 @@ function Show-ThemePicker([switch]$NoShow, [hashtable]$Registry) {
         $use = ''
         if ($name -eq $current) { $use = "<TextBlock DockPanel.Dock=`"Right`" FontSize=`"11`" Foreground=`"#$($t.textSecondary)`" VerticalAlignment=`"Bottom`" Text=`"$([char]0x2606) $(ConvertTo-XmlText (T 'theme.in_use'))`"/>" }
         $xaml = @"
-<Border Margin="4" CornerRadius="12" Padding="8" Background="#$($t.surface)" BorderThickness="2" BorderBrush="Transparent" Cursor="Hand">
+<Border Margin="4" CornerRadius="10" Padding="8" Background="#$($t.surface)" BorderThickness="2" BorderBrush="Transparent" Cursor="Hand">
   <StackPanel>
     <Border Height="100" CornerRadius="8" Background="#$bg">
       <Canvas Width="170" Height="100"><Canvas.Clip><RectangleGeometry Rect="0,0,170,100" RadiusX="8" RadiusY="8"/></Canvas.Clip>
@@ -2239,7 +2239,7 @@ function Show-Clipboard([switch]$NoShow, [hashtable]$Registry) {
         </ScrollViewer>
       </Border>
     </StackPanel>
-    <Border x:Name="Detail" Grid.Column="2" Background="#$($t['surface'])" CornerRadius="12" Padding="14" VerticalAlignment="Top">
+    <Border x:Name="Detail" Grid.Column="2" Background="#$($t['surface'])" CornerRadius="10" Padding="14" VerticalAlignment="Top">
       <StackPanel x:Name="DetailBody"/>
     </Border>
   </Grid>

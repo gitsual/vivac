@@ -32,7 +32,7 @@ function Show-Phone([switch]$NoShow, [hashtable]$Registry) {
     $cells = ''
     for ($i = 0; $i -lt $tiles.Count; $i++) {
         $cells += @"
-<Border x:Name="B$i" Height="124" Margin="5" CornerRadius="12" Background="#$($t.surface)" BorderThickness="2" BorderBrush="Transparent" Cursor="Hand">
+<Border x:Name="B$i" Height="124" Margin="5" CornerRadius="10" Background="#$($t.surface)" BorderThickness="2" BorderBrush="Transparent" Cursor="Hand">
   <StackPanel VerticalAlignment="Center">
     <TextBlock HorizontalAlignment="Center" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" FontSize="28" Foreground="#$($t.accent)" Text="$($tiles[$i].Glyph)"/>
     <TextBlock HorizontalAlignment="Center" Margin="8,10,8,0" FontSize="13" FontWeight="Bold" TextAlignment="Center" TextWrapping="Wrap" Foreground="#$($t.text)" Text="$(ConvertTo-XmlText $tiles[$i].Label)"/>

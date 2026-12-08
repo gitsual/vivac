@@ -118,7 +118,7 @@ function ConvertTo-PanelElement([string]$Xaml) {
 # $Resources (the kit's, from Get-KitResourcesXaml) go to the root grid, so
 # the body can use them. This module imports nothing of Surfaces, so that
 # Surfaces may use it.
-function Get-PanelWindowXaml($p, [string]$Title, [int]$Width, [int]$Height, [string]$Body, [int]$Padding = 16, [string]$Resources = '') {
+function Get-PanelWindowXaml($p, [string]$Title, [int]$Width, [int]$Height, [string]$Body, [int]$Padding = 12, [string]$Resources = '') {
     $t = Get-PanelTokens $p
     @"
 <Window xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
@@ -127,7 +127,7 @@ function Get-PanelWindowXaml($p, [string]$Title, [int]$Width, [int]$Height, [str
         WindowStyle="None" AllowsTransparency="True" Background="Transparent"
         ResizeMode="NoResize" WindowStartupLocation="CenterScreen" Topmost="True" ShowInTaskbar="False"
         FontFamily="JetBrainsMono Nerd Font, Cascadia Mono, Consolas" FontSize="13" Foreground="#$($t.text)">
-  <Border Background="#$($t.bg)" BorderBrush="#$($t.accent)" BorderThickness="2" CornerRadius="14" Padding="$Padding" SnapsToDevicePixels="True">
+  <Border Background="#$($t.bg)" BorderBrush="#$($t.accent)" BorderThickness="0,0,0,3" CornerRadius="12" Padding="$Padding" SnapsToDevicePixels="True">
     <Grid>
       <Grid.Resources>
 $Resources
@@ -167,11 +167,11 @@ function Get-PanelChipXaml($t, [string]$Kind, [string]$Text, [string]$Name = '')
 
 # A button. Kind: primary (the accent), neutral (the surface) or danger. The
 # focus ring is the design's: the background colour, then the ring, outside.
-function Get-PanelButtonXaml($t, [string]$Name, [string]$Text, [string]$Icon = '', [string]$Kind = 'neutral', [int]$Height = 34, [string]$Extra = '') {
-    $fill = $t.neutralFill; $hover = $t.neutralHover; $fg = $t.text; $weight = 'Normal'
+function Get-PanelButtonXaml($t, [string]$Name, [string]$Text, [string]$Icon = '', [string]$Kind = 'neutral', [int]$Height = 28, [string]$Extra = '') {
+    $fill = $t.neutralFill; $hover = $t.neutralHover; $fg = $t.text; $weight = 'Normal'; $edge = 'Transparent'
     switch ($Kind) {
         'primary' { $fill = $t.actionFill; $hover = $t.focusRing; $fg = $t.actionText; $weight = 'Bold' }
-        'danger'  { $fill = $t.alert; $hover = ConvertTo-PanelMix $t.alert 'FFFFFF' 0.15; $fg = $t.bg; $weight = 'Bold' }
+        'danger'  { $fill = 'Transparent'; $hover = $t.alertSoft; $fg = $t.alert; $edge = $t.alert }
     }
     $ic = ''
     $label = ''
@@ -185,12 +185,12 @@ function Get-PanelButtonXaml($t, [string]$Name, [string]$Text, [string]$Icon = '
     $n = ''
     if ($Name) { $n = " x:Name=`"$Name`"" }
     @"
-<Button$n Height="$Height" Cursor="Hand" FocusVisualStyle="{x:Null}" Foreground="#$fg" Background="#$fill" FontSize="12" FontWeight="$weight" $Extra>
+<Button$n Height="$Height" Cursor="Hand" FocusVisualStyle="{x:Null}" Foreground="#$fg" Background="$(if ($fill -eq 'Transparent') { $fill } else { "#$fill" })" FontSize="13" FontWeight="$weight" $Extra>
   <Button.Template><ControlTemplate TargetType="Button">
     <Grid>
-      <Border x:Name="Ring" Margin="-4" CornerRadius="14" BorderThickness="2" BorderBrush="#$($t.focusRing)" Visibility="Collapsed"/>
-      <Border x:Name="Gap" Margin="-2" CornerRadius="12" BorderThickness="2" BorderBrush="#$($t.bg)" Visibility="Collapsed"/>
-      <Border x:Name="Bd" Background="{TemplateBinding Background}" CornerRadius="10" Padding="$pad">
+      <Border x:Name="Ring" Margin="-4" CornerRadius="12" BorderThickness="2" BorderBrush="#$($t.focusRing)" Visibility="Collapsed"/>
+      <Border x:Name="Gap" Margin="-2" CornerRadius="10" BorderThickness="2" BorderBrush="#$($t.bg)" Visibility="Collapsed"/>
+      <Border x:Name="Bd" Background="{TemplateBinding Background}" CornerRadius="8" BorderThickness="1" BorderBrush="$(if ($edge -eq 'Transparent') { $edge } else { "#$edge" })" Padding="$pad">
         <StackPanel Orientation="Horizontal" HorizontalAlignment="Center" VerticalAlignment="Center">$ic$label</StackPanel>
       </Border>
     </Grid>
@@ -204,12 +204,12 @@ function Get-PanelButtonXaml($t, [string]$Name, [string]$Text, [string]$Icon = '
 "@
 }
 
-# A card: the surface block of 12 px corners. A level other than ok draws the
+# A card: the surface block of 10 px corners. A level other than ok draws the
 # bar down its left edge, in the alert colour.
 function Get-PanelCardXaml($t, [string]$Content, [string]$Level = 'ok', [string]$Margin = '0') {
     $edge = '0'; $pad = '12'; $brush = 'Transparent'
     if ($Level -ne 'ok') { $edge = '3,0,0,0'; $pad = '9,12,12,12'; $brush = "#$($t.alert)" }
-    "<Border Margin=`"$Margin`" Background=`"#$($t.surface)`" CornerRadius=`"12`" BorderThickness=`"$edge`" BorderBrush=`"$brush`" Padding=`"$pad`">$Content</Border>"
+    "<Border Margin=`"$Margin`" Background=`"#$($t.surface)`" CornerRadius=`"10`" BorderThickness=`"$edge`" BorderBrush=`"$brush`" Padding=`"$pad`">$Content</Border>"
 }
 
 # A tile with an icon: 38 px, the surface-alt colour, the accent icon.
