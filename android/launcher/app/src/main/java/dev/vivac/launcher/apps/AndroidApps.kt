@@ -283,8 +283,14 @@ class AppActions(private val context: Context) : Actions {
             .getDeclaredMethod("newProcess", Array<String>::class.java, Array<String>::class.java, String::class.java)
             .apply { isAccessible = true }
         val process = start.invoke(null, arrayOf(*command), null, null) as java.lang.Process
-        process.waitFor(3, java.util.concurrent.TimeUnit.SECONDS) && process.exitValue() == 0
-    }.getOrDefault(false)
+        // Shizuku's remote process does not take Java's timed waitFor; a plain one, on its own thread, with a limit.
+        val waiter = java.util.concurrent.Executors.newSingleThreadExecutor()
+        try {
+            waiter.submit<Int> { process.waitFor() }.get(3, java.util.concurrent.TimeUnit.SECONDS) == 0
+        } finally {
+            waiter.shutdownNow()
+        }
+    }.onFailure { android.util.Log.w("vivac", "Shizuku: ${command.joinToString(" ")} failed", it) }.getOrDefault(false)
 
     /** The torch of the first camera with a flash; no permission needed, but the camera must be free. */
     override fun torch(on: Boolean): Boolean = runCatching {
