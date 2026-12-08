@@ -46,6 +46,14 @@ object Pad {
         return if (parts.size == 3 && code != null && code >= 0 && size != null && size in 1..MAX_APK) Offer.Apk(code, size) else Offer.Bad
     }
 
+    /** Subscribes to (or leaves) the news of the computer's workspaces. */
+    fun native(on: Boolean) = if (on) "n on" else "n off"
+
+    /** Does something to a window of the computer, by address; no answer comes, only the news that follows. */
+    fun focus(addr: String) = "a f $addr"
+    fun close(addr: String) = "a x $addr"
+    fun move(addr: String, workspace: Int) = "a m $addr $workspace"
+
     /** The biggest picture of a window taken from the computer. */
     const val MAX_IMAGE = 2 * 1024 * 1024
 

@@ -13,8 +13,8 @@ spawned with `hl.dsp.exec_cmd(cmd, { workspace = "special:vivacspike silent", no
   real window by itself within seconds; never `pkill -f` a pattern that appears in your own command line.
 Result: KEYED=1 is the default in vivac-pc-windows (VIVAC_WINDOWS_KEYED=0 selects focus-act-restore fallback).
 
-## Slice S1-PC (commit 03979c1) 1.1-1.3 + APK publish + uv? (other session) DONE
-## Slice S3b-PC (5.1-5.4) DONE, see commit below
+## Slice S1-PC (commit 03979c1): tasks 1.1-1.3, APK publish, uv? (from the other session) DONE
+## Slice S3b-PC (5.1-5.4) DONE, commit 1424788
 
 ## TDD cycle evidence
 | Task | RED | GREEN | REFACTOR |

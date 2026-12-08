@@ -120,6 +120,27 @@ fun LauncherApp(
         androidx.compose.runtime.LaunchedEffect(inView) { screen.visible = inView }
         androidx.compose.runtime.DisposableEffect(screen) { onDispose { screen.visible = false } }
     }
+    // The computer's workspaces: asked for only while their page is in view and the computer answers.
+    val started = androidx.lifecycle.compose.LocalLifecycleOwner.current.lifecycle.currentStateFlow.collectAsState().value
+        .isAtLeast(androidx.lifecycle.Lifecycle.State.STARTED)
+    val nativeSession = remember(pc) { pc?.let { link -> dev.vivac.launcher.pc.NativeSession { link.send(it) } } }
+    if (pc != null && nativeSession != null) {
+        androidx.compose.runtime.LaunchedEffect(nativeSession) { pc.nativeLines.collect { nativeSession.hear(it) } }
+        androidx.compose.runtime.LaunchedEffect(nativeSession, pcOnline != null) { nativeSession.setOnline(pcOnline != null) }
+        val nativeInView = started && launcher.page == Launcher.NATIVE_PAGE && launcher.screen == Screen.CAMPAMENTO
+        androidx.compose.runtime.LaunchedEffect(nativeSession, nativeInView) { nativeSession.setVisible(nativeInView) }
+    }
+    val nativePage: (@Composable (Modifier) -> Unit)? = native ?: if (pc != null && nativeSession != null) ({ m ->
+        val model by nativeSession.model.collectAsState()
+        dev.vivac.launcher.pc.NativePage(
+            model,
+            onFocus = { pc.send(dev.vivac.launcher.pc.Pad.focus(it)) },
+            onClose = { pc.send(dev.vivac.launcher.pc.Pad.close(it)) },
+            onMove = { addr, to -> pc.send(dev.vivac.launcher.pc.Pad.move(addr, to)) },
+            picture = { pc.fetchImage(it) },
+            modifier = m,
+        )
+    }) else null
     BackHandler(enabled = launcher.canGoBack) { launcher.back() }
     // The phone's notices, for the shade and for vivac's chats widgets.
     val noNoticesHere = remember { kotlinx.coroutines.flow.MutableStateFlow(emptyList<dev.vivac.launcher.avisos.Aviso>()) }
@@ -192,7 +213,7 @@ fun LauncherApp(
             stackOf = launcher::stackOf,
             screen = screen?.takeIf { screenOnline }?.let { s -> { m -> dev.vivac.launcher.pc.ScreenPage(s, m, voicePort, setScreen, launcher::setPcLinkEnabled) } },
             pad = pcOnline?.let { online -> { m -> dev.vivac.launcher.pc.PadScreen(online, { line -> pc?.send(line) }, { launcher.showPage(0) }, m, voicePort, screenOnline, setScreen, launcher::setPcLinkEnabled) } },
-            native = native?.takeIf { pcOnline != null },
+            native = nativePage?.takeIf { pcOnline != null },
             onStack = launcher::stackOn,
             onUnstack = launcher::unstack,
             onRemoveWidget = launcher::removeWidget,

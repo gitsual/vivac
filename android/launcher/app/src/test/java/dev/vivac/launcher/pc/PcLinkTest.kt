@@ -28,8 +28,12 @@ class FakeConn(vararg answers: String, private val failWrites: Boolean = false) 
         if (line == Pad.PING && pongs) replies += Pad.PONG
         if (line == Pad.UPDATE) onUpdate?.let { replies.addAll(it) }
         if (line == Pad.VERSION) onVersion?.let { replies.add(it) }
+        if (line == "n on") onNativeOn?.let { replies.addAll(it) }
         if (line.startsWith("i? ")) onImage?.invoke(line.removePrefix("i? "))?.let { replies.addAll(it) }
     }
+
+    /** What it sends when told `n on`. */
+    @Volatile var onNativeOn: List<String>? = null
 
     /** The computer speaking unasked: a line it was not asked for. */
     fun push(line: String) { replies += line }

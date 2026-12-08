@@ -1801,7 +1801,14 @@ class LauncherAppTest {
         compose.runOnUiThread { launcher.showPage(-1) }
         compose.waitForIdle()
         compose.waitUntil(5000) { launcher.screenPage }
+        // The screen's page came in while the pager was still on its way: settle, then go to the touchpad again.
+        compose.runOnUiThread { launcher.showPage(0) }
+        compose.mainClock.advanceTimeBy(2_000)
         compose.waitForIdle()
+        compose.runOnUiThread { launcher.showPage(-1) }
+        compose.mainClock.advanceTimeBy(2_000)
+        compose.waitForIdle()
+        assertEquals(-1, launcher.page)
         compose.onNodeWithText("Conexión con el ordenador").assertIsDisplayed().performClick()
         compose.waitUntil(5000) { !launcher.pcPage && !launcher.screenPage }
         assertFalse(launcher.pcLinkEnabled)
@@ -1950,5 +1957,37 @@ class LauncherAppTest {
         compose.mainClock.advanceTimeBy(2_000)
         compose.waitForIdle()
         assertEquals(Launcher.NATIVE_PAGE, launcher.page)
+    }
+
+    @Test
+    fun `the real workspaces page subscribes while in view, lists the windows, sends what you do, and unsubscribes on leaving`() {
+        val snap = """n snap {"set":11,"shown":11,"focus":"0xa1","ws":[""" + (11..20).joinToString(",") { id ->
+            """{"id":$id,"windows":[""" + (if (id == 11) """{"a":"0xa1","c":"kitty","t":"claude"}""" else "") + "]}"
+        } + "]}"
+        val conn = dev.vivac.launcher.pc.FakeConn("OK arch").apply { onNativeOn = listOf(snap) }
+        val link = dev.vivac.launcher.pc.PcLink(
+            object : dev.vivac.launcher.pc.PairingStore {
+                override fun load() = dev.vivac.launcher.pc.Pairing("t0k", "arch", null, 8223)
+                override fun save(p: dev.vivac.launcher.pc.Pairing) = Unit
+            },
+            { _, _, _ -> conn },
+            backoff = dev.vivac.launcher.pc.Backoff(unitMs = 1), keepAliveMs = 50,
+        )
+        launcher = Launcher(FakeSource(listOf(termux, maps, settings)), store, actions, widgets).also { it.refresh() }
+        compose.setContent { LauncherApp(launcher, "mar 17 nov · 15:48", facts, actions, views, pc = link) }
+        compose.waitUntil(5000) { launcher.pcPage }
+        assertFalse("not in view, no subscription", "n on" in conn.written)
+        compose.runOnUiThread { launcher.showPage(Launcher.NATIVE_PAGE) }
+        compose.mainClock.advanceTimeBy(2_000)
+        compose.waitForIdle()
+        compose.waitUntil(5000) { "n on" in conn.written }
+        compose.waitUntil(5000) { compose.onAllNodesWithText("claude").fetchSemanticsNodes().isNotEmpty() }
+        compose.onNodeWithContentDescription("Ir a claude").performClick()
+        compose.onNodeWithContentDescription("Cerrar claude").performClick()
+        compose.waitUntil(5000) { "a x 0xa1" in conn.written }
+        assertTrue("a f 0xa1" in conn.written)
+        compose.runOnUiThread { launcher.back() }
+        compose.waitForIdle()
+        compose.waitUntil(5000) { "n off" in conn.written }
     }
 }

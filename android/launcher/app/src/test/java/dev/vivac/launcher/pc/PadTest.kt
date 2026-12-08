@@ -75,4 +75,13 @@ class PadTest {
     fun `the picture of one window is asked for by its address`() {
         assertEquals("i? 0xa1", Pad.imageRequest("0xa1"))
     }
+
+    @Test
+    fun `the workspaces feed and the window actions are one line each`() {
+        assertEquals("n on", Pad.native(true))
+        assertEquals("n off", Pad.native(false))
+        assertEquals("a f 0xa1", Pad.focus("0xa1"))
+        assertEquals("a x 0xa1", Pad.close("0xa1"))
+        assertEquals("a m 0xa1 15", Pad.move("0xa1", 15))
+    }
 }

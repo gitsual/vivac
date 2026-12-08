@@ -72,9 +72,9 @@ Chain strategy: pending
 - [ ] Verify: `bash linux/tests/run.sh`. Commit: `feat(pad): native workspaces feed and window actions`.
 
 ## Phase 6: S3c phone native page
-- [ ] 6.1 RED/GREEN `NativeModel.kt` (snap/ws/meta, bad JSON ignored, result equals a fresh snapshot) and `NativeSession.kt` (visible and Online gives `n on`/`n off`, re-sent after reconnect).
-- [ ] 6.2 RED/GREEN `NativePage.kt` (Robolectric: 10 rows, tap sends `a f`, long-press menu, image dialog, hidden window focuses first, then `i?`).
-- [ ] 6.3 Wire `LauncherApp.kt` and swipe isolation.
+- [x] 6.1 RED/GREEN `NativeModel.kt` (snap/ws/meta, bad JSON ignored, result equals a fresh snapshot) and `NativeSession.kt` (visible and Online gives `n on`/`n off`, re-sent after reconnect).
+- [x] 6.2 RED/GREEN `NativePage.kt` (Robolectric: 10 rows, tap sends `a f`, long-press menu, image dialog, hidden window focuses first, then `i?`).
+- [x] 6.3 Wire `LauncherApp.kt` and swipe isolation.
 - [ ] Verify: `./gradlew testDebugUnitTest koverVerify && bash android/tests/run.sh && bash android/scripts/check.sh`. Commit: `feat(launcher): native 11-20 workspaces page`.
 
 ## Phase 7: On-device (release APK)
