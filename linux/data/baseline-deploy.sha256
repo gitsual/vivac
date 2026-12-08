@@ -25,7 +25,7 @@ a6e7674979d2751e40c52a0b0f984bfe601ac21438eaeb4831fc078a48abc23f  dotfiles/bridg
 2e69424a1d10e7bc86e5de763536876b4536a9a0285b3231247c57b3df469f4b  dotfiles/bridge/.local/bin/vivac-pc-pad
 3e236351ab946d96290d6ee9fcdb8f9bf7afc2917f4bf001914d72361cfeef7a  dotfiles/bridge/.local/bin/vivac-phone
 d8693d4cfe2ee4a6ddae2aee5cdfbd02b886ed4aa92630653d0191cb5391d182  dotfiles/bridge/.local/bin/vivac-phone-pull
-41eaaf5cca969a136aee297b27a79633f552dacd9e09382ac1f3cea79ef8ca84  dotfiles/bridge/.local/bin/vivac-phone-screen
+edb1f849d7560c0484dd8ea1d2676244f3f8df8f8256024316411452eae81bfc  dotfiles/bridge/.local/bin/vivac-phone-screen
 f07b0a8498f646e66b515414577188cfecdc34bc36c7c76680047503a67b50e1  dotfiles/bridge/.local/bin/vivac-phone-ssh
 13c3fb6a28242f0c50b95cd13b0b5bea69d53117385585f5e6f9fdbc155fc037  dotfiles/bridge/.local/bin/vivac-reboot-other
 cc2a1bbf6d1907f1d1c05b776a0213cc3bc5b9747939784f9a85dd4d9348ff57  dotfiles/bridge/.local/share/applications/vivac-phone-screen.desktop
@@ -39,7 +39,7 @@ afd161d932eb95dce3f44aced85f64f656913fd02d332d5a3048b4356080b7d6  dotfiles/hypr/
 7e9935040c68504651ed755dc07a143e4ee66ab0a930b7f8394214844a465ee5  dotfiles/hypr/.config/hypr/scripts/dispatch.sh
 da121733a866112fe0a40725b4fe7a2854574a766dac030b9762234a1da67e54  dotfiles/hypr/.config/hypr/scripts/help-pane.sh
 584b11b7333d31a8b07c2ea778646c772c8f74f8d6c5bd5660ab86073fcf6bbc  dotfiles/hypr/.config/hypr/scripts/screenshot.sh
-02e038a199acee1ccbbc1e98a99b2d92b14959ee69f583b7d4eb5bb11bd351fd  dotfiles/hypr/.config/hypr/scripts/wallpaper.sh
+6f836bf5dc67b769fb225d02de638ca0772ff2c57b9738e7636d59acec59083d  dotfiles/hypr/.config/hypr/scripts/wallpaper.sh
 867c79c60a01b4ef4752fc27e574d454d174e167ffc84eb7153d9f66c2bfb9de  dotfiles/hypr/.config/hypr/scripts/ws-set.sh
 f1ce5d4583b4dd05ca9aa205a08d51178cd5c1f157908d5e44df018214c99bc0  dotfiles/hypr/.local/share/wallpapers/bad-romance.png
 84c153bec9b04be56acee77a7dc34f24cf1dbb5d2c897e06b8f94abc985c954b  dotfiles/hypr/.local/share/wallpapers/bad-romance.svg

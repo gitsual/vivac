@@ -75,4 +75,13 @@ pkill -x swaybg >/dev/null 2>&1 || true
 # swaybg outlives this script, so it must not inherit the lock: a waiting
 # instance would block on it for the rest of the session.
 exec 9>&-
+# While the phone is a screen (vivac-phone-screen) its monitor is left out: the
+# phone draws its own wallpaper behind that monitor's windows.
+if [[ -e "${XDG_RUNTIME_DIR:-/tmp}/vivac-phone-screen.nowall" ]] && command -v hyprctl >/dev/null && command -v jq >/dev/null; then
+	args=()
+	while IFS= read -r out; do
+		[[ -n "$out" ]] && args+=(-o "$out" -i "$image" -m fill)
+	done < <(hyprctl monitors -j 2>/dev/null | jq -r '.[] | select(.name != "VIVAC-PHONE") | .name')
+	((${#args[@]})) && exec swaybg "${args[@]}"
+fi
 exec swaybg -i "$image" -m fill

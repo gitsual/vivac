@@ -70,7 +70,9 @@ FAKE
 for prog in wayvnc waybar pkill notify-send; do
 	printf '#!/usr/bin/env bash\nprintf "%s %%s\\n" "$*" >>"$CALLS"\n' "$prog" >"$sandbox/bin/$prog"
 done
+printf '#!/usr/bin/env bash\nprintf "wallpaper %%s\\n" "$([[ -e "$XDG_RUNTIME_DIR/vivac-phone-screen.nowall" ]] && echo without-phone || echo all)" >>"$CALLS"\n' >"$sandbox/bin/wallpaper"
 chmod +x "$sandbox/bin"/*
+export VIVAC_WALLPAPER="$sandbox/bin/wallpaper"
 export PATH="$sandbox/bin:$PATH" CALLS="$calls" ADB="$sandbox/bin/adb" XDG_RUNTIME_DIR="$sandbox/run"
 export XDG_STATE_HOME="$sandbox/state" XDG_CONFIG_HOME="$sandbox/cfg-hypr" I18N_DIR="$repo_root/i18n" LANG=en_US.UTF-8 VIVAC_PHONE_SCREEN_CHECK=0.2 VIVAC_HYPR_IPC_MODE=lua
 export MONITORS='[{"name":"HDMI-A-1","width":1920,"height":1080,"refreshRate":60.0,"x":0,"y":0,"scale":1.0,"activeWorkspace":{"id":3}}]'
@@ -93,6 +95,12 @@ WORKSPACES='[{"id":2,"monitor":"VIVAC-PHONE"},{"id":3,"monitor":"HDMI-A-1"},{"id
 settle
 has 'hyprctl output create headless VIVAC-PHONE' "no virtual monitor was created"
 has 'hl.monitor({ output = "HDMI-A-1", mode = "1920x1080@60", position = "0x0", scale = "1" })' "the computer's monitor was not pinned where it was"
+# The phone's monitor shows no wallpaper and a flat 010203 (the phone keys
+# that colour to transparent): the wallpaper is redrawn without it BEFORE the
+# monitor exists, and Hyprland's own background is that colour while on.
+has 'wallpaper without-phone' "the wallpaper was not taken off the phone's monitor"
+has 'background_color = 0xff010203, disable_hyprland_logo = true, force_default_wallpaper = 0' "the phone's background is not a bare 010203"
+[[ "$(rg -n 'wallpaper without-phone|output create' "$calls" | head -1)" == *'wallpaper'* ]] || fail "wallpaper redrawn after the monitor was created"
 # The phone's size less its camera cutout: the viewer then fills it edge to
 # edge instead of shrinking the screen to clear the cutout.
 has 'hl.monitor({ output = "VIVAC-PHONE", mode = "2268x1080@60", position = "1920x0", scale = "2" })' "the phone's monitor is not right of it at the phone's usable size and scale"
@@ -158,6 +166,9 @@ grep -qF 'hl.workspace_rule({ workspace = "11", monitor = "VIVAC-PHONE", default
 SERIAL=PHONE1 "$tool" toggle 2>/dev/null || fail "the screen did not turn off"
 settle
 has 'hyprctl output remove VIVAC-PHONE' "the virtual monitor was not removed"
+has 'wallpaper all' "the wallpaper was not given back to every monitor"
+has 'background_color = 0xff111111, disable_hyprland_logo = false, force_default_wallpaper = -1' "the background was not restored"
+[[ ! -e "$sandbox/run/vivac-phone-screen.nowall" ]] || fail "the no-wallpaper flag outlived the mode"
 grep -q '^pkill .*wayvnc' "$calls" || fail "the screen was still served"
 grep -q '^pkill .*waybar/phone/config' "$calls" || fail "the phone's bar was left"
 has 'adb -s PHONE1 reverse --remove tcp:5900' "the USB forward was left"

@@ -56,6 +56,12 @@ state="${XDG_RUNTIME_DIR:-/tmp}/vivac-phone-screen.pid"
 rotation="${XDG_RUNTIME_DIR:-/tmp}/vivac-phone-screen.rotation"
 stayon="${XDG_RUNTIME_DIR:-/tmp}/vivac-phone-screen.stayon"
 inhibit="${XDG_RUNTIME_DIR:-/tmp}/vivac-phone-screen.inhibit"
+# Present while the mode is on: wallpaper.sh then leaves VIVAC-PHONE out. The
+# phone embeds that monitor in its launcher and keys the flat colour 010203 to
+# transparent, so the launcher's own wallpaper shows behind the windows.
+nowall="${XDG_RUNTIME_DIR:-/tmp}/vivac-phone-screen.nowall"
+prevbg="${XDG_RUNTIME_DIR:-/tmp}/vivac-phone-screen.background"
+wallpaper="${VIVAC_WALLPAPER:-$repo_root/dotfiles/hypr/.config/hypr/scripts/wallpaper.sh}"
 # There while 1-10 are the phone's and 11-20 this computer's (swap); the bars'
 # scripts read it too.
 swapped="${XDG_RUNTIME_DIR:-/tmp}/vivac-phone-screen.swapped"
@@ -208,6 +214,16 @@ on() {
 	for n in $cutout; do ((n > inset && n < w / 4)) && inset=$n; done
 	w=$((w - inset))
 
+	# No wallpaper on the phone's monitor and a flat 010203 behind its windows
+	# (Hyprland's own default wallpaper and logo off too, or it draws them there).
+	# Before the monitor exists: a wallpaper layer removed later leaves its
+	# last frame on a headless output until something repaints it.
+	if [[ ! -s "$prevbg" ]]; then
+		hyprctl getoption misc:background_color 2>/dev/null | sed -n 's/^int: \([0-9]*\)$/\1/p' | head -n 1 >"$prevbg" || true
+	fi
+	: >"$nowall"
+	hyprctl eval 'hl.config({ misc = { background_color = 0xff010203, disable_hyprland_logo = true, force_default_wallpaper = 0 } })' >/dev/null 2>&1 || true
+	[[ -x "$wallpaper" ]] && { setsid -f "$wallpaper" </dev/null >/dev/null 2>&1 || true; }
 	monitors="$(hyprctl monitors -j)"
 	primary="$(primary_of "$monitors")"
 	right="$(jq -r '[.[] | select(.name != "'"$output"'") | .x + (.width / .scale)] | max | floor' <<<"$monitors")"
@@ -297,7 +313,13 @@ on() {
 off() {
 	local serial
 	serial="$(cat "$state" 2>/dev/null)" || serial=""
-	rm -f -- "$state"
+	rm -f -- "$state" "$nowall"
+	local bg
+	bg="$(cat "$prevbg" 2>/dev/null)" || bg=""
+	[[ "$bg" =~ ^[0-9]+$ ]] || bg=4279308561 # Hyprland's default, 0xff111111
+	rm -f -- "$prevbg"
+	hyprctl eval "$(printf 'hl.config({ misc = { background_color = 0x%08x, disable_hyprland_logo = false, force_default_wallpaper = -1 } })' "$bg")" >/dev/null 2>&1 || true
+	[[ -x "$wallpaper" ]] && { setsid -f "$wallpaper" </dev/null >/dev/null 2>&1 || true; }
 	pkill -f -- "^wayvnc -o $output " 2>/dev/null || true
 	pkill -f -- "^waybar -c $bar_config" 2>/dev/null || true
 	[[ -n "$serial" ]] && { "$ADB" -s "$serial" reverse --remove tcp:$port >/dev/null 2>&1 || true; }
