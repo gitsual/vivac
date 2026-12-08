@@ -36,12 +36,27 @@ cat >"$sandbox/bin/tailscale" <<'FAKE'
 #!/usr/bin/env bash
 exit 1
 FAKE
+cat >"$sandbox/bin/vivac-phone-screen" <<'FAKE'
+#!/usr/bin/env bash
+printf 'phone-screen %s\n' "$*" >>"$CALLS"
+FAKE
+cat >"$sandbox/bin/stt" <<'FAKE'
+#!/usr/bin/env bash
+# Last argument is the WAV path: record its size, print a fixed sentence.
+wav="${*: -1}"
+printf 'stt %s %s lang=%s\n' "$(basename "$wav")" "$(stat -c %s "$wav")" "${1-}" >>"$CALLS"
+printf '  hola   desde la voz\n'
+FAKE
 chmod +x "$sandbox/bin"/*
 
 port="$(python3 -c 'import socket; s=socket.socket(); s.bind(("127.0.0.1",0)); print(s.getsockname()[1])')"
 export PATH="$sandbox/bin:$PATH" CALLS="$sandbox/calls" ADB="$sandbox/bin/adb" WTYPE="$sandbox/bin/wtype"
 export XDG_STATE_HOME="$sandbox/state" VIVAC_PAD_PORT="$port" VIVAC_PAD_BIND=127.0.0.1
 export VIVAC_PAD_SINK="$sandbox/sink" VIVAC_PAD_WATCH=0.2
+screen_port="$(python3 -c 'import socket; s=socket.socket(); s.bind(("127.0.0.1",0)); print(s.getsockname()[1])')"
+target_port="$(python3 -c 'import socket; s=socket.socket(); s.bind(("127.0.0.1",0)); print(s.getsockname()[1])')"
+export VIVAC_SCREEN_PORT="$screen_port" VIVAC_SCREEN_BIND=127.0.0.1 VIVAC_SCREEN_TARGET="127.0.0.1:$target_port"
+export VIVAC_PHONE_SCREEN="$sandbox/bin/vivac-phone-screen" VIVAC_PAD_STT="$sandbox/bin/stt --lang es" VIVAC_PAD_LAN=192.168.1.132,192.168.1.103
 : >"$CALLS"
 : >"$VIVAC_PAD_SINK"
 
@@ -130,12 +145,78 @@ client 'k nonsense' 'k ctrl+nonsense' 'zzz' 'm x y' >/dev/null
 client 't hola ñ' >/dev/null
 grep -qxF -- 'wtype -- hola ñ' "$CALLS" || fail "wtype call: $(tr '\n' '|' <"$CALLS")"
 
+# s on / s off run the phone-screen tool in the background.
+client 's on' 's off' >/dev/null
+sleep 0.3
+grep -qxF 'phone-screen on' "$CALLS" || fail "s on: $(tr '\n' '|' <"$CALLS")"
+grep -qxF 'phone-screen off' "$CALLS" || fail "s off: $(tr '\n' '|' <"$CALLS")"
+
+# v N + WAV: transcribed by the STT command, typed like t, temp file removed.
+python3 - "$port" "$tok" <<'PY'
+import socket, sys, time
+port, token = int(sys.argv[1]), sys.argv[2]
+wav = b"RIFF" + (36).to_bytes(4, "little") + b"WAVEfmt " + b"\0" * 28
+s = socket.create_connection(("127.0.0.1", port), 3)
+f = s.makefile("rwb", buffering=0)
+f.write(("VIVAC-PAD 1 %s\n" % token).encode())
+assert f.readline().startswith(b"OK")
+f.write(b"v %d\n" % len(wav) + wav)
+f.write(b"p\n")
+assert f.readline() == b"pong\n"  # the line after the audio still parses
+time.sleep(0.5)
+PY
+sleep 0.3
+grep -qE '^stt pad-.*\.wav 44 lang=--lang$' "$CALLS" || fail "stt call: $(tr '\n' '|' <"$CALLS")"
+grep -qxF 'wtype -- hola desde la voz' "$CALLS" || fail "voice not typed: $(tr '\n' '|' <"$CALLS")"
+! compgen -G "${TMPDIR:-/tmp}/pad-*.wav" >/dev/null || fail "temp WAV left behind"
+
+# Screen relay: NO on a bad token, NOSCREEN without a target, OK and bytes with one.
+relay() { # relay TOKEN [PAYLOAD]: print the first reply line, then the echo of PAYLOAD
+	python3 - "$screen_port" "$1" "${2-}" <<'PY'
+import socket, sys
+port, token, payload = int(sys.argv[1]), sys.argv[2], sys.argv[3]
+s = socket.create_connection(("127.0.0.1", port), 3)
+f = s.makefile("rwb", buffering=0)
+f.write(("VIVAC-SCREEN 1 %s\n" % token).encode())
+print(f.readline().decode().rstrip("\n"))
+if payload:
+    s.sendall(payload.encode())
+    s.settimeout(3)
+    got = b""
+    while payload.encode() not in got:
+        d = s.recv(100)
+        if not d:
+            break
+        got += d
+    print(got.decode())
+PY
+}
+[[ "$(relay wrong)" == NO ]] || fail "relay accepted a bad token"
+[[ "$(relay "$tok")" == NOSCREEN ]] || fail "relay without target: $(relay "$tok")"
+python3 - "$target_port" <<'PY' &
+import socket, sys
+srv = socket.socket(); srv.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+srv.bind(("127.0.0.1", int(sys.argv[1]))); srv.listen(1)
+srv.settimeout(10)
+c, _ = srv.accept(); c.sendall(b"RFB 003.008\n")
+while True:
+    d = c.recv(100)
+    if not d: break
+    c.sendall(d)
+PY
+target=$!
+sleep 0.4
+out="$(relay "$tok" ping)"
+kill "$target" 2>/dev/null || true
+[[ "$(head -n1 <<<"$out")" == OK ]] || fail "relay with target: $out"
+[[ "$out" == *'RFB 003.008'* && "$out" == *ping* ]] || fail "relay did not carry bytes both ways: $out"
+
 # Pairing and reverse for the phone that is "device", once; never for the offline one.
 sleep 0.6
 grep -qxF "adb -s PHONE1 reverse tcp:$port tcp:$port" "$CALLS" || fail "no reverse"
 [[ "$(rg -c "^adb -s PHONE1 reverse tcp:$port tcp:$port$" "$CALLS")" == 1 ]] || fail "reverse repeated"
 [[ "$(rg -c 'PC_PAIR' "$CALLS")" == 1 ]] || fail "pairing not sent exactly once"
-rg -qF -- "-a dev.vivac.launcher.PC_PAIR -n dev.vivac.launcher/.pc.PairReceiver --es token $tok --es host $(uname -n) --ei port $port" "$CALLS" || fail "pairing broadcast: $(rg PC_PAIR "$CALLS")"
+rg -qF -- "-a dev.vivac.launcher.PC_PAIR -n dev.vivac.launcher/.pc.PairReceiver --es token $tok --es host $(uname -n) --es lan 192.168.1.132 --ei port $port" "$CALLS" || fail "pairing broadcast: $(rg PC_PAIR "$CALLS")"
 if rg -q 'wifi' "$CALLS"; then fail "wifi sent without Tailscale"; fi
 if rg -q 'GHOST2|tcpip' "$CALLS"; then fail "touched an offline phone or ran adb tcpip"; fi
 

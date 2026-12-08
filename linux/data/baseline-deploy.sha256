@@ -22,10 +22,10 @@ a6e7674979d2751e40c52a0b0f984bfe601ac21438eaeb4831fc078a48abc23f  dotfiles/bridg
 5284f27d93bbbf730ed9bc3b53ebbf021528505ef46f630e6068445f83af00a1  dotfiles/bridge/.local/bin/vivac-link
 7bd7a30ecb9076f1290b8e93567e8a01439dae0b549fec9473d985d24890e070  dotfiles/bridge/.local/bin/vivac-localsend
 901374e5bfed46f823646709ca31f47ec31f91fbc06945a430079dfed778c978  dotfiles/bridge/.local/bin/vivac-mouse
-489e82be99f6dad7101248f677132128574bacd4ac628913a7f9370518ca80a7  dotfiles/bridge/.local/bin/vivac-pc-pad
+2e69424a1d10e7bc86e5de763536876b4536a9a0285b3231247c57b3df469f4b  dotfiles/bridge/.local/bin/vivac-pc-pad
 3e236351ab946d96290d6ee9fcdb8f9bf7afc2917f4bf001914d72361cfeef7a  dotfiles/bridge/.local/bin/vivac-phone
 d8693d4cfe2ee4a6ddae2aee5cdfbd02b886ed4aa92630653d0191cb5391d182  dotfiles/bridge/.local/bin/vivac-phone-pull
-603b988632d93d9f7a94159d58c26eb37306334c41b3bfd7a656ac9b93164037  dotfiles/bridge/.local/bin/vivac-phone-screen
+41eaaf5cca969a136aee297b27a79633f552dacd9e09382ac1f3cea79ef8ca84  dotfiles/bridge/.local/bin/vivac-phone-screen
 f07b0a8498f646e66b515414577188cfecdc34bc36c7c76680047503a67b50e1  dotfiles/bridge/.local/bin/vivac-phone-ssh
 13c3fb6a28242f0c50b95cd13b0b5bea69d53117385585f5e6f9fdbc155fc037  dotfiles/bridge/.local/bin/vivac-reboot-other
 cc2a1bbf6d1907f1d1c05b776a0213cc3bc5b9747939784f9a85dd4d9348ff57  dotfiles/bridge/.local/share/applications/vivac-phone-screen.desktop

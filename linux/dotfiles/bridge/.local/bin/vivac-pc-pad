@@ -11,24 +11,41 @@ Then: p (answers pong), m DX DY, w DX DY (hi-res wheel units, 120 = a notch),
 b left|right|middle 1|0, c left|right|middle, t TEXT (typed with wtype, so it
 does not depend on the keyboard layout), k ctrl+alt+tab (uinput keys).
 
+Also: s on|off (vivac-phone-screen on|off, in the background) and
+v NBYTES followed by that many bytes of a 16 kHz mono WAV (transcribed in the
+background and typed like t). No reply to either.
+
 It listens on 127.0.0.1 (the phone reaches it through adb reverse over the USB
-cable) and on this computer's Tailscale address, never on 0.0.0.0.
+cable), on this computer's Tailscale address and on its LAN addresses, never on
+0.0.0.0. Port 8224 (VIVAC_SCREEN_PORT) is the screen relay: the same addresses
+but 127.0.0.1; "VIVAC-SCREEN 1 <token>" then OK (and wayvnc's bytes both ways),
+NOSCREEN (wayvnc not there) or NO.
 """
 import fcntl
 import hmac
+import ipaddress
 import os
+import re
 import secrets
 import shlex
 import socket
 import struct
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 
 PORT = int(os.environ.get("VIVAC_PAD_PORT", "8223"))
 ADB = os.environ.get("ADB") or "adb"
 WTYPE = os.environ.get("WTYPE") or "wtype"
+SCREEN_PORT = int(os.environ.get("VIVAC_SCREEN_PORT", "8224"))
+SCREEN_TARGET = os.environ.get("VIVAC_SCREEN_TARGET", "127.0.0.1:5900")
+PHONE_SCREEN = os.environ.get("VIVAC_PHONE_SCREEN") or "vivac-phone-screen"
+# A command that gets the WAV path as its last argument and prints the text.
+# Unset: whisper-plain (the user's whisper wrapper, as dictar runs it).
+STT = os.environ.get("VIVAC_PAD_STT")
+VOICE_CAP = 10 * 1024 * 1024
 SINK = os.environ.get("VIVAC_PAD_SINK")
 WATCH = float(os.environ.get("VIVAC_PAD_WATCH", "5"))
 TS_CHECK = float(os.environ.get("VIVAC_PAD_TS_CHECK", "30"))
@@ -204,7 +221,12 @@ class Client(threading.Thread):
                 if not raw:
                     break
                 try:
-                    self.handle(raw.decode("utf-8", "replace").rstrip("\r\n"))
+                    text = raw.decode("utf-8", "replace").rstrip("\r\n")
+                    if text.startswith("v ") or text == "v":
+                        if not self.voice(text[2:], rf, text):
+                            break
+                        continue
+                    self.handle(text)
                 except Exception as e:  # one bad line never drops the pad
                     log("line failed: %s" % e)
         except (OSError, ValueError):
@@ -256,6 +278,8 @@ class Client(threading.Thread):
                 self.type_text(rest)
         elif cmd == "k":
             self.combo(rest, line)
+        elif cmd == "s":
+            self.screen(rest, line)
         elif line:
             self.warn(cmd, line)
 
@@ -303,11 +327,120 @@ class Client(threading.Thread):
             self.sink.emit([("EV_KEY", m, 0)])
 
     def type_text(self, text):
+        type_text(text)
+
+    def screen(self, rest, line):
+        if rest not in ("on", "off"):
+            self.warn("s", line)
+            return
         try:
-            subprocess.run([WTYPE, "--", text], env=wayland_env(), timeout=10,
-                           stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=False)
-        except (OSError, subprocess.SubprocessError) as e:
-            log("wtype failed: %s" % e)
+            proc = subprocess.Popen([PHONE_SCREEN, rest], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                                    stderr=subprocess.DEVNULL, start_new_session=True)
+        except OSError as e:
+            log("%s %s failed: %s" % (PHONE_SCREEN, rest, e))
+            return
+
+        def reap():
+            code = proc.wait()
+            if code:
+                log("%s %s exited %d" % (PHONE_SCREEN, rest, code))
+        threading.Thread(target=reap, daemon=True).start()
+
+    def voice(self, rest, rf, line):
+        """v NBYTES + WAV. False when the stream cannot be trusted any more."""
+        if not rest.isdigit() or not 0 < int(rest) <= VOICE_CAP:
+            self.warn("v", line)
+            return False
+        want = int(rest)
+        data = b""
+        while len(data) < want:
+            chunk = rf.read(want - len(data))
+            if not chunk:
+                return False
+            data += chunk
+        if data[:4] != b"RIFF":
+            self.warn("v", line)
+            return True
+        threading.Thread(target=transcribe_and_type, args=(data,), daemon=True).start()
+        return True
+
+
+def type_text(text):
+    try:
+        subprocess.run([WTYPE, "--", text], env=wayland_env(), timeout=10,
+                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=False)
+    except (OSError, subprocess.SubprocessError) as e:
+        log("wtype failed: %s" % e)
+
+
+def run_stt(wav):
+    """The transcript of a WAV file, or "" when it failed."""
+    if STT:
+        r = subprocess.run(shlex.split(STT) + [wav], capture_output=True, text=True, timeout=300)
+        if r.returncode:
+            log("stt exited %d: %s" % (r.returncode, r.stderr.strip()[-200:]))
+        return r.stdout
+    base = wav[:-4]
+    env = dict(os.environ, MODEL_SIZE="medium", LANGUAGE="es", BEAM_SIZE="5")
+    try:
+        r = subprocess.run(["whisper-plain", wav], env=env, capture_output=True, text=True, timeout=300)
+        if r.returncode:
+            log("whisper-plain exited %d: %s" % (r.returncode, r.stdout.strip()[-200:]))
+        with open(base + ".txt", encoding="utf-8") as f:
+            return f.read()
+    except OSError as e:
+        log("whisper-plain output missing: %s" % e)
+        return ""
+    finally:
+        for ext in (".txt", ".timestamps.txt", ".json"):
+            try:
+                os.unlink(base + ext)
+            except OSError:
+                pass
+
+
+def transcribe_and_type(data):
+    fd, wav = tempfile.mkstemp(prefix="pad-", suffix=".wav")
+    try:
+        with os.fdopen(fd, "wb") as f:
+            f.write(data)
+        text = " ".join(run_stt(wav).split())
+        if text:
+            type_text(text)
+    except (OSError, subprocess.SubprocessError) as e:
+        log("voice failed: %s" % e)
+    finally:
+        try:
+            os.unlink(wav)
+        except OSError:
+            pass
+
+
+LAN_IFACE = re.compile(r"^(wl|en|eth)")
+
+
+def lan_ips():
+    """Private IPv4 addresses on physical (wifi/ethernet) interfaces."""
+    override = os.environ.get("VIVAC_PAD_LAN")
+    if override is not None:
+        return [a.strip() for a in override.split(",") if a.strip()]
+    try:
+        out = subprocess.run(["ip", "-4", "-o", "addr", "show", "scope", "global"],
+                             capture_output=True, text=True, timeout=5).stdout
+    except (OSError, subprocess.SubprocessError):
+        return []
+    found = []
+    for line in out.splitlines():
+        f = line.split()
+        if len(f) < 4 or not LAN_IFACE.match(f[1]):
+            continue
+        try:
+            addr = ipaddress.ip_interface(f[3]).ip
+        except ValueError:
+            continue
+        if addr.is_private and not addr.is_link_local and str(addr) not in found:
+            found.append(str(addr))
+    return found
 
 
 def tailscale_ip():
@@ -364,6 +497,9 @@ def pair_phone(serial, token):
     ts = tailscale_ip()
     if ts:
         cmd += ["--es", "wifi", ts]
+    lan = lan_ips()
+    if lan:
+        cmd += ["--es", "lan", lan[0]]
     cmd += ["--ei", "port", str(PORT)]
     code, _ = adb(*cmd)
     return code == 0
@@ -383,48 +519,126 @@ def watch_phones(token):
         time.sleep(WATCH)
 
 
-def accept_loop(sock, token, sink):
+def accept_loop(sock, token, sink, handler=None):
     while True:
         try:
             conn, addr = sock.accept()
         except OSError:
             return
-        Client(conn, addr, token, sink).start()
+        if handler:
+            threading.Thread(target=handler, args=(conn, token), daemon=True).start()
+        else:
+            Client(conn, addr, token, sink).start()
 
 
-def bind_one(addr, token, sink):
+def pump(src, dst):
+    try:
+        while True:
+            data = src.recv(65536)
+            if not data:
+                break
+            dst.sendall(data)
+    except OSError:
+        pass
+    finally:
+        for sk in (src, dst):
+            try:
+                sk.shutdown(socket.SHUT_RDWR)
+            except OSError:
+                pass
+
+
+def relay(conn, token):
+    """The screen relay: token check, then wayvnc's bytes both ways."""
+    target = None
+    try:
+        conn.settimeout(3)
+        first = b""
+        while not first.endswith(b"\n") and len(first) < 512:
+            ch = conn.recv(1)
+            if not ch:
+                return
+            first += ch
+        parts = first.decode("utf-8", "replace").rstrip("\r\n").split(" ")
+        if not (len(parts) == 3 and parts[0] == "VIVAC-SCREEN" and parts[1] == "1" and hmac.compare_digest(
+                parts[2].encode(), token.encode())):
+            conn.sendall(b"NO\n")
+            return
+        host, _, port = SCREEN_TARGET.rpartition(":")
+        try:
+            target = socket.create_connection((host, int(port)), 3)
+        except (OSError, ValueError):
+            conn.sendall(b"NOSCREEN\n")
+            return
+        for sk in (conn, target):
+            sk.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
+        conn.settimeout(None)
+        target.settimeout(None)
+        conn.sendall(b"OK\n")
+        back = threading.Thread(target=pump, args=(target, conn), daemon=True)
+        back.start()
+        pump(conn, target)
+        back.join()
+    except OSError:
+        pass
+    finally:
+        for sk in (conn, target):
+            if sk:
+                try:
+                    sk.close()
+                except OSError:
+                    pass
+
+
+def bind_one(addr, port, token, sink, handler=None):
     sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
     sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
-    sock.bind((addr, PORT))
+    sock.bind((addr, port))
     sock.listen(8)
-    threading.Thread(target=accept_loop, args=(sock, token, sink), daemon=True).start()
-    log("listening on %s:%d" % (addr, PORT))
+    threading.Thread(target=accept_loop, args=(sock, token, sink, handler), daemon=True).start()
+    log("listening on %s:%d" % (addr, port))
+
+
+def addr_list(text):
+    out = [x.strip() for x in text.split(",") if x.strip()]
+    if "0.0.0.0" in out:
+        raise SystemExit("vivac-pc-pad: refusing to listen on 0.0.0.0")
+    return out
 
 
 def serve():
     token = read_token()
     sink = Sink()
     override = os.environ.get("VIVAC_PAD_BIND")
+    screen_override = os.environ.get("VIVAC_SCREEN_BIND")
     bound = set()
     try:
         if override:
-            for a in [x.strip() for x in override.split(",") if x.strip()]:
-                if a == "0.0.0.0":
-                    raise SystemExit("vivac-pc-pad: refusing to listen on 0.0.0.0")
-                bind_one(a, token, sink)
+            for a in addr_list(override):
+                bind_one(a, PORT, token, sink)
         else:
-            bind_one("127.0.0.1", token, sink)
+            bind_one("127.0.0.1", PORT, token, sink)
         bound.add("127.0.0.1")
+        if screen_override:
+            for a in addr_list(screen_override):
+                bind_one(a, SCREEN_PORT, token, sink, relay)
         threading.Thread(target=watch_phones, args=(token,), daemon=True).start()
         while True:
             if not override:
-                ts = tailscale_ip()
-                if ts and ts not in bound:
-                    try:
-                        bind_one(ts, token, sink)
-                        bound.add(ts)
-                    except OSError as e:
-                        log("cannot listen on %s: %s" % (ts, e))
+                wanted = ([tailscale_ip()] + lan_ips())
+                for a in wanted:
+                    if a and a not in bound:
+                        try:
+                            bind_one(a, PORT, token, sink)
+                            bound.add(a)
+                        except OSError as e:
+                            log("cannot listen on %s: %s" % (a, e))
+                        else:
+                            if not screen_override:
+                                try:
+                                    bind_one(a, SCREEN_PORT, token, sink, relay)
+                                except OSError as e:
+                                    log("cannot relay on %s: %s" % (a, e))
             time.sleep(TS_CHECK)
     finally:
         sink.close()

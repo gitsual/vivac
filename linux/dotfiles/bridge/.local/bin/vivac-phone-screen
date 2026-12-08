@@ -3,6 +3,7 @@
 # as a screen").
 #
 #   vivac-phone-screen toggle   on or off
+#   vivac-phone-screen on|off   the state asked for, doing nothing if already there
 #   vivac-phone-screen switch   the phone swaps between this screen's viewer
 #                               and Termux (Super+Tab while it is a screen)
 #   vivac-phone-screen swap     the phone and this computer trade their sets
@@ -369,6 +370,16 @@ switch)
 		"$ADB" -s "$serial" shell am start -a android.intent.action.VIEW -d "vnc://127.0.0.1:$port" >/dev/null 2>&1 || true
 	fi
 	;;
+on)
+	# Idempotent, for callers that know the state they want (vivac-pc-pad).
+	mode_on || on
+	;;
+off)
+	if mode_on; then
+		off
+		tell "$(i18n_get phone.screen_off)"
+	fi
+	;;
 swap) swap ;;
 watch)
 	# Every few seconds while on: the phone gone ends it. Gone means missing
@@ -419,7 +430,7 @@ auto)
 	done
 	;;
 *)
-	printf 'usage: vivac-phone-screen toggle | swap | auto\n' >&2
+	printf 'usage: vivac-phone-screen on | off | toggle | swap | auto\n' >&2
 	exit 2
 	;;
 esac
