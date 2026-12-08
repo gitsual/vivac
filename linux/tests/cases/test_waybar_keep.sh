@@ -27,7 +27,7 @@ FAKE
 cat >"$sandbox/bin/fakebar" <<'FAKE'
 #!/usr/bin/env bash
 sleep 0.3
-echo start >>"$SANDBOX/starts"
+echo "start $*" >>"$SANDBOX/starts"
 FAKE
 cat >"$sandbox/bin/notify-send" <<'FAKE'
 #!/usr/bin/env bash
@@ -41,7 +41,8 @@ settle() {
 	while /usr/bin/pgrep -f "$sandbox/bin/fakebar" >/dev/null && ((tries-- > 0)); do sleep 0.1; done
 }
 export PATH="$sandbox/bin:$PATH" SANDBOX="$sandbox" WAYBAR_BIN="$sandbox/bin/fakebar" \
-	KEEP_LOCK="$sandbox/lock" KEEP_INTERVAL=0 KEEP_STATE="$sandbox/state"
+	KEEP_LOCK="$sandbox/lock" KEEP_INTERVAL=0 KEEP_STATE="$sandbox/state" \
+	PHONE_STATE="$sandbox/phone.pid" PHONE_BAR_CONFIG="$sandbox/phone/config" PHONE_BAR_STYLE="$sandbox/phone/style.css"
 
 echo '100 waybar' >"$sandbox/running"
 KEEP_ROUNDS=3 "$tool"
@@ -71,6 +72,46 @@ KEEP_ROUNDS=12 KEEP_MAX_RESTARTS=5 KEEP_BACKOFF=100 "$tool"
 settle
 [[ "$(wc -l <"$sandbox/starts")" -le 6 ]] || fail "a dying bar was restarted without end: $(wc -l <"$sandbox/starts")"
 [[ "$(wc -l <"$sandbox/notices")" -eq 1 ]] || fail "expected one notice when giving up"
+
+# The phone's bar is kept too, but only while the phone is a screen: the state
+# file of vivac-phone-screen exists and Hyprland has the VIVAC-PHONE monitor.
+cat >"$sandbox/bin/hyprctl" <<'FAKE'
+#!/usr/bin/env bash
+cat "$SANDBOX/monitors" 2>/dev/null
+FAKE
+chmod +x "$sandbox/bin/hyprctl"
+main_bar='100 waybar'
+phone_bar="200 waybar -c $sandbox/phone/config -s $sandbox/phone/style.css"
+phone_monitor=$'Monitor HDMI-A-1 (ID 0):\nMonitor VIVAC-PHONE (ID 1):'
+
+echo "$main_bar" >"$sandbox/running"
+printf '%s\n' "$phone_monitor" >"$sandbox/monitors"
+echo 42 >"$sandbox/phone.pid"
+: >"$sandbox/starts"
+KEEP_ROUNDS=1 "$tool"
+settle
+[[ "$(wc -l <"$sandbox/starts")" -eq 1 ]] || fail "the phone's bar was not started again while the phone is a screen"
+grep -q -- "-c $sandbox/phone/config -s $sandbox/phone/style.css" "$sandbox/starts" || fail "the phone's bar was started without its own config: $(cat "$sandbox/starts")"
+
+printf '%s\n%s\n' "$main_bar" "$phone_bar" >"$sandbox/running"
+: >"$sandbox/starts"
+KEEP_ROUNDS=2 "$tool"
+settle
+[[ ! -s "$sandbox/starts" ]] || fail "a second phone bar was started while one runs"
+
+echo "$main_bar" >"$sandbox/running"
+rm "$sandbox/phone.pid"
+: >"$sandbox/starts"
+KEEP_ROUNDS=2 "$tool"
+settle
+[[ ! -s "$sandbox/starts" ]] || fail "the phone's bar came back after the phone mode ended"
+
+echo 42 >"$sandbox/phone.pid"
+echo 'Monitor HDMI-A-1 (ID 0):' >"$sandbox/monitors"
+KEEP_ROUNDS=2 "$tool"
+settle
+[[ ! -s "$sandbox/starts" ]] || fail "the phone's bar was started without the phone's monitor"
+rm "$sandbox/phone.pid"
 
 exec 9>"$sandbox/lock"
 flock -n 9
