@@ -17,6 +17,7 @@ import dev.vivac.launcher.petate.AppShortcut
 /** Adapter: installed apps of the current profile, read from LauncherApps. */
 /** UserManager.USER_TYPE_PROFILE_PRIVATE (Android 15). */
 private const val USER_TYPE_PRIVATE = "android.os.usertype.profile.PRIVATE"
+private const val SHIZUKU_REQUEST = 7010
 
 class AndroidAppSource(private val context: Context) : AppSource {
     private val launcherApps = context.getSystemService(LauncherApps::class.java)
@@ -252,6 +253,38 @@ class AppActions(private val context: Context) : Actions {
     }
 
     override fun torchOn(): Boolean { torchWatch; return torchLit }
+
+    override fun wifiOn(): Boolean = runCatching {
+        val state = context.getSystemService(android.net.wifi.WifiManager::class.java)?.wifiState
+        state == android.net.wifi.WifiManager.WIFI_STATE_ENABLED || state == android.net.wifi.WifiManager.WIFI_STATE_ENABLING
+    }.getOrDefault(false)
+
+    override fun bluetoothOn(): Boolean = runCatching {
+        val state = context.getSystemService(android.bluetooth.BluetoothManager::class.java)?.adapter?.state
+        state == android.bluetooth.BluetoothAdapter.STATE_ON || state == android.bluetooth.BluetoothAdapter.STATE_TURNING_ON
+    }.getOrDefault(false)
+
+    override fun setWifi(on: Boolean) = shell("svc", "wifi", if (on) "enable" else "disable")
+
+    override fun setBluetooth(on: Boolean) = shell("svc", "bluetooth", if (on) "enable" else "disable")
+
+    /**
+     * Runs a command as Android's shell through Shizuku; false when Shizuku is not running or not allowed yet
+     * (then it asks, once, and the caller falls back to Android's page).
+     */
+    private fun shell(vararg command: String): Boolean = runCatching {
+        if (!rikka.shizuku.Shizuku.pingBinder()) return false
+        if (rikka.shizuku.Shizuku.checkSelfPermission() != android.content.pm.PackageManager.PERMISSION_GRANTED) {
+            if (!rikka.shizuku.Shizuku.shouldShowRequestPermissionRationale()) rikka.shizuku.Shizuku.requestPermission(SHIZUKU_REQUEST)
+            return false
+        }
+        // newProcess is private since Shizuku 13, but still the simplest way to run one short command.
+        val start = rikka.shizuku.Shizuku::class.java
+            .getDeclaredMethod("newProcess", Array<String>::class.java, Array<String>::class.java, String::class.java)
+            .apply { isAccessible = true }
+        val process = start.invoke(null, arrayOf(*command), null, null) as java.lang.Process
+        process.waitFor(3, java.util.concurrent.TimeUnit.SECONDS) && process.exitValue() == 0
+    }.getOrDefault(false)
 
     /** The torch of the first camera with a flash; no permission needed, but the camera must be free. */
     override fun torch(on: Boolean): Boolean = runCatching {

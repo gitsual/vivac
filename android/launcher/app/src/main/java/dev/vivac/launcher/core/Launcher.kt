@@ -166,6 +166,10 @@ class Launcher(
     private val directory: Directory? = null,
     /** The phone's notifications for vivac's own shade; none in tests that do not need them. */
     val notices: Notices? = null,
+    /** Where the switch's state is left for the computer to read over adb; nowhere in tests that do not need it. */
+    private val linkFlag: dev.vivac.launcher.pc.LinkFlag = dev.vivac.launcher.pc.LinkFlag { },
+    /** Called as the switch goes off, while the line to the computer is still up, so it can say goodbye. */
+    private val onFarewell: () -> Unit = {},
 ) {
     var apps by mutableStateOf(emptyList<InstalledApp>()); private set
     var home by mutableStateOf(Home.decode(store.get(KEY_DOCK), store.get(KEY_PINNED), store.get(KEY_HIDDEN))); private set
@@ -180,8 +184,32 @@ class Launcher(
     val pcLinkEnabled: Boolean get() = linkOn
     private var linkOn by mutableStateOf(store.get(KEY_PC_LINK) != "0")
 
+    init { leaveFlag(linkOn) }
+
+    /** The flag file for the computer; when it cannot be written the user hears of it, since the computer may not notice. */
+    private fun leaveFlag(on: Boolean) {
+        try { linkFlag.write(on) } catch (_: java.io.IOException) { actions.say("No se pudo guardar el interruptor: el ordenador puede tardar en enterarse") }
+    }
+
+    /** The newest build of vivac the computer offered to install; asked about once, even across restarts. */
+    val updateTried: Long get() = store.get(KEY_UPDATE_TRIED)?.toLongOrNull() ?: 0L
+
+    fun setUpdateTried(code: Long) = store.put(mapOf(KEY_UPDATE_TRIED to code.toString()))
+
+    /** Whether Tailscale may be dialled over mobile data (it costs data); off until the user allows it. */
+    val tsOnCell: Boolean get() = tsCell
+    private var tsCell by mutableStateOf(store.get(KEY_TS_CELL) == "1")
+
+    fun setTsOnCell(on: Boolean) {
+        tsCell = on
+        store.put(mapOf(KEY_TS_CELL to if (on) "1" else "0"))
+    }
+
     /** Switches the whole computer link; off, both of its pages go and the camp shows. */
     fun setPcLinkEnabled(on: Boolean) {
+        // The file first: with no network the computer reads it over the cable, and the sockets come after it.
+        leaveFlag(on)
+        if (!on) onFarewell()
         linkOn = on
         store.put(mapOf(KEY_PC_LINK to if (on) "1" else "0"))
         if (!on) { pcAvailable(false); screenAvailable(false) }
@@ -190,7 +218,7 @@ class Launcher(
     /** The computer came or went; gone, its page goes too and the camp shows. */
     fun pcAvailable(on: Boolean) {
         pcPage = on && pcLinkEnabled
-        if (!on && page == -1) page = 0
+        if (!on && (page == -1 || page == NATIVE_PAGE)) page = 0
     }
 
     /** Whether the computer's screen session is online, so its page waits left of the camp, past the touchpad ([SCREEN_PAGE]). */
@@ -492,10 +520,14 @@ class Launcher(
 
     /** The torch as the phone has it: read again whenever the shade opens or vivac comes back. */
     var torch by mutableStateOf(actions.torchOn()); private set
+    var wifi by mutableStateOf(actions.wifiOn()); private set
+    var bluetooth by mutableStateOf(actions.bluetoothOn()); private set
 
     /** Reads the switches Android or another app may have changed behind vivac's back. */
     fun syncSwitches() {
         torch = actions.torchOn()
+        wifi = actions.wifiOn()
+        bluetooth = actions.bluetoothOn()
         rotation = actions.autoRotate()
         notices?.quiet()?.let { quiet = it }
     }
@@ -529,6 +561,15 @@ class Launcher(
         }
         when (c) {
             dev.vivac.launcher.avisos.Control.LINTERNA -> toggleTorch()
+            // One tap, as in Android's own shade, when Shizuku lets vivac; else Android's page, as before.
+            dev.vivac.launcher.avisos.Control.WIFI -> {
+                val on = actions.wifiOn()
+                if (actions.setWifi(!on)) wifi = !on else actions.systemPage(SystemPage.WIFI)
+            }
+            dev.vivac.launcher.avisos.Control.BLUETOOTH -> {
+                val on = actions.bluetoothOn()
+                if (actions.setBluetooth(!on)) bluetooth = !on else actions.systemPage(SystemPage.BLUETOOTH)
+            }
             dev.vivac.launcher.avisos.Control.NO_MOLESTAR -> {
                 if (notices?.setQuiet(!quiet) == true) quiet = !quiet else actions.say("No molestar necesita el acceso a las notificaciones.")
             }
@@ -545,9 +586,17 @@ class Launcher(
         }
     }
 
+    /** A long press on a switch: Android's page for it (to choose a network or a device); a tap for the rest. */
+    fun moreQuick(q: dev.vivac.launcher.avisos.Quick) {
+        val page = (q as? dev.vivac.launcher.avisos.Quick.Of)?.control?.let { PAGE_OF[it] }
+        if (page != null) actions.systemPage(page) else runQuick(q)
+    }
+
     /** Whether a switch shows as on: only the ones vivac itself switches have a state. */
     fun isOn(q: dev.vivac.launcher.avisos.Quick): Boolean = when ((q as? dev.vivac.launcher.avisos.Quick.Of)?.control) {
         dev.vivac.launcher.avisos.Control.LINTERNA -> torch
+        dev.vivac.launcher.avisos.Control.WIFI -> wifi
+        dev.vivac.launcher.avisos.Control.BLUETOOTH -> bluetooth
         dev.vivac.launcher.avisos.Control.NO_MOLESTAR -> quiet
         dev.vivac.launcher.avisos.Control.ROTACION -> rotation
         else -> false
@@ -1151,7 +1200,11 @@ class Launcher(
 
     /** Shows [page]: the camp, a ladera, or the empty one past the last, where a new ladera starts. */
     fun showPage(page: Int) {
-        this.page = if (page == SCREEN_PAGE) (if (screenPage) SCREEN_PAGE else 0) else page.coerceIn(if (pcPage) -1 else 0, board.pages)
+        this.page = when (page) {
+            SCREEN_PAGE -> if (screenPage) SCREEN_PAGE else 0
+            NATIVE_PAGE -> if (pcPage) NATIVE_PAGE else 0
+            else -> page.coerceIn(if (pcPage) -1 else 0, board.pages)
+        }
     }
 
     /** The ladera the app picker is adding to, while it is open. */
@@ -1343,6 +1396,8 @@ class Launcher(
          * arithmetic can overflow on it.
          */
         const val SCREEN_PAGE = -2
+        /** The computer's workspaces 11-20, as a page of vivac's own. */
+        const val NATIVE_PAGE = -3
         const val KEY_DOCK = "dock"
         const val KEY_PINNED = "pinned"
         const val KEY_HIDDEN = "hidden"
@@ -1353,6 +1408,8 @@ class Launcher(
         const val KEY_DOUBLE_TAP = "doubleTapLock"
         const val KEY_OWN_SHADE = "ownShade"
         const val KEY_PC_LINK = "pcLink"
+        const val KEY_TS_CELL = "tsOnCell"
+        const val KEY_UPDATE_TRIED = "updateTried"
         const val KEY_WALLPAPER = "wallpaper"
         const val KEY_VEIL = "veil"
         const val KEY_BLUR_SHEETS = "blurSheets"

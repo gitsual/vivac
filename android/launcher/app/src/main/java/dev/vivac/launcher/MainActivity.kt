@@ -50,8 +50,10 @@ class MainActivity : ComponentActivity() {
     private var stamp by mutableStateOf("")
     /** The computer, reached over the cable or the network while vivac is on screen. */
     /** The computer's screen over VNC (127.0.0.1:5900, adb reverse), kept while vivac is on screen. */
-    private val screenSession by lazy { dev.vivac.launcher.pc.ScreenSession(screenDialer(this)) }
-    private val pc by lazy { dev.vivac.launcher.pc.PcLink(dev.vivac.launcher.pc.PairReceiver.store(this), pcDialer) }
+    private val screenSession by lazy { dev.vivac.launcher.pc.ScreenSession(screenDialer(this), net = network) }
+    /** Where the phone is connected: the cable, Wi-Fi or mobile data decide which of the computer's addresses are tried. */
+    private val network by lazy { dev.vivac.launcher.pc.AndroidNetworkWatch(this) }
+    private val pc by lazy { dev.vivac.launcher.pc.PcLink(dev.vivac.launcher.pc.PairReceiver.store(this), pcDialer, net = network, tsOnCell = { launcher.tsOnCell }) }
     /** Installs the computer's newer build over vivac ("Actualizar desde el ordenador"). */
     private val apkInstaller by lazy { dev.vivac.launcher.pc.PackageInstallerApk(this) }
     /** vivac's own versionCode, as Android has it installed. */
@@ -66,7 +68,8 @@ class MainActivity : ComponentActivity() {
         source = AndroidAppSource(this)
         actions = AppActions(this)
         widgets = Widgets(this)
-        launcher = Launcher(source, PrefsStore(getSharedPreferences("home", MODE_PRIVATE)), actions, widgets, savedInstanceState?.getInt(KEY_PENDING, -1) ?: -1, dev.vivac.launcher.apps.AndroidDirectory(this), dev.vivac.launcher.apps.AndroidNotices)
+        launcher = Launcher(source, PrefsStore(getSharedPreferences("home", MODE_PRIVATE)), actions, widgets, savedInstanceState?.getInt(KEY_PENDING, -1) ?: -1, dev.vivac.launcher.apps.AndroidDirectory(this), dev.vivac.launcher.apps.AndroidNotices,
+            linkFlag = dev.vivac.launcher.pc.FileLinkFlag(getExternalFilesDir(null)), onFarewell = { pc.farewell() })
         // Started by the system's pull-down on the home screen: open straight on vivac's shade.
         if (savedInstanceState == null && intent?.action == ACTION_OPEN_AVISOS) launcher.openAvisos()
         watcher = source.watch { refresh() }
@@ -140,6 +143,11 @@ class MainActivity : ComponentActivity() {
         override fun onReceive(context: Context, intent: Intent) = launcher.refresh()
     }
 
+    /** Wi-Fi or Bluetooth switched, by vivac or anything else: the shade's switches follow. */
+    private val radios = object : BroadcastReceiver() {
+        override fun onReceive(context: Context, intent: Intent) = launcher.syncSwitches()
+    }
+
     override fun onStart() {
         super.onStart()
         widgets.startListening()
@@ -157,6 +165,10 @@ class MainActivity : ComponentActivity() {
             addAction(Intent.ACTION_TIMEZONE_CHANGED)
         }
         registerReceiver(clock, times)
+        registerReceiver(radios, IntentFilter().apply {
+            addAction(android.net.wifi.WifiManager.WIFI_STATE_CHANGED_ACTION)
+            addAction(android.bluetooth.BluetoothAdapter.ACTION_STATE_CHANGED)
+        })
         status.start()
         tick()
     }
@@ -164,6 +176,7 @@ class MainActivity : ComponentActivity() {
     override fun onStop() {
         status.stop()
         unregisterReceiver(clock)
+        unregisterReceiver(radios)
         unregisterReceiver(profilesChanged)
         widgets.stopListening()
         super.onStop()
@@ -208,7 +221,7 @@ class MainActivity : ComponentActivity() {
         const val ACTION_OPEN_AVISOS = "dev.vivac.launcher.action.OPEN_AVISOS"
 
         val REAL_SCREEN_DIALER: (android.content.Context) -> dev.vivac.launcher.pc.ScreenDialer =
-            { dev.vivac.launcher.pc.PairedScreenDialer(dev.vivac.launcher.pc.PairReceiver.store(it)) }
+            { dev.vivac.launcher.pc.PairedScreenDialer(dev.vivac.launcher.pc.PairReceiver.store(it), watch = dev.vivac.launcher.pc.AndroidNetworkWatch(it), tsOnCell = { dev.vivac.launcher.apps.PrefsStore(it.getSharedPreferences("home", 0)).get(dev.vivac.launcher.core.Launcher.KEY_TS_CELL) == "1" }) }
         val REAL_PC_DIALER: dev.vivac.launcher.pc.Dialer = dev.vivac.launcher.pc.SocketDialer()
 
         /** How the computer's screen is dialed; tests swap it so they never reach a live desktop. */

@@ -53,6 +53,13 @@ class FakeActions : Actions {
     var torchLit = false
     override fun torch(on: Boolean): Boolean { calls += "torch:$on"; if (torchWorks) torchLit = on; return torchWorks }
     override fun torchOn() = torchLit
+    var radiosWork = false
+    var wifiLit = false
+    var bluetoothLit = false
+    override fun wifiOn() = wifiLit
+    override fun bluetoothOn() = bluetoothLit
+    override fun setWifi(on: Boolean): Boolean { if (!radiosWork) return false; calls += "wifi:$on"; wifiLit = on; return true }
+    override fun setBluetooth(on: Boolean): Boolean { if (!radiosWork) return false; calls += "bluetooth:$on"; bluetoothLit = on; return true }
     var rotationOn = false
     var canWriteSettings = true
     override fun autoRotate() = rotationOn

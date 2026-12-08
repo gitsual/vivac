@@ -14,6 +14,7 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import java.io.Closeable
 import java.io.IOException
 import java.io.InputStream
@@ -82,11 +83,16 @@ class PairedScreenDialer(
     private val net: (host: String, port: Int) -> RfbConn = { h, p -> SocketScreenDialer(h, p).dial() },
     /** How long the server may take to answer the key; a peer that accepts and stays silent must not hang the dial. */
     private val handshakeMs: Int = HANDSHAKE_MS,
+    /** Where the phone is: the cable is tried only with USB data connected, the network only where [LinkPolicy] allows. */
+    private val watch: NetworkWatch = FixedNetwork(NetSnapshot(usb = true, wifi = true)),
+    /** Whether the user allows Tailscale over mobile data. */
+    private val tsOnCell: () -> Boolean = { false },
 ) : ScreenDialer {
     override fun dial(): RfbConn {
-        try { return usb.dial() } catch (_: IOException) { }
+        val where = watch.current()
+        if (where.usb) try { return usb.dial() } catch (_: IOException) { }
         val p = store.load() ?: throw IOException("not paired")
-        for (host in listOfNotNull(p.lan, p.wifi)) {
+        for (host in LinkPolicy.targets(where.copy(usb = false), p, tsOnCell()).map { it.host }) {
             val conn = try { net(host, port) } catch (_: IOException) { continue }
             val answer = try {
                 conn.readTimeout(handshakeMs)
@@ -131,7 +137,10 @@ class PairedScreenDialer(
 class ScreenSession(
     private val dialer: ScreenDialer = SocketScreenDialer(),
     private val io: CoroutineDispatcher = Dispatchers.IO,
-    private val retryMs: Long = 3000,
+    /** How long to wait between tries at the line: 1 s at first, up to 60 s, and a network change ends the wait. */
+    private val backoff: Backoff = Backoff(),
+    /** Where the phone is, to end a wait when it changes; none, and the wait runs its course. */
+    private val net: NetworkWatch? = null,
     /** Least time between two update requests over the network (≤ 10 a second); the cable asks at full rate. */
     private val netGapMs: Long = 100,
     private val clock: () -> Long = { System.nanoTime() / 1_000_000 },
@@ -140,6 +149,9 @@ class ScreenSession(
     val state: StateFlow<ScreenState> = live.asStateFlow()
 
     private val ticks = MutableStateFlow(0L)
+
+    /** Ends the wait between tries: the network changed. */
+    private val netWake = Channel<Unit>(Channel.CONFLATED)
 
     /** Goes up every time the picture changes or a new line opens; collect it to know when to redraw. */
     val frames: StateFlow<Long> = ticks.asStateFlow()
@@ -194,13 +206,22 @@ class ScreenSession(
 
     /** Keeps the line up until cancelled; cancelling closes it and leaves the state Offline. */
     suspend fun run() = withContext(io) {
+        backoff.reset()
         try {
-            while (isActive) {
-                val conn = try { dialer.dial() } catch (_: IOException) { null }
-                if (conn != null) serve(conn)
-                live.value = ScreenState.Offline
-                client = null
-                delay(retryMs)
+            coroutineScope {
+                net?.let { w ->
+                    launch {
+                        var seen = w.current()
+                        w.changes.collect { now -> if (now != seen) { seen = now; backoff.reset(); netWake.trySend(Unit) } }
+                    }
+                }
+                while (isActive) {
+                    val conn = try { dialer.dial() } catch (_: IOException) { null }
+                    if (conn != null) { serve(conn); backoff.reset() }
+                    live.value = ScreenState.Offline
+                    client = null
+                    withTimeoutOrNull(backoff.next()) { netWake.receive() }
+                }
             }
         } finally {
             live.value = ScreenState.Offline

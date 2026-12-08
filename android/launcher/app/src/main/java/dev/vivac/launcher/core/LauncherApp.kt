@@ -71,6 +71,8 @@ fun LauncherApp(
     installer: dev.vivac.launcher.pc.ApkInstaller? = null,
     /** vivac's own versionCode, compared with the computer's build. */
     ownVersion: Long = 0,
+    /** The computer's workspaces 11-20, drawn by whoever gives it; it shows between the touchpad and the screen while the computer answers. */
+    native: (@Composable (Modifier) -> Unit)? = null,
 ) {
     val micPort = mic ?: dev.vivac.launcher.pc.rememberMicPermission()
     val voicePort = voice?.let { remember(it, micPort) { dev.vivac.launcher.pc.VoicePort(it, micPort, actions::say) } }
@@ -83,13 +85,30 @@ fun LauncherApp(
     val pcState = pc?.state?.collectAsState()?.value
     val pcOnline = pcState as? dev.vivac.launcher.pc.PcState.Online
     val updateScope = androidx.compose.runtime.rememberCoroutineScope()
-    val pcUpdate = if (pc != null && installer != null) remember(pc, installer, ownVersion) { dev.vivac.launcher.pc.PcUpdate(ownVersion, pc::fetchUpdate, installer, actions::say, version = pc::fetchVersion) } else null
+    val pcUpdate = if (pc != null && installer != null) remember(pc, installer, ownVersion) { dev.vivac.launcher.pc.PcUpdate(ownVersion, pc::fetchUpdateOnce, installer, actions::say, version = pc::fetchVersion, tried = launcher.updateTried, onTried = launcher::setUpdateTried, unmetered = pc::unmetered) } else null
     val updateFromPc: (() -> Unit)? = pcUpdate?.let { u -> { updateScope.launch { u.run() } } }
     // Always on: while the computer answers (cable, Wi-Fi or Tailscale), a newer build on it installs by itself.
     if (pcUpdate != null) androidx.compose.runtime.LaunchedEffect(pcUpdate, pcOnline != null) { if (pcOnline != null) pcUpdate.watch(PC_UPDATE_CHECK_MS) }
     androidx.compose.runtime.LaunchedEffect(pcOnline != null) { launcher.pcAvailable(pcOnline != null) }
-    if (screen != null) androidx.compose.runtime.LaunchedEffect(screen, lifecycle, launcher.pcLinkEnabled) {
-        if (launcher.pcLinkEnabled) lifecycle.repeatOnLifecycle(androidx.lifecycle.Lifecycle.State.STARTED) { screen.run() }
+    // The screen's line is dialled only while one of the computer's pages is in view, and for a while after: the
+    // camp and the laderas never cost data for it.
+    val demand = remember { dev.vivac.launcher.pc.ScreenDemand() }
+    var screenWanted by remember { androidx.compose.runtime.mutableStateOf(false) }
+    androidx.compose.runtime.LaunchedEffect(launcher.page) {
+        while (true) {
+            val now = System.nanoTime() / 1_000_000
+            screenWanted = demand.wanted(launcher.page, now)
+            val left = demand.lingerLeft(now)
+            if (launcher.page < 0 || left <= 0) break
+            kotlinx.coroutines.delay(left)
+        }
+        // Still on a computer page: wanted until the page changes (this effect restarts then).
+        if (launcher.page >= 0) screenWanted = false
+    }
+    // The opt-in for Tailscale over mobile data changes where the link may look: look again now.
+    if (pc != null) androidx.compose.runtime.LaunchedEffect(pc, launcher.tsOnCell) { pc.nudge() }
+    if (screen != null) androidx.compose.runtime.LaunchedEffect(screen, lifecycle, launcher.pcLinkEnabled, screenWanted) {
+        if (launcher.pcLinkEnabled && screenWanted) lifecycle.repeatOnLifecycle(androidx.lifecycle.Lifecycle.State.STARTED) { screen.run() }
     }
     val screenOnline = screen?.state?.collectAsState()?.value is dev.vivac.launcher.pc.ScreenState.Online
     androidx.compose.runtime.LaunchedEffect(screenOnline) { launcher.screenAvailable(screenOnline) }
@@ -101,6 +120,29 @@ fun LauncherApp(
         androidx.compose.runtime.LaunchedEffect(inView) { screen.visible = inView }
         androidx.compose.runtime.DisposableEffect(screen) { onDispose { screen.visible = false } }
     }
+    // The computer's workspaces: asked for only while their page is in view and the computer answers.
+    val started = androidx.lifecycle.compose.LocalLifecycleOwner.current.lifecycle.currentStateFlow.collectAsState().value
+        .isAtLeast(androidx.lifecycle.Lifecycle.State.STARTED)
+    val nativeSession = remember(pc) { pc?.let { link -> dev.vivac.launcher.pc.NativeSession { link.send(it) } } }
+    if (pc != null && nativeSession != null) {
+        androidx.compose.runtime.LaunchedEffect(nativeSession) { pc.nativeLines.collect { nativeSession.hear(it) } }
+        // Follows each connection, not only online/offline: a fast reconnect must subscribe again.
+        androidx.compose.runtime.LaunchedEffect(nativeSession) { nativeSession.follow(pc) }
+        val nativeInView = started && launcher.page == Launcher.NATIVE_PAGE && launcher.screen == Screen.CAMPAMENTO
+        androidx.compose.runtime.LaunchedEffect(nativeSession, nativeInView) { nativeSession.setVisible(nativeInView) }
+    }
+    val nativePage: (@Composable (Modifier) -> Unit)? = native ?: if (pc != null && nativeSession != null) ({ m ->
+        val model by nativeSession.model.collectAsState()
+        dev.vivac.launcher.pc.NativePage(
+            model,
+            onSwap = nativeSession::swap,
+            onFocus = { pc.send(dev.vivac.launcher.pc.Pad.focus(it)) },
+            onClose = { pc.send(dev.vivac.launcher.pc.Pad.close(it)) },
+            onMove = { addr, to -> pc.send(dev.vivac.launcher.pc.Pad.move(addr, to)) },
+            picture = { pc.fetchImage(it) },
+            modifier = m,
+        )
+    }) else null
     BackHandler(enabled = launcher.canGoBack) { launcher.back() }
     // The phone's notices, for the shade and for vivac's chats widgets.
     val noNoticesHere = remember { kotlinx.coroutines.flow.MutableStateFlow(emptyList<dev.vivac.launcher.avisos.Aviso>()) }
@@ -173,6 +215,7 @@ fun LauncherApp(
             stackOf = launcher::stackOf,
             screen = screen?.takeIf { screenOnline }?.let { s -> { m -> dev.vivac.launcher.pc.ScreenPage(s, m, voicePort, setScreen, launcher::setPcLinkEnabled) } },
             pad = pcOnline?.let { online -> { m -> dev.vivac.launcher.pc.PadScreen(online, { line -> pc?.send(line) }, { launcher.showPage(0) }, m, voicePort, screenOnline, setScreen, launcher::setPcLinkEnabled) } },
+            native = nativePage?.takeIf { pcOnline != null },
             onStack = launcher::stackOn,
             onUnstack = launcher::unstack,
             onRemoveWidget = launcher::removeWidget,
@@ -244,7 +287,7 @@ fun LauncherApp(
                 SettingsState(
                     locked = launcher.locked, wallpaper = launcher.showWallpaper, labels = launcher.labels, tintWidgets = launcher.tintWidgets, columns = launcher.columns,
                     dotsAllowed = dotsAllowed, counts = launcher.showCounts, swipeUp = launcher.swipeUp, swipeDown = launcher.swipeDown,
-                    doubleTapLock = launcher.doubleTapLock, ownShade = launcher.ownShade, pcLink = launcher.pcLinkEnabled, pcOnline = pcOnline != null && updateFromPc != null, updating = pcUpdate?.busy == true, isHome = actions.isHome(),
+                    doubleTapLock = launcher.doubleTapLock, ownShade = launcher.ownShade, pcLink = launcher.pcLinkEnabled, tsOnCell = launcher.tsOnCell, pcDenied = pcState == dev.vivac.launcher.pc.PcState.Denied, pcOnline = (pcOnline != null || !launcher.pcLinkEnabled) && updateFromPc != null, updating = pcUpdate?.busy == true, isHome = actions.isHome(),
                     iconStyle = launcher.iconStyle, iconPack = launcher.iconPack, packs = actions.iconPacks(),
                     contacts = launcher.searchContacts, calendar = launcher.searchCalendar, files = launcher.searchFiles, protectHidden = launcher.protectHidden, veil = launcher.veil, blurSheets = launcher.blurSheets, blurWallpaper = launcher.blurWallpaper, twoFinger = launcher.twoFinger, camps = launcher.camps, currentCamp = launcher.currentCamp,
                     apps = launcher.visibleApps(), swipeUpApp = launcher.swipeUpApp, swipeDownApp = launcher.swipeDownApp,
@@ -254,7 +297,7 @@ fun LauncherApp(
                     paintLock = launcher::paintLockScreen, restoreLock = launcher::restoreLockScreen, toggleProtectHidden = launcher::toggleProtectHidden, toggleFiles = launcher::toggleFiles, chooseVeil = launcher::chooseVeil, useLockAdmin = launcher::useLockAdmin, toggleBlurSheets = launcher::toggleBlurSheets, toggleBlurWallpaper = launcher::toggleBlurWallpaper, saveCamp = launcher::saveCamp, importLayout = launcher::askImport, chooseTwoFinger = launcher::chooseTwoFinger, switchCamp = launcher::switchCamp, deleteCamp = launcher::deleteCamp,
                     toggleLabels = launcher::toggleLabels, toggleTintWidgets = launcher::toggleTintWidgets, setColumns = launcher::chooseColumns, allowDots = launcher::allowDots,
                     toggleCounts = launcher::toggleCounts, setSwipeUp = launcher::chooseSwipeUp, setSwipeDown = launcher::chooseSwipeDown,
-                    toggleDoubleTap = launcher::toggleDoubleTapLock, toggleOwnShade = launcher::toggleOwnShade, togglePcLink = { launcher.setPcLinkEnabled(!launcher.pcLinkEnabled) }, updateFromPc = { updateFromPc?.invoke() }, backUp = launcher::backUp, restore = launcher::askRestore,
+                    toggleDoubleTap = launcher::toggleDoubleTapLock, toggleOwnShade = launcher::toggleOwnShade, togglePcLink = { launcher.setPcLinkEnabled(!launcher.pcLinkEnabled) }, toggleTsOnCell = { launcher.setTsOnCell(!launcher.tsOnCell) }, updateFromPc = { updateFromPc?.invoke() }, backUp = launcher::backUp, restore = launcher::askRestore,
                     becomeHome = launcher::becomeHome, close = { launcher.back() },
                     chooseIcons = launcher::chooseIcons, chooseIconPack = launcher::chooseIconPack,
                     toggleContacts = launcher::toggleContacts, toggleCalendar = launcher::toggleCalendar,
@@ -277,7 +320,7 @@ fun LauncherApp(
                     charging = facts.charging,
                     act = dev.vivac.launcher.avisos.AvisosActions(
                         open = launcher::openAviso, dismiss = launcher::dismissAviso, act = launcher::actAviso,
-                        reply = launcher::replyAviso, run = launcher::runQuick, edit = launcher::toggleQuickEditing,
+                        reply = launcher::replyAviso, run = launcher::runQuick, more = launcher::moreQuick, edit = launcher::toggleQuickEditing,
                         add = launcher::addQuick, remove = launcher::removeQuick, move = launcher::moveQuick, pickApps = launcher::openQuickApps, brightness = launcher::changeBrightness,
                         dismissApp = launcher::dismissApp, noticeSettings = launcher::noticeSettings, close = { launcher.back() },
                         hide = launcher::hideNotice, showHidden = launcher::showHiddenNotices, fold = launcher::toggleFixedFolded,
@@ -449,5 +492,5 @@ fun LauncherApp(
     }
 }
 
-/** How often vivac asks the computer, while it answers, whether it holds a newer build: one short line each time. */
-internal const val PC_UPDATE_CHECK_MS = 60_000L
+/** How often vivac asks the computer, while it answers, whether it holds a newer build: half an hour; a (re)connect asks at once. */
+internal const val PC_UPDATE_CHECK_MS = 30 * 60_000L

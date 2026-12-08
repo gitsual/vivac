@@ -29,6 +29,22 @@ class PairedScreenDialerTest {
     }
 
     @Test
+    fun `the cable is tried only with USB data connected, the network only where the policy allows`() {
+        val dialed = mutableListOf<String>()
+        val cable = ScreenDialer { dialed += "usb"; throw IOException("no cable") }
+        fun tried(net: NetSnapshot, optIn: Boolean = false): List<String> {
+            dialed.clear()
+            assertNobody(PairedScreenDialer(store(pairing), usb = cable, net = { h, _ -> dialed += h; throw IOException("no") }, watch = FixedNetwork(net), tsOnCell = { optIn }))
+            return dialed.toList()
+        }
+        assertEquals(emptyList<String>(), tried(NetSnapshot()))
+        assertEquals(listOf("usb"), tried(NetSnapshot(usb = true)))
+        assertEquals(listOf("192.168.1.5", "100.1.2.3"), tried(NetSnapshot(wifi = true)))
+        assertEquals(emptyList<String>(), tried(NetSnapshot(cell = true)))
+        assertEquals(listOf("100.1.2.3"), tried(NetSnapshot(cell = true), optIn = true))
+    }
+
+    @Test
     fun `the cable wins when it answers`() {
         val usb = FakeRfbConn()
         assertSame(usb, PairedScreenDialer(store(pairing), usb = { usb }, net = { _, _ -> error("no network dial") }).dial())

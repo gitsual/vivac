@@ -8,6 +8,7 @@ import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.io.IOException
@@ -16,19 +17,30 @@ import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.TimeUnit
 
 /** A computer's end of one connection: what it was told, and what it answers. */
-class FakeConn(vararg answers: String, private val failWrites: Boolean = false) : Conn {
+open class FakeConn(vararg answers: String, private val failWrites: Boolean = false) : Conn {
     val written = CopyOnWriteArrayList<String>()
     private val replies = LinkedBlockingQueue(answers.toList())
     @Volatile var closed = false
     var pongs = true
 
     override fun writeLine(line: String) {
-        if (failWrites && written.isNotEmpty()) throw IOException("cable out")
+        if (failWrites && written.size >= 2) throw IOException("cable out")
         written += line
         if (line == Pad.PING && pongs) replies += Pad.PONG
         if (line == Pad.UPDATE) onUpdate?.let { replies.addAll(it) }
         if (line == Pad.VERSION) onVersion?.let { replies.add(it) }
+        if (line == "n on") onNativeOn?.let { replies.addAll(it) }
+        if (line.startsWith("i? ")) onImage?.invoke(line.removePrefix("i? "))?.let { replies.addAll(it) }
     }
+
+    /** What it sends when told `n on`. */
+    @Volatile var onNativeOn: List<String>? = null
+
+    /** The computer speaking unasked: a line it was not asked for. */
+    fun push(line: String) { replies += line }
+
+    /** What it answers to a picture request for an address: these lines, then [apk]'s bytes for whoever reads them. */
+    @Volatile var onImage: ((String) -> List<String>)? = null
 
     /** What it answers to [Pad.VERSION]. */
     @Volatile var onVersion: String? = null
@@ -54,17 +66,22 @@ class FakeConn(vararg answers: String, private val failWrites: Boolean = false) 
 class PcLinkTest {
     private val pairing = Pairing(token = "t0k", host = "arch", wifi = "100.1.2.3", port = 8223)
     private val dials = CopyOnWriteArrayList<String>()
+    /** The cable, the home network and Tailscale all allowed: how the older tests found the computer. */
+    private val everywhere = FixedNetwork(NetSnapshot(usb = true, wifi = true))
 
-    private fun link(paired: Pairing? = pairing, updateMs: Long = 5000, answer: (String) -> Conn?) = PcLink(
+    private fun link(
+        paired: Pairing? = pairing, updateMs: Long = 5000, net: NetworkWatch = everywhere, tsOnCell: Boolean = false,
+        backoff: Backoff = Backoff(unitMs = 1), versionMs: Long = 5000, answer: (String) -> Conn?,
+    ) = PcLink(
         object : PairingStore {
             override fun load() = paired
             override fun save(p: Pairing) = Unit
         },
         { host, port, _ -> dials += "$host:$port"; answer(host) },
-        io = Dispatchers.Default, probeMs = 5, keepAliveMs = 20, updateMs = updateMs,
+        io = Dispatchers.Default, backoff = backoff, keepAliveMs = 20, updateMs = updateMs, versionMs = versionMs, net = net, tsOnCell = { tsOnCell },
     )
 
-    private fun <T> running(link: PcLink, body: suspend () -> T): T = runBlocking {
+    private fun <T> running(link: PcLink, body: suspend kotlinx.coroutines.CoroutineScope.() -> T): T = runBlocking {
         val job = launch(Dispatchers.Default) { link.run() }
         try { withTimeout(5000) { body() } } finally { job.cancelAndJoin() }
     }
@@ -117,7 +134,7 @@ class PcLinkTest {
             while (usb.written.count { it == Pad.PING } < 2) kotlinx.coroutines.delay(5)
         }
         val orders = usb.written.filter { it != Pad.PING }
-        assertEquals(listOf("VIVAC-PAD 1 t0k", "m 1 2", "c left"), orders)
+        assertEquals(listOf("VIVAC-PAD 1 t0k", "L on", "m 1 2", "c left"), orders)
     }
 
     @Test
@@ -171,8 +188,396 @@ class PcLinkTest {
             l.screen(true); l.voice(byteArrayOf(1, 2, 3)); l.send("m 1 1"); l.screen(false)
             while (usb.written.none { it == "s off" }) kotlinx.coroutines.delay(5)
         }
-        assertEquals(listOf("s on", "v 3", "<3 bytes>", "m 1 1", "s off"), usb.written.drop(1).filter { it != Pad.PING })
+        assertEquals(listOf("s on", "v 3", "<3 bytes>", "m 1 1", "s off"), usb.written.drop(2).filter { it != Pad.PING })
         assertArrayEquals(byteArrayOf(1, 2, 3), usb.blobs.single())
+    }
+
+    @Test
+    fun `the first line after the key is that the link is on`() {
+        val usb = FakeConn("OK arch")
+        val l = link { usb }
+        running(l) { l.state.first { it is PcState.Online } }
+        assertEquals(listOf("VIVAC-PAD 1 t0k", "L on"), usb.written.take(2))
+    }
+
+    @Test
+    fun `the switch going off says so as the line closes, a plain stop says nothing`() {
+        val said = FakeConn("OK arch")
+        val l = link { said }
+        running(l) { l.state.first { it is PcState.Online }; l.farewell() }
+        assertEquals("L off", said.written.last())
+        assertTrue(said.closed)
+        val quiet = FakeConn("OK arch")
+        val q = link { quiet }
+        running(q) { q.state.first { it is PcState.Online } }
+        assertTrue(quiet.closed)
+        assertTrue("L off" !in quiet.written)
+    }
+
+    @Test
+    fun `a farewell does not outlive its line, the next one starts quiet`() {
+        val first = FakeConn("OK arch")
+        val l = link { first }
+        running(l) { l.state.first { it is PcState.Online }; l.farewell() }
+        val second = FakeConn("OK arch")
+        val l2 = link { second }
+        running(l2) { l2.state.first { it is PcState.Online } }
+        assertTrue("L off" !in second.written)
+    }
+
+    @Test
+    fun `a farewell that cannot be written does not stop the link going off`() {
+        val usb = FakeConn("OK arch", failWrites = true)
+        val l = link { usb }
+        running(l) { l.state.first { it is PcState.Online }; l.farewell() }
+        assertTrue(usb.closed)
+    }
+
+    /** A connection whose file download never moves: it stays blocked until the socket is closed, as a real one does. */
+    private class StalledDownload : FakeConn("OK arch") {
+        private val gate = java.util.concurrent.CountDownLatch(1)
+        @Volatile var inRead = false
+        override fun readBytes(n: Int): ByteArray {
+            inRead = true
+            gate.await()
+            throw IOException("Socket closed")
+        }
+        override fun close() { super.close(); gate.countDown() }
+        fun release() = gate.countDown()
+    }
+
+    @Test
+    fun `switching the link off in the middle of a download cuts it at once and still says L off`() {
+        val conn = StalledDownload()
+        conn.onUpdate = listOf("u 99 1000")
+        val l = link { conn }
+        runBlocking {
+            val job = launch(Dispatchers.Default) { l.run() }
+            try {
+                withTimeout(5000) { l.state.first { it is PcState.Online } }
+                val update = launch(Dispatchers.Default) { l.fetchUpdate() }
+                withTimeout(2000) { while (!conn.inRead) kotlinx.coroutines.delay(5) }
+                l.farewell()
+                withTimeout(1000) { job.cancelAndJoin() }
+                update.cancel()
+            } finally {
+                conn.release()
+            }
+        }
+        assertTrue(conn.closed)
+        assertEquals("L off", conn.written.last())
+    }
+
+    @Test
+    fun `every successful open is a new connection epoch, even when the state looks the same`() {
+        val first = FakeConn("OK arch", failWrites = true)
+        val second = FakeConn("OK arch")
+        val conns = ArrayDeque(listOf(first, second))
+        val l = link { conns.removeFirstOrNull() }
+        runBlocking {
+            val job = launch(Dispatchers.Default) { l.run() }
+            try {
+                withTimeout(5000) { l.epoch.first { it == 2 } }
+                assertEquals(PcState.Online(Route.USB, "arch"), withTimeout(5000) { l.state.first { it is PcState.Online } })
+            } finally { job.cancelAndJoin() }
+        }
+    }
+
+    @Test
+    fun `after a real reconnect the workspaces page asks for its feed again on the new line`() {
+        val first = FakeConn("OK arch")
+        val second = FakeConn("OK arch")
+        val conns = ArrayDeque(listOf<FakeConn>(first, second))
+        val l = link { conns.removeFirstOrNull() }
+        val session = NativeSession { l.send(it) }
+        session.setVisible(true)
+        runBlocking {
+            val job = launch(Dispatchers.Default) { l.run() }
+            val follow = launch(Dispatchers.Default) { session.follow(l) }
+            try {
+                withTimeout(5000) { while ("n on" !in first.written) kotlinx.coroutines.delay(5) }
+                first.push("i bad") // the first line breaks; the second opens straight away
+                withTimeout(5000) { while ("n on" !in second.written) kotlinx.coroutines.delay(5) }
+            } finally { follow.cancelAndJoin(); job.cancelAndJoin() }
+        }
+    }
+
+    @Test
+    fun `a build is bulk-downloadable on the cable, or on Wi-Fi, never on mobile data alone`() {
+        val cell = FakeNetwork(NetSnapshot(cell = true))
+        val ts = FakeConn("OK arch")
+        val l = link(net = cell, tsOnCell = true) { ts }
+        running(l) {
+            l.state.first { it is PcState.Online }
+            assertFalse(l.unmetered())
+            cell.change(NetSnapshot(wifi = true))
+            assertTrue(l.unmetered())
+        }
+        val usb = FakeConn("OK arch")
+        val u = link(net = FixedNetwork(NetSnapshot(usb = true, cell = true))) { usb }
+        running(u) { u.state.first { it is PcState.Online }; assertTrue(u.unmetered()) }
+        assertFalse("not online, nothing to download from", link { null }.unmetered())
+    }
+
+    @Test
+    fun `no allowed route, no dial at all, until the network changes`() {
+        val net = FakeNetwork(NetSnapshot(cell = true))
+        val usb = FakeConn("OK arch")
+        val l = link(net = net) { usb }
+        running(l) {
+            l.state.first { it == PcState.Offline }
+            assertTrue("nothing dialled while nothing is allowed", dials.isEmpty())
+            net.change(NetSnapshot(usb = true, cell = true))
+            l.state.first { it is PcState.Online }
+        }
+        assertEquals(listOf("127.0.0.1:8223"), dials.take(1))
+    }
+
+    @Test
+    fun `on mobile data Tailscale is dialled only when the user opted in`() {
+        val off = link(net = FixedNetwork(NetSnapshot(cell = true)), paired = pairing) { null }
+        running(off) { off.state.first { it == PcState.Offline } }
+        assertTrue(dials.isEmpty())
+        val ts = FakeConn("OK arch")
+        val on = link(net = FixedNetwork(NetSnapshot(cell = true)), tsOnCell = true) { ts }
+        assertEquals(PcState.Online(Route.WIFI, "arch"), running(on) { on.state.first { it is PcState.Online } })
+        assertEquals(listOf("100.1.2.3:8223"), dials.toList())
+    }
+
+    @Test
+    fun `a network change ends the wait at once, however long it had grown`() {
+        val net = FakeNetwork(NetSnapshot(usb = true))
+        val usb = FakeConn("OK arch")
+        var up = false
+        val l = link(net = net, backoff = Backoff(unitMs = 600_000)) { if (up) usb else null }
+        running(l) {
+            while (dials.isEmpty()) kotlinx.coroutines.delay(2)
+            up = true
+            net.change(NetSnapshot(usb = true, wifi = true))
+            l.state.first { it is PcState.Online }
+        }
+    }
+
+    @Test
+    fun `nudged, the wait ends at once too`() {
+        val usb = FakeConn("OK arch")
+        var up = false
+        val l = link(backoff = Backoff(unitMs = 600_000)) { if (up) usb else null }
+        running(l) {
+            while (dials.isEmpty()) kotlinx.coroutines.delay(2)
+            up = true
+            l.nudge()
+            l.state.first { it is PcState.Online }
+        }
+    }
+
+    @Test
+    fun `not paired yet, waiting is the same wait`() {
+        val net = FakeNetwork(NetSnapshot(usb = true))
+        var paired: Pairing? = null
+        val l = PcLink(
+            object : PairingStore { override fun load() = paired; override fun save(p: Pairing) = Unit },
+            { _, _, _ -> FakeConn("OK arch") },
+            io = Dispatchers.Default, backoff = Backoff(unitMs = 600_000), net = net,
+        )
+        running(l) {
+            l.state.first { it == PcState.Unpaired }
+            paired = pairing
+            net.change(NetSnapshot(usb = true, wifi = true))
+            l.state.first { it is PcState.Online }
+        }
+    }
+
+    @Test
+    fun `Android refusing the network is told apart from the computer being off`() {
+        val l = PcLink(
+            object : PairingStore { override fun load() = pairing; override fun save(p: Pairing) = Unit },
+            { _, _, _ -> throw DialDeniedException("EACCES (Permission denied)") },
+            io = Dispatchers.Default, backoff = Backoff(unitMs = 1), net = everywhere,
+        )
+        assertEquals(PcState.Denied, running(l) { l.state.first { it == PcState.Denied } })
+    }
+
+    @Test
+    fun `a real socket reports a refused network as denied, and any other failure as nobody there`() {
+        assertTrue(SocketDialer.denied(java.net.SocketException("socket failed: EACCES (Permission denied)")))
+        assertTrue(SocketDialer.denied(SecurityException("no")))
+        assertTrue(!SocketDialer.denied(java.net.ConnectException("Connection refused")))
+        val closed = java.net.ServerSocket(0).use { it.localPort }
+        assertEquals(null, SocketDialer().dial("127.0.0.1", closed, 200))
+    }
+
+    @Test
+    fun `with the switch off, a one-off update fetch still reaches the computer, and does not announce the link`() {
+        val usb = FakeConn("OK arch").apply { onUpdate = listOf("u 7 2"); apk = byteArrayOf(1, 2) }
+        val l = link { usb }
+        val got = runBlocking { l.fetchUpdateOnce() }
+        assertEquals(7L, (got as Fetch.Apk).versionCode)
+        assertEquals(listOf("VIVAC-PAD 1 t0k", Pad.UPDATE), usb.written)
+        assertTrue(usb.closed)
+    }
+
+    @Test
+    fun `a one-off update fetch with nowhere allowed, or nobody answering, fails and leaves no line open`() {
+        assertEquals(Fetch.Failed, runBlocking { link(net = FixedNetwork(NetSnapshot())) { error("no dial") }.fetchUpdateOnce() })
+        assertEquals(Fetch.Failed, runBlocking { link(paired = null) { error("no dial") }.fetchUpdateOnce() })
+        assertEquals(Fetch.Failed, runBlocking { link { null }.fetchUpdateOnce() })
+        val refused = FakeConn("NO")
+        assertEquals(Fetch.Failed, runBlocking { link { refused }.fetchUpdateOnce() })
+        assertTrue(refused.closed)
+        val silent = FakeConn("OK arch")
+        assertEquals(Fetch.Failed, runBlocking { link(updateMs = 200) { silent }.fetchUpdateOnce() })
+        assertTrue(silent.closed)
+    }
+
+    @Test
+    fun `a one-off fetch while the link is up rides the live line`() {
+        val usb = FakeConn("OK arch").apply { onUpdate = listOf("u none") }
+        val l = link { usb }
+        assertEquals(Fetch.None, running(l) { l.state.first { it is PcState.Online }; l.fetchUpdateOnce() })
+        assertEquals(1, usb.written.count { it.startsWith("VIVAC-PAD") })
+    }
+
+    @Test
+    fun `a computer that never answers the version question fails it and drops the line`() {
+        val usb = FakeConn("OK arch")
+        val l = link(versionMs = 100, updateMs = 100) { if (usb.closed) null else usb }
+        assertEquals(Fetch.Failed, running(l) { l.state.first { it is PcState.Online }; l.fetchVersion() })
+        assertTrue(usb.closed)
+    }
+
+    @Test
+    fun `a one-off fetch on a line that breaks as it asks fails`() {
+        val usb = FakeConn("OK arch", failWrites = true)
+        assertEquals(Fetch.Failed, runBlocking { link { usb }.fetchUpdateOnce() })
+        assertTrue(usb.closed)
+    }
+
+    @Test
+    fun `lines the computer sends unasked between pongs keep the link, and reach whoever listens`() {
+        val usb = FakeConn("OK arch")
+        val l = link { usb }
+        val heard = CopyOnWriteArrayList<String>()
+        running(l) {
+            val listener = launch(Dispatchers.Default) { l.nativeLines.collect { heard += it } }
+            l.state.first { it is PcState.Online }
+            kotlinx.coroutines.delay(30) // the listener is subscribed before the computer speaks
+            usb.push("n snap {\"set\":11}")
+            usb.push("zz unknown line")
+            usb.push("n ws {\"id\":12}")
+            while (usb.written.count { it == Pad.PING } < 3 || heard.size < 2) kotlinx.coroutines.delay(5)
+            assertTrue("still online", l.state.value is PcState.Online)
+            listener.cancel()
+        }
+        assertEquals(listOf("snap {\"set\":11}", "ws {\"id\":12}"), heard.toList())
+    }
+
+    @Test
+    fun `any line from the computer counts as alive, even with no pong`() {
+        val usb = FakeConn("OK arch").apply { pongs = false }
+        val l = link { usb }
+        running(l) {
+            l.state.first { it is PcState.Online }
+            repeat(60) { usb.push("n meta {}"); kotlinx.coroutines.delay(10) } // past three keep-alives, with no pong at all
+            assertTrue("online still", l.state.value is PcState.Online)
+            assertTrue(!usb.closed)
+        }
+    }
+
+    @Test
+    fun `an update comes back whole with news in between, and the link goes on`() {
+        val usb = FakeConn("OK arch").apply { onUpdate = listOf("n meta {}", "u 42 5", "n ws {}"); apk = byteArrayOf(1, 2, 3, 4, 5, 6) }
+        val l = link { usb }
+        val got = running(l) { l.state.first { it is PcState.Online }; l.fetchUpdate() }
+        got as Fetch.Apk
+        assertArrayEquals(byteArrayOf(1, 2, 3, 4, 5), got.apk)
+    }
+
+    @Test
+    fun `a picture is asked for by address and comes framed, or says there is none`() {
+        val usb = FakeConn("OK arch").apply {
+            apk = byteArrayOf(9, 8, 7)
+            onImage = { addr -> if (addr == "0xa1") listOf("i 0xa1 3") else listOf("i $addr none") }
+        }
+        val l = link { usb }
+        running(l) {
+            l.state.first { it is PcState.Online }
+            assertArrayEquals(byteArrayOf(9, 8, 7), l.fetchImage("0xa1"))
+            assertEquals(null, l.fetchImage("0xb2"))
+        }
+        assertTrue("i? 0xa1" in usb.written)
+    }
+
+    @Test
+    fun `a picture nobody waits for any more is read and dropped, and the line stays in step`() {
+        val usb = FakeConn("OK arch").apply { apk = byteArrayOf(1, 2) }
+        val l = link { usb }
+        running(l) {
+            l.state.first { it is PcState.Online }
+            usb.push("i 0xdead 2")
+            usb.push("n meta {}")
+            while (usb.rawReads.isEmpty()) kotlinx.coroutines.delay(5)
+            assertEquals(listOf(2), usb.rawReads.toList())
+            assertTrue(l.state.value is PcState.Online)
+        }
+    }
+
+    @Test
+    fun `no picture while offline, none when asked twice for the same window, and a hung-up line fails the wait`() {
+        assertEquals(null, runBlocking { link { null }.fetchImage("0xa1") })
+        val usb = FakeConn("OK arch", failWrites = true)
+        val l = link { if (usb.closed) null else usb }
+        assertEquals(null, running(l) { l.state.first { it is PcState.Online }; l.fetchImage("0xa1") })
+        val quiet = FakeConn("OK arch")
+        val q = link(updateMs = 100) { quiet }
+        running(q) {
+            q.state.first { it is PcState.Online }
+            val first = launch(Dispatchers.Default) { q.fetchImage("0xa1") }
+            kotlinx.coroutines.delay(20)
+            assertEquals(null, q.fetchImage("0xa1"))
+            first.cancel()
+        }
+    }
+
+    @Test
+    fun `a picture frame promising too much, or a nonsense one, breaks the line`() {
+        for (frame in listOf("i 0xa1 ${Pad.MAX_IMAGE + 1}", "i nonsense 3")) {
+            val usb = FakeConn("OK arch")
+            val l = link { if (usb.closed) null else usb }
+            running(l) {
+                l.state.first { it is PcState.Online }
+                usb.push(frame)
+                while (!usb.closed) kotlinx.coroutines.delay(5)
+            }
+        }
+    }
+
+    @Test
+    fun `an update nobody asked for breaks the line rather than leave raw bytes to be read as lines`() {
+        val usb = FakeConn("OK arch")
+        val l = link { if (usb.closed) null else usb }
+        running(l) {
+            l.state.first { it is PcState.Online }
+            usb.push("u 7 3")
+            while (!usb.closed) kotlinx.coroutines.delay(5)
+        }
+    }
+
+    @Test
+    fun `an answer that comes with nobody asking is ignored, and a second ask while one waits fails`() {
+        val usb = FakeConn("OK arch").apply { onVersion = null }
+        val l = link(updateMs = 200, versionMs = 200) { if (usb.closed) null else usb }
+        running(l) {
+            l.state.first { it is PcState.Online }
+            usb.push("uv 5")
+            usb.push("u none")
+            kotlinx.coroutines.delay(30)
+            assertTrue(l.state.value is PcState.Online)
+            val waiting = launch(Dispatchers.Default) { l.fetchVersion() }
+            kotlinx.coroutines.delay(30)
+            assertEquals(Fetch.Failed, l.fetchVersion())
+            waiting.cancel()
+        }
     }
 
     @Test
@@ -195,7 +600,7 @@ class PcLinkTest {
             l.state.first { it is PcState.Online }
             val f = l.fetchUpdate()
             l.send("c left")
-            while (usb.written.lastIndexOf(Pad.PING) < usb.written.indexOf("c left")) kotlinx.coroutines.delay(5)
+            while (usb.written.indexOf("c left") < 0 || usb.written.lastIndexOf(Pad.PING) < usb.written.indexOf("c left")) kotlinx.coroutines.delay(5)
             assertTrue("still online after the file", l.state.value is PcState.Online)
             f
         }
@@ -203,7 +608,7 @@ class PcLinkTest {
         assertEquals(42L, got.versionCode)
         assertArrayEquals(byteArrayOf(1, 2, 3, 4, 5), got.apk)
         assertEquals(listOf(5), usb.rawReads)
-        assertEquals(listOf(Pad.UPDATE, "c left"), usb.written.drop(1).filter { it != Pad.PING })
+        assertEquals(listOf(Pad.UPDATE, "c left"), usb.written.drop(2).filter { it != Pad.PING })
     }
 
     @Test
@@ -212,7 +617,7 @@ class PcLinkTest {
         val l = link { usb }
         assertEquals(Fetch.Version(42), running(l) { l.state.first { it is PcState.Online }; l.fetchVersion() })
         assertTrue(usb.rawReads.isEmpty())
-        assertEquals(listOf(Pad.VERSION), usb.written.drop(1).filter { it != Pad.PING })
+        assertEquals(listOf(Pad.VERSION), usb.written.drop(2).filter { it != Pad.PING })
     }
 
     @Test

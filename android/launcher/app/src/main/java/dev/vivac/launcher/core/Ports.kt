@@ -36,6 +36,14 @@ interface Actions {
     fun torch(on: Boolean): Boolean
     /** Whether the torch is lit now, whoever lit it. */
     fun torchOn(): Boolean = false
+    /** Whether Wi-Fi is on, or turning on. */
+    fun wifiOn(): Boolean = false
+    /** Whether Bluetooth is on, or turning on. */
+    fun bluetoothOn(): Boolean = false
+    /** Turns Wi-Fi on or off; false when Android will not let vivac (Shizuku not running or not allowed). */
+    fun setWifi(on: Boolean): Boolean = false
+    /** Turns Bluetooth on or off; false when Android will not let vivac (Shizuku not running or not allowed). */
+    fun setBluetooth(on: Boolean): Boolean = false
     /** Whether the screen turns with the phone. */
     fun autoRotate(): Boolean
     /** Turns auto-rotation on or off; false when you have not let vivac change system settings. */

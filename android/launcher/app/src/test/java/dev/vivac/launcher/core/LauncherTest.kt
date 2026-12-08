@@ -1324,6 +1324,31 @@ class LauncherTest {
     }
 
     @Test
+    fun `Wi-Fi and Bluetooth switch in one tap when the phone lets vivac, and open Android's page when it does not`() {
+        val l = launcher()
+        actions.radiosWork = true
+        l.runQuick(Quick.Of(Control.WIFI))
+        l.runQuick(Quick.Of(Control.BLUETOOTH))
+        assertEquals(listOf("wifi:true", "bluetooth:true"), actions.calls)
+        assertTrue(l.isOn(Quick.Of(Control.WIFI)))
+        assertTrue(l.isOn(Quick.Of(Control.BLUETOOTH)))
+        l.runQuick(Quick.Of(Control.WIFI))
+        assertEquals("wifi:false", actions.calls.last())
+        assertFalse(l.isOn(Quick.Of(Control.WIFI)))
+        // Switched behind vivac's back: the shade shows it when it opens.
+        actions.bluetoothLit = false
+        l.openAvisos()
+        assertFalse(l.isOn(Quick.Of(Control.BLUETOOTH)))
+        // A long press is for choosing a network or a device: Android's page.
+        l.moreQuick(Quick.Of(Control.BLUETOOTH))
+        assertEquals("page:BLUETOOTH", actions.calls.last())
+        actions.radiosWork = false
+        l.runQuick(Quick.Of(Control.BLUETOOTH))
+        assertEquals("page:BLUETOOTH", actions.calls.last())
+        assertFalse(l.isOn(Quick.Of(Control.BLUETOOTH)))
+    }
+
+    @Test
     fun `each quick switch does its job, a page, the torch, quiet, rotation, Android's shade, vivac's settings, an app`() {
         actions.dotsOn = true
         val notices = FakeNotices()
@@ -1547,5 +1572,81 @@ class LauncherTest {
         assertFalse(launcher().pcLinkEnabled)
         l.setPcLinkEnabled(true)
         assertTrue(launcher().pcLinkEnabled)
+    }
+
+    @Test
+    fun `the switch leaves its state in the flag file first, and the line says goodbye only when it goes off`() {
+        val calls = mutableListOf<String>()
+        val l = Launcher(source, store, actions, widgets, linkFlag = { calls += "flag:$it" }, onFarewell = { calls += "bye" })
+        assertEquals("the first start leaves the state too", listOf("flag:true"), calls)
+        l.setPcLinkEnabled(false)
+        assertEquals(listOf("flag:true", "flag:false", "bye"), calls)
+        l.setPcLinkEnabled(true)
+        assertEquals(listOf("flag:true", "flag:false", "bye", "flag:true"), calls)
+        calls.clear()
+        Launcher(source, store, actions, widgets, linkFlag = { calls += "flag:$it" })
+        assertEquals("a restart leaves what was chosen", listOf("flag:true"), calls)
+        store.values[Launcher.KEY_PC_LINK] = "0"
+        Launcher(source, store, actions, widgets, linkFlag = { calls += "flag:$it" })
+        assertEquals(listOf("flag:true", "flag:false"), calls)
+    }
+
+    @Test
+    fun `a switch file that cannot be written is said out loud, and the line still says goodbye`() {
+        val calls = mutableListOf<String>()
+        val l = Launcher(source, store, actions, widgets, linkFlag = { if (!it) throw java.io.IOException("read-only") }, onFarewell = { calls += "bye" })
+        l.setPcLinkEnabled(false)
+        assertEquals(listOf("bye"), calls)
+        assertFalse(l.pcLinkEnabled)
+        assertEquals(1, actions.calls.count { it.startsWith("say:") })
+    }
+
+    @Test
+    fun `Tailscale over mobile data is off until the user allows it, and the choice is kept`() {
+        val l = launcher()
+        assertFalse(l.tsOnCell)
+        l.setTsOnCell(true)
+        assertTrue(l.tsOnCell)
+        assertTrue(launcher().tsOnCell)
+        l.setTsOnCell(false)
+        assertFalse(launcher().tsOnCell)
+    }
+
+    @Test
+    fun `the newest build offered from the computer is kept across restarts`() {
+        val l = launcher()
+        assertEquals(0L, l.updateTried)
+        l.setUpdateTried(1234567L)
+        assertEquals(1234567L, launcher().updateTried)
+    }
+
+    @Test
+    fun `the native page is shown only while the computer answers, Back comes home, and it goes with the computer or the switch`() {
+        val l = launcher()
+        l.showPage(Launcher.NATIVE_PAGE)
+        assertEquals("no computer: the camp stays", 0, l.page)
+        l.pcAvailable(true)
+        l.showPage(Launcher.NATIVE_PAGE)
+        assertEquals(Launcher.NATIVE_PAGE, l.page)
+        assertTrue(l.canGoBack)
+        assertTrue(l.back())
+        assertEquals(0, l.page)
+        l.showPage(Launcher.NATIVE_PAGE)
+        l.onHomePressed()
+        assertEquals(0, l.page)
+        l.showPage(Launcher.NATIVE_PAGE)
+        l.pcAvailable(false)
+        assertEquals("the computer went away: a valid page", 0, l.page)
+        l.pcAvailable(true)
+        l.showPage(Launcher.NATIVE_PAGE)
+        l.setPcLinkEnabled(false)
+        assertEquals("the switch off: the camp", 0, l.page)
+        l.showPage(Launcher.NATIVE_PAGE)
+        assertEquals("and nothing brings it back", 0, l.page)
+        l.showPage(-1)
+        assertEquals(0, l.page)
+        l.showPage(1)
+        l.pcAvailable(false)
+        assertEquals("a ladera is not touched when the computer goes", 1, l.page)
     }
 }

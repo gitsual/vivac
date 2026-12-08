@@ -49,18 +49,33 @@ class PcUpdate(
     private val say: (String) -> Unit,
     private val io: CoroutineDispatcher = Dispatchers.IO,
     private val version: suspend () -> Fetch = { Fetch.Failed },
+    /** The newest build ever offered to the user, kept across restarts: a declined confirmation is not asked again. */
+    tried: Long = own,
+    /** Keeps [tried] where a restart finds it. */
+    private val onTried: (Long) -> Unit = {},
+    /** Whether a whole APK may be downloaded now: on the cable or Wi-Fi, not on mobile data alone. */
+    private val unmetered: () -> Boolean = { true },
 ) {
     var busy by mutableStateOf(false)
         private set
 
-    /** The last build [check] went for: a refused install is not tried again until the computer has a newer one. */
-    private var tried = own
+    companion object { const val CELL_WARNING = "Usando datos móviles: la descarga puede gastar datos" }
+
+    /** The last build offered: a refused or declined install is not offered again until the computer has a newer one. */
+    private var tried = maxOf(own, tried)
+
+    private fun note(code: Long) {
+        if (code <= tried) return
+        tried = code
+        onTried(code)
+    }
 
     /** Silent unless there is something newer: no answer, no build or the same build say nothing. */
     suspend fun check() {
         val newest = (version() as? Fetch.Version)?.versionCode ?: return
         if (newest <= tried || busy) return
-        tried = newest
+        if (!unmetered()) return // not noted: it is offered again once the phone is back on the cable or Wi-Fi
+        note(newest)
         run()
     }
 
@@ -76,9 +91,11 @@ class PcUpdate(
         if (busy) return
         busy = true
         try {
+            if (!unmetered()) say(CELL_WARNING)
             when (val step = decideUpdate(own, fetch())) {
                 is UpdateStep.Say -> say(step.text)
                 is UpdateStep.Install -> {
+                    note(step.versionCode)
                     say("Instalando la versión ${step.versionCode}…")
                     if (!withContext(io) { installer.install(step.apk) }) say("No se pudo instalar la versión del ordenador")
                 }

@@ -34,7 +34,7 @@ Chain strategy: pending
 
 ## Phase 0: Spikes (no product code)
 - [ ] 0.1 Hyprland throwaway-window spike, PC main. Open a disposable window (e.g. `foot`) on a spare workspace. NEVER act on or focus the active window; record its address first and assert it is unchanged after. Try keyed `hl.dsp.window.close/move` by address. Record the result in `design.md` Open Questions. Pass sets `KEYED=1`; otherwise keep the focus-then-act fallback.
-- [ ] 0.2 Device spikes (GrapheneOS): revoked Network permission gives EACCES on loopback? Is sticky `USB_STATE` readable without a permission? Record the results. Fallback: `BATTERY_PLUGGED_USB`.
+- [x] 0.2 Device spikes (GrapheneOS): revoked Network permission gives EACCES on loopback? Is sticky `USB_STATE` readable without a permission? Record the results. Fallback: `BATTERY_PLUGGED_USB`.
 
 ## Phase 1: S1 PC, link off (`~/m2/hipurbia`, main)
 - [ ] 1.1 RED `linux/tests/cases/test_pc_pad.sh`: `L off` writes the flag; CALLS has no `reverse` or broadcast; a second `L off` does not run `phone-screen off`; the relay answers `NO`; fake `cat on` clears the flag.
@@ -43,24 +43,26 @@ Chain strategy: pending
 - [ ] Verify: `bash linux/tests/run.sh`. Commit: `feat(pad): link-off flag stands down pushers`. PC bridge is Linux only: Win11 N/A.
 
 ## Phase 2: S1 phone, link off (`feat/android-os`)
-- [ ] 2.1 RED/GREEN `pc/Backoff.kt` + test: sequence, 60 s cap, `reset()`.
-- [ ] 2.2 RED/GREEN `pc/LinkPolicy.kt` + test: table over net x usb x opt-in (S8); empty means no dial.
-- [ ] 2.3 RED/GREEN `pc/NetworkWatch.kt` (Robolectric ShadowNetworkCapabilities + sticky intent) and `pc/LinkFlag.kt` (temp dir, atomic, null dir skipped).
-- [ ] 2.4 RED/GREEN `Pad.kt` `L` encoders; `PcLink.kt`: `L on` first after `OK`, `farewell()` sends `L off` (NonCancellable, 500 ms), no dial with empty routes, `PcState.Denied`; `Launcher.setPcLinkEnabled` writes the flag first; `KEY_TS_CELL`.
-- [ ] 2.5 `u?` still works with the switch off (S11).
-- [ ] Verify: `./gradlew testDebugUnitTest koverVerify`. Commit: `feat(launcher): link really off, network-aware backoff`.
+- [x] 2.1 RED/GREEN `pc/Backoff.kt` + test: sequence, 60 s cap, `reset()`.
+- [x] 2.2 RED/GREEN `pc/LinkPolicy.kt` + test: table over net x usb x opt-in (S8); empty means no dial.
+- [x] 2.3 RED/GREEN `pc/NetworkWatch.kt` (Robolectric ShadowNetworkCapabilities + sticky intent) and `pc/LinkFlag.kt` (temp dir, atomic, null dir skipped).
+- [x] 2.4 RED/GREEN `Pad.kt` `L` encoders; `PcLink.kt`: `L on` first after `OK`, `farewell()` sends `L off` (NonCancellable, 500 ms), no dial with empty routes, `PcState.Denied`; `Launcher.setPcLinkEnabled` writes the flag first; `KEY_TS_CELL`.
+- [x] 2.5 `u?` still works with the switch off (S11).
+- [x] Verify: `./gradlew testDebugUnitTest koverVerifyDebug` (plain `koverVerify` also runs the release variant, whose unit tests cannot start: ui-test-manifest is debug-only). Commit: `feat(launcher): link really off, network-aware backoff`.
+
+- [x] 2.6 (added) PcUpdate persists the newest build offered (`Launcher.KEY_UPDATE_TRIED`); the automatic check runs on (re)connect and then every 30 min; the manual button always works.
 
 ## Phase 3: S2 pager
-- [ ] 3.1 RED `PagerPagesTest`: all 8 flag combos, S1-S3 ids, old -1 cases stay.
-- [ ] 3.2 GREEN `core/PagerPages.kt`, `Launcher.kt` (`NATIVE_PAGE=-3`, `showPage`, `back()`), `LauncherApp.kt` wiring.
-- [ ] 3.3 RED/GREEN `pc/ScreenDemand.kt` (30 s linger) + `ScreenSession.kt` gating; test S5.
-- [ ] 3.4 `SettingsScreen.kt`: new copy + "Tailscale con datos moviles" toggle; string assertion (S7).
-- [ ] Verify: `./gradlew testDebugUnitTest koverVerify`. Commit: `feat(launcher): native page slot and lazy VNC`.
+- [x] 3.1 RED `PagerPagesTest`: all 8 flag combos, S1-S3 ids, old -1 cases stay.
+- [x] 3.2 GREEN `core/PagerPages.kt`, `Launcher.kt` (`NATIVE_PAGE=-3`, `showPage`, `back()`), `LauncherApp.kt` wiring.
+- [x] 3.3 RED/GREEN `pc/ScreenDemand.kt` (30 s linger) + `ScreenSession.kt` gating; test S5.
+- [x] 3.4 `SettingsScreen.kt`: new copy + "Tailscale con datos moviles" toggle; string assertion (S7).
+- [x] Verify: `./gradlew testDebugUnitTest koverVerifyDebug`. Commit: `feat(launcher): native page slot and lazy VNC`. NOTE: pager order is now [pad][native][screen][camp] per the approved design (ids unchanged: pad -1, screen -2, native -3).
 
 ## Phase 4: S3a duplex reader
-- [ ] 4.1 RED `PcLinkTest` with a scripted `FakeConn`: an unsolicited `n` between pongs keeps the link; `u?` with APK bytes; `i` frame completes `pendingImages`; unknown lines ignored.
-- [ ] 4.2 GREEN `PcLink.kt`: reader and writer in a `coroutineScope`, `lastIn` > 3x keep-alive throws; `Pad.inbound()` classifier.
-- [ ] Verify: `./gradlew testDebugUnitTest koverVerify`. Commit: `refactor(launcher): duplex PcLink reader`. Lands before any `n` line.
+- [x] 4.1 RED `PcLinkTest` with a scripted `FakeConn`: an unsolicited `n` between pongs keeps the link; `u?` with APK bytes; `i` frame completes `pendingImages`; unknown lines ignored.
+- [x] 4.2 GREEN `PcLink.kt`: reader and writer in a `coroutineScope`, `lastIn` > 3x keep-alive throws; `Pad.inbound()` classifier.
+- [x] Verify: `./gradlew testDebugUnitTest koverVerifyDebug`. Commit: `refactor(launcher): duplex PcLink reader`. Lands before any `n` line.
 
 ## Phase 5: S3b PC native feed (main)
 - [ ] 5.1 RED `test_hypr_ipc.sh`: `closewindow`/`movetoworkspacesilent` are gated in Lua and bad addresses give rc 2. GREEN `linux/lib/hypr-ipc.sh`.
@@ -70,9 +72,9 @@ Chain strategy: pending
 - [ ] Verify: `bash linux/tests/run.sh`. Commit: `feat(pad): native workspaces feed and window actions`.
 
 ## Phase 6: S3c phone native page
-- [ ] 6.1 RED/GREEN `NativeModel.kt` (snap/ws/meta, bad JSON ignored, result equals a fresh snapshot) and `NativeSession.kt` (visible and Online gives `n on`/`n off`, re-sent after reconnect).
-- [ ] 6.2 RED/GREEN `NativePage.kt` (Robolectric: 10 rows, tap sends `a f`, long-press menu, image dialog, hidden window focuses first, then `i?`).
-- [ ] 6.3 Wire `LauncherApp.kt` and swipe isolation.
+- [x] 6.1 RED/GREEN `NativeModel.kt` (snap/ws/meta, bad JSON ignored, result equals a fresh snapshot) and `NativeSession.kt` (visible and Online gives `n on`/`n off`, re-sent after reconnect).
+- [x] 6.2 RED/GREEN `NativePage.kt` (Robolectric: 10 rows, tap sends `a f`, long-press menu, image dialog, hidden window focuses first, then `i?`).
+- [x] 6.3 Wire `LauncherApp.kt` and swipe isolation.
 - [ ] Verify: `./gradlew testDebugUnitTest koverVerify && bash android/tests/run.sh && bash android/scripts/check.sh`. Commit: `feat(launcher): native 11-20 workspaces page`.
 
 ## Phase 7: On-device (release APK)

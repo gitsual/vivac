@@ -10,6 +10,8 @@
     <uses-permission android:name="android.permission.PACKAGE_USAGE_STATS" tools:ignore="ProtectedPermissions" />
     <!-- Seeing (not using) the network: the camp shows Wi-Fi and Tailscale like a status bar. Granted on install. -->
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+    <!-- Whether Wi-Fi is on, for its quick switch. -->
+    <uses-permission android:name="android.permission.ACCESS_WIFI_STATE" />
     <!-- The computer's touchpad: a TCP line to it, over adb reverse (127.0.0.1) or Tailscale. -->
     <uses-permission android:name="android.permission.INTERNET" />
     <!-- Voice notes for the computer: asked only when you first hold the microphone button. -->
@@ -20,6 +22,8 @@
     <uses-permission android:name="android.permission.REQUEST_DELETE_PACKAGES" />
     <!-- "Actualizar desde el ordenador": vivac installs the computer's newer build over itself. -->
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
+    <!-- With it (a normal permission), Android 12+ installs vivac's own updates without asking each time. -->
+    <uses-permission android:name="android.permission.UPDATE_PACKAGES_WITHOUT_USER_ACTION" />
 
     <!-- Optional, asked only when you turn on contact or calendar search in vivac's settings. -->
     <uses-permission android:name="android.permission.READ_CONTACTS" />
@@ -48,6 +52,15 @@
         android:label="@string/app_name"
         android:supportsRtl="true"
         android:theme="@style/Theme.Vivac">
+        <!-- Shizuku hands vivac its binder through this; the shell then switches Wi-Fi and Bluetooth. -->
+        <provider
+            android:name="rikka.shizuku.ShizukuProvider"
+            android:authorities="${applicationId}.shizuku"
+            android:enabled="true"
+            android:exported="true"
+            android:multiprocess="false"
+            android:permission="android.permission.INTERACT_ACROSS_USERS_FULL" />
+
 
         <activity
             android:name=".MainActivity"
