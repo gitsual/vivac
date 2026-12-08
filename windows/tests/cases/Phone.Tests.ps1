@@ -222,6 +222,46 @@ try {
         Assert-True (-not $r.Ok) 'a failed ring said ok'
         Assert-Equal 'KDE Connect could not reach P' $r.Message
     }
+    Case 'an action started in the background returns at once and is collected when it ends' {
+        Reset-Calls
+        $env:FAKE_SLEEP = '3'
+        try {
+            $clock = [Diagnostics.Stopwatch]::StartNew()
+            $job = Start-VivacPhoneAction ring 'a1b2c3d4e5f60718_29' 'P'
+            Assert-True ($clock.ElapsedMilliseconds -lt 2500) "the caller waited $($clock.ElapsedMilliseconds) ms for a hanging kdeconnect-cli"
+            Assert-True (-not (Test-VivacPhoneActionDone $job)) 'the action was done before the CLI returned'
+            $deadline = (Get-Date).AddSeconds(40)
+            while (-not (Test-VivacPhoneActionDone $job) -and (Get-Date) -lt $deadline) { Start-Sleep -Milliseconds 200 }
+            Assert-True (Test-VivacPhoneActionDone $job) 'the action never finished'
+            $r = Receive-VivacPhoneAction $job
+            Assert-True $r.Ok "the background ring failed: $($r.Message)"
+            Assert-Equal 'P is ringing' $r.Message
+            Assert-Equal '--device a1b2c3d4e5f60718_29 --ring' @(Read-Lines $env:FAKE_CALLS)[-1]
+        } finally { Remove-Item Env:FAKE_SLEEP -ErrorAction SilentlyContinue }
+    }
+    Case 'a refused background action says why, like the synchronous one' {
+        $job = Start-VivacPhoneAction ring '../x' 'P'
+        $deadline = (Get-Date).AddSeconds(40)
+        while (-not (Test-VivacPhoneActionDone $job) -and (Get-Date) -lt $deadline) { Start-Sleep -Milliseconds 200 }
+        $r = Receive-VivacPhoneAction $job
+        Assert-True (-not $r.Ok) 'a bad device was accepted'
+        Assert-Equal (T 'phone.none') $r.Message
+    }
+    Case 'the panel stays free and shuts its tiles while an action runs' {
+        $env:FAKE_SLEEP = '3'
+        try {
+            $w = Show-Phone -NoShow
+            $e = New-Object Windows.Input.MouseButtonEventArgs ([Windows.Input.Mouse]::PrimaryDevice), 0, ([Windows.Input.MouseButton]::Left)
+            $e.RoutedEvent = [Windows.UIElement]::MouseLeftButtonUpEvent
+            $clock = [Diagnostics.Stopwatch]::StartNew()
+            $w.FindName('B0').RaiseEvent($e)
+            Assert-True ($clock.ElapsedMilliseconds -lt 2500) "the click blocked the window for $($clock.ElapsedMilliseconds) ms"
+            Assert-True $w.Tag.Busy 'the panel does not know an action is running'
+            Assert-Equal 'Visible' $w.FindName('Outcome').Visibility.ToString()
+            Assert-Equal (T 'phone.working') $w.FindName('Outcome').Text
+            $w.Close()
+        } finally { Remove-Item Env:FAKE_SLEEP -ErrorAction SilentlyContinue }
+    }
     Case 'the panel: tiles with number keys, an outcome line, the subtitle with the name' {
         $w = Show-Phone -NoShow
         Assert-Equal $name $w.FindName('Subtitle').Text

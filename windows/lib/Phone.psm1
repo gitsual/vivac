@@ -187,4 +187,29 @@ function Invoke-VivacPhoneAction([string]$Action, [string]$Device, [string]$Name
     & $result $false (T 'phone.failed' @($Name))
 }
 
+# The same action, off the caller's thread: a panel must not freeze for the
+# time a hanging kdeconnect-cli takes to be killed. Start returns at once with
+# a job; a timer asks Test-VivacPhoneActionDone and, when it is, takes the
+# result with Receive-VivacPhoneAction (the same Ok and Message).
+function Start-VivacPhoneAction([string]$Action, [string]$Device, [string]$Name = '', [string]$File = '', [string]$Url = '') {
+    $worker = [PowerShell]::Create()
+    [void]$worker.AddScript({ param($module, $action, $device, $name, $file, $url)
+        Import-Module $module -Force
+        Invoke-VivacPhoneAction $action $device $name $file $url
+    }).AddArgument((Join-Path $PSScriptRoot 'Phone.psm1')).AddArgument($Action).AddArgument($Device).AddArgument($Name).AddArgument($File).AddArgument($Url)
+    [pscustomobject]@{ Worker = $worker; Pending = $worker.BeginInvoke(); Name = $(if ($Name) { $Name } else { $Device }) }
+}
+
+function Test-VivacPhoneActionDone($Job) { [bool]$Job.Pending.IsCompleted }
+
+function Receive-VivacPhoneAction($Job) {
+    try {
+        $results = @($Job.Worker.EndInvoke($Job.Pending) | Where-Object { $_ -and $_.PSObject.Properties['Ok'] })
+        if ($Job.Worker.HadErrors -or -not $results.Count) { throw 'no result' }
+        $results[-1]
+    } catch {
+        [pscustomobject]@{ Ok = $false; Message = (T 'phone.failed' @($Job.Name)) }
+    } finally { $Job.Worker.Dispose() }
+}
+
 Export-ModuleMember -Function *

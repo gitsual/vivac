@@ -48,24 +48,44 @@ function Show-Phone([switch]$NoShow, [hashtable]$Registry) {
     $window = New-VivacWindow (Get-KitWindowXamlV2 $t 'vivac - phone' 560 (Get-KitPanelXamlV2 $t ([string][char]0xE8EA) (T 'phone.title') $body $hints))
     $window.FindName('Subtitle').Text = Get-VivacPhoneSubtitle $installed $phones
     $outcome = $window.FindName('Outcome')
-    $state = @{ Index = 0 }
+    $state = @{ Index = 0; Busy = $false }
+    $window.Tag = $state
 
     $paint = {
         for ($i = 0; $i -lt $tiles.Count; $i++) {
             $b = $window.FindName("B$i")
             if ($i -eq $state.Index) { $b.BorderBrush = "#$($t.focusRing)"; $b.Background = "#$($t.surfaceAlt)" }
             else { $b.BorderBrush = 'Transparent'; $b.Background = "#$($t.surface)" }
-            $b.Opacity = $(if ($tiles[$i].Enabled) { 1.0 } else { 0.38 })
+            $b.Opacity = $(if ($tiles[$i].Enabled -and -not $state.Busy) { 1.0 } else { 0.38 })
         }
-    }
+    }.GetNewClosure()
     $say = {
         param($r)
         $outcome.Text = [string]$r.Message
         $outcome.Foreground = "#$(if ($r.Ok) { $t.successText } else { $t.alertText })"
         $outcome.Visibility = $(if ($r.Message) { 'Visible' } else { 'Collapsed' })
-    }
+    }.GetNewClosure()
+    # The action runs in the background; the tiles stay shut and the outcome
+    # line says so until it ends, and then it says how it went.
+    $start = {
+        param($action, $id, $name, $file, $url, [bool]$closeOnOk)
+        $state.Busy = $true; & $paint
+        & $say ([pscustomobject]@{ Ok = $true; Message = (T 'phone.working') })
+        $job = Start-VivacPhoneAction $action $id $name $file $url
+        $timer = New-Object Windows.Threading.DispatcherTimer
+        $timer.Interval = [TimeSpan]::FromMilliseconds(150)
+        $timer.Add_Tick({
+            if (-not (Test-VivacPhoneActionDone $job)) { return }
+            $timer.Stop()
+            $r = Receive-VivacPhoneAction $job
+            $state.Busy = $false; & $paint
+            if ($closeOnOk -and $r.Ok) { $window.Close() } else { & $say $r }
+        }.GetNewClosure())
+        $timer.Start()
+    }.GetNewClosure()
     $run = {
         param($i)
+        if ($state.Busy) { return }
         $tile = $tiles[$i]
         if (-not $tile.Enabled) {
             if ($tile.Key -eq 'send-url') { & $say ([pscustomobject]@{ Ok = $false; Message = (T 'phone.no_link') }) }
@@ -75,21 +95,23 @@ function Show-Phone([switch]$NoShow, [hashtable]$Registry) {
         $id = ''; $name = ''
         if ($phone) { $id = [string]$phone.id; $name = [string]$phone.name }
         switch ($tile.Key) {
-            'manage' { $r = Invoke-VivacPhoneAction manage $id $name; if ($r.Ok) { $window.Close() } else { & $say $r } }
+            'manage' { & $start manage $id $name '' '' $true }
             'send-file' {
                 # The dialog takes the focus; the panel must stay under it.
                 $window.Resources['vivac.keep'] = $true
+                $file = ''
                 try {
                     Add-Type -AssemblyName System.Windows.Forms
                     $dialog = New-Object Windows.Forms.OpenFileDialog
                     $dialog.Title = T 'phone.pick_file'
-                    if ($dialog.ShowDialog() -eq [Windows.Forms.DialogResult]::OK) { & $say (Invoke-VivacPhoneAction send-file $id $name -File $dialog.FileName) }
+                    if ($dialog.ShowDialog() -eq [Windows.Forms.DialogResult]::OK) { $file = $dialog.FileName }
                 } finally { $window.Resources.Remove('vivac.keep'); [void]$window.Activate() }
+                if ($file) { & $start send-file $id $name $file '' $false }
             }
-            'send-url' { & $say (Invoke-VivacPhoneAction send-url $id $name -Url (Get-VivacClipboardText).Trim()) }
-            default { & $say (Invoke-VivacPhoneAction $tile.Key $id $name) }
+            'send-url' { & $start send-url $id $name '' (Get-VivacClipboardText).Trim() $false }
+            default { & $start $tile.Key $id $name '' '' $false }
         }
-    }
+    }.GetNewClosure()
 
     for ($i = 0; $i -lt $tiles.Count; $i++) {
         $idx = $i

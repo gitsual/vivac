@@ -22,6 +22,7 @@ param([Parameter(Position = 0)][string]$Accion = 'ver')
 [Console]::OutputEncoding = New-Object System.Text.UTF8Encoding $false
 Add-Content -LiteralPath $env:FAKE_SES_CALLS -Value $Accion -Encoding UTF8
 if ($env:FAKE_SES_FAIL -and $Accion -eq 'guardar') { exit 1 }
+if ($env:FAKE_SES_SLEEP -and $Accion -ne 'ver') { Start-Sleep -Seconds ([int]$env:FAKE_SES_SLEEP) }
 if ($Accion -eq 'ver') {
     'Foto del 2026-11-13T10:20:30'
     '  [1] Terminal: Claude work + Hermes abc'
@@ -92,6 +93,14 @@ if ($Accion -eq 'ver') {
         Assert-True $w.FindName('SaveButton').IsEnabled 'save is off'
         $w.Close()
     }
+    Case 'a slow save or restore never holds the caller: the restore is only started, not waited on' {
+        $env:FAKE_SES_SLEEP = '4'
+        try {
+            $clock = [Diagnostics.Stopwatch]::StartNew()
+            Assert-True (Start-VivacSessionsRestore) 'restore did not start'
+            Assert-True ($clock.ElapsedMilliseconds -lt 2500) "starting the restore waited $($clock.ElapsedMilliseconds) ms"
+        } finally { Remove-Item Env:FAKE_SES_SLEEP -ErrorAction SilentlyContinue }
+    }
     Case 'without the owner''s script the panel says so and offers nothing' {
         $env:VIVAC_SESIONES = Join-Path $dir 'gone.ps1'
         $w = Show-Sessions -NoShow
@@ -103,7 +112,7 @@ if ($Accion -eq 'ver') {
     }
 }
 finally {
-    Remove-Item Env:VIVAC_SESIONES, Env:FAKE_SES_CALLS, Env:FAKE_SES_FAIL -ErrorAction SilentlyContinue
+    Remove-Item Env:VIVAC_SESIONES, Env:FAKE_SES_SLEEP, Env:FAKE_SES_CALLS, Env:FAKE_SES_FAIL -ErrorAction SilentlyContinue
     Remove-TempProfile $dir
 }
 Complete-Cases
