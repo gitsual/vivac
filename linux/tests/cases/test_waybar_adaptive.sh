@@ -34,7 +34,7 @@ modules() {
 import json, sys
 config = json.load(open(sys.argv[1]))
 placed = config["modules-left"] + config["modules-center"] + config["modules-right"]
-# A group places its own modules (the system gauges fold into group/system).
+# A group places its own modules (the ten workspace buttons).
 i = 0
 while i < len(placed):
     if placed[i].startswith("group/") and placed[i] in config:
@@ -60,21 +60,31 @@ expect() {
 	return 0
 }
 
-expect vm-virtio 'network#wired cpu memory disk pulseaudio custom/phone custom/power custom/weather hyprland/window' 'battery backlight bluetooth custom/gpu temperature'
-expect laptop-intel 'network#wireless network#wired battery backlight bluetooth temperature' 'custom/gpu'
-expect laptop-amd-hybrid 'battery backlight custom/gpu temperature' 'bluetooth'
-expect desktop-nvidia 'network#wired custom/gpu temperature' 'network#wireless battery backlight bluetooth'
-expect headless-unknown 'network#wired custom/power' 'network#wireless battery backlight bluetooth custom/gpu temperature'
+gauges='group/system cpu memory disk temperature custom/gpu'
+expect vm-virtio 'network#wired custom/system pulseaudio custom/phone custom/power custom/weather hyprland/window' "battery backlight bluetooth $gauges"
+expect laptop-intel 'network#wireless network#wired battery backlight bluetooth custom/system' "$gauges"
+expect laptop-amd-hybrid 'battery backlight custom/system' "bluetooth $gauges"
+expect desktop-nvidia 'network#wired custom/system' "network#wireless battery backlight bluetooth $gauges"
+expect headless-unknown 'network#wired custom/power' "network#wireless battery backlight bluetooth $gauges"
 
-# The temperature module reads the sensor the facts found, never a hardcoded
-# hwmon index: probe order differs between machines, and a config that names
-# hwmon2 on this one shows the wrong chip — or nothing — on the next.
-for archetype in desktop-nvidia laptop-intel laptop-amd-hybrid; do
-	declared="$(python -c 'import json,sys; print(json.load(open(sys.argv[1]))["temperature"]["hwmon-path"])' \
-		"$sandbox/$archetype/.config/waybar/config")"
-	expected="$(sed -nE 's/^cpu_temp_path=(.*)$/\1/p' "$repo_root/tests/golden/$archetype/hardware-facts")"
-	[[ "$declared" == "$expected" ]] ||
-		fail "$archetype: temperature reads $declared, the facts say $expected"
+# The system reading is one pill that opens its panel, like every other one:
+# a click never unfolds it into separate gauges, so no drawer is left on the
+# bar and none of the gauges it used to fold is defined.
+system_pill='
+import json, sys
+config = json.load(open(sys.argv[1]))
+assert not any("drawer" in v for v in config.values() if isinstance(v, dict)), "a drawer is left on the bar"
+for gauge in sys.argv[2].split():
+    assert gauge not in config, gauge + " is still defined"
+system = config["custom/system"]
+assert system["on-click"].endswith("vivac-panel system"), system
+assert "on-click-right" not in system, system
+hover = config.get("cffi/hover", {})
+assert not {"cpu", "memory", "disk", "temperature", "custom-gpu"} & set(hover), hover
+'
+for archetype in vm-virtio desktop-nvidia laptop-amd-hybrid; do
+	python -c "$system_pill" "$sandbox/$archetype/.config/waybar/config" "$gauges" ||
+		fail "$archetype: the system pill unfolds or does not open its panel"
 done
 
 # Exactly one weather definition survives the guards. Both surviving would be

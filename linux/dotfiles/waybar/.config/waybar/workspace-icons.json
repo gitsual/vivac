@@ -1,5 +1,6 @@
 {
-  "_comment": "Glyph per window class for the Waybar workspace strip. Lookup order per window: initialClass, then class, each first as an exact key under classes and then by the longest matching key under prefixes; then a substring of the title under titles; then default. Glyphs are Nerd Font code points.",
+  "_comment": "Glyph per window class for the Waybar workspace strip. Lookup order per window: initialClass, then class, each first as an exact key under classes and then by the longest matching key under prefixes; then a substring of the title under titles; then default. A window whose initialClass or class, lower-cased, is listed under hidden is left off the strip altogether. Glyphs are Nerd Font code points.",
+  "hidden": ["org.qbittorrent.qbittorrent", "qbittorrent"],
   "default": "󰣆",
   "classes": {
     "kitty": "",

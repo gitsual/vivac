@@ -8,7 +8,8 @@
 #
 # Every one of the ten workspaces is a button carrying its number; an
 # occupied one adds one glyph per window, an empty one shows the number
-# alone. The active workspace is bold and underlined, an urgent one bold
+# alone. A window the catalogue lists under "hidden" (a background app such
+# as a torrent client) counts for nothing here: no glyph, no tooltip line. The active workspace is bold and underlined, an urgent one bold
 # and italic, so the two never rely on colour alone. Nothing a window
 # controls (class, title) reaches the markup: glyphs come from the catalogue
 # and titles go to the tooltip HTML-escaped.
@@ -49,10 +50,13 @@ jq -c --slurpfile catalogue "$icons" --arg only "$only" '
 		else ([ $cat.titles | to_entries[] | .key as $k | select($title | contains($k)) ] | .[0].value) end;
 	def icon_for($w):
 		lookup($w.initialClass) // lookup($w.class) // by_title($w.title) // $cat.default;
+	def hidden($w):
+		[ $w.initialClass, $w.class | select(type == "string") | ascii_downcase ]
+		| any(. as $c | ($cat.hidden // []) | index($c) != null);
 	. as $state
 	| def button($n):
 		([ $state.workspaces[]? | select(.id == $n) ] | .[0]) as $w
-		| ($w.windows // []) as $windows
+		| [ ($w.windows // [])[] | select(hidden(.) | not) ] as $windows
 		| (($n | tostring) + (if ($windows | length) > 0 then " " + ([ $windows[] | icon_for(.) ] | join(" ")) else "" end)) as $label
 		| if $n == $state.active then { markup: ("<span weight=\"bold\" underline=\"single\">" + $label + "</span>"), class: "active" }
 		  elif ($w.urgent // false) then { markup: ("<span weight=\"bold\" style=\"italic\">" + $label + "</span>"), class: "urgent" }
@@ -65,7 +69,8 @@ jq -c --slurpfile catalogue "$icons" --arg only "$only" '
 	[ range(1; 11) as $n | button($n).markup ] as $buttons
 	| {
 		text: ($buttons | join("  ")),
-		tooltip: ([ $state.workspaces[]? | select(.id >= 1 and .id <= 10) | select((.windows | length) > 0)
+		tooltip: ([ $state.workspaces[]? | select(.id >= 1 and .id <= 10)
+			| .windows |= map(select(hidden(.) | not)) | select((.windows | length) > 0)
 			| (.id | tostring) + ": " + ([ .windows[] | (.title // "") | @html ] | join(", ")) ] | join("\n")),
 		class: (if ([ $state.workspaces[]? | select(.urgent // false) ] | length) > 0 then "ws urgent" else "ws" end)
 	  }

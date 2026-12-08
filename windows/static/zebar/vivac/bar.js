@@ -8,6 +8,7 @@
 import * as zebar from './zebar-client.js';
 import { config } from './config.js';
 import { createHoverIntent, opensPanel, panelFor, isHostPanel, verbOf } from './hover.js';
+import { stripWindows } from './strip-rule.js';
 
 const icons = await fetch('./workspace-icons.json').then((r) => r.json());
 
@@ -77,6 +78,7 @@ function windowsOf(container) {
 // All ten by number, as in the source: an occupied one is followed by a glyph
 // per window, the focused one is underlined, the empty ones recede. Windows
 // can be minimized, which Hyprland has no notion of: those come last and dim.
+// A window the catalogue hides (strip-rule.js) is not on the strip at all.
 // With the Windows taskbar gone the bar is the only way back to one, so each
 // glyph is a button (a minimized window is restored to the state it left,
 // then focused) and minimized windows take the five places first, the rest
@@ -89,7 +91,7 @@ function drawWorkspaces(wm) {
   let html = '';
   for (let n = 1; n <= 10; n++) {
     const ws = byName.get(String(n));
-    const wins = ws ? windowsOf(ws) : [];
+    const wins = ws ? stripWindows(windowsOf(ws), icons.hidden) : [];
     const minimized = wins.filter(isMin).slice(0, MAX_GLYPHS);
     const shown = [...wins.filter((w) => !isMin(w)).slice(0, MAX_GLYPHS - minimized.length), ...minimized];
     const cls = ['ws-item'];

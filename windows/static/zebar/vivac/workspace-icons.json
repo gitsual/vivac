@@ -1,5 +1,6 @@
 {
-  "_comment": "Glyph per window for the workspace strip, keyed by lower-case process name. Lookup order per window: processes (exact), then the longest matching key under prefixes, then a substring of the title under titles, then default. Glyphs are Nerd Font code points.",
+  "_comment": "Glyph per window for the workspace strip, keyed by lower-case process name. Lookup order per window: processes (exact), then the longest matching key under prefixes, then a substring of the title under titles, then default. A window whose process is listed under hidden is left off the strip altogether. Glyphs are Nerd Font code points.",
+  "hidden": ["qbittorrent"],
   "default": "",
   "processes": {
     "windowsterminal": "",

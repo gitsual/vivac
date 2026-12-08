@@ -15,7 +15,7 @@
 #   Get-NetButtonXaml / Set-NetButtonText   a PanelKit button with a label that can change
 #   Get-NetSwitchXaml $t $name          an on/off switch
 #   Get-NetStatXaml $t $icon $label $value   a datum cell of the connection grid
-#   Get-NetSignalMap / Get-NetSignalMapXaml $t $nets $label   the half dial of networks by signal
+#   Get-NetSignalMap / Get-NetSignalMapXaml $t $nets $label   the half dial of networks by signal (-Big: enlarged)
 #
 # Everything returns XAML text, parsed once by the caller.
 
@@ -148,12 +148,16 @@ function Get-NetNameKey([string]$Name) {
 # Where each dot goes: 25 px from the machine at full signal, 100 px at none,
 # the twelve strongest only, the connected one first. Nets carry Ssid, Signal
 # and Connected.
-function Get-NetSignalMap($Nets, [int]$W = 396, [int]$H = 88) {
+function Get-NetSignalMap($Nets, [int]$W = 396, [int]$H = 88, [switch]$Big) {
+    # Enlarged, to work from it: the same dial 1.9 times the size (a network
+    # keeps its bearing) with room for more of them. Linux uses these numbers.
+    $scale = 1.0; $limit = 12
+    if ($Big) { $scale = 1.9; $limit = 30; $H = 206 }
     $cx = $W / 2.0; $cy = $H - 4.0
     $low = 12 * [Math]::PI / 180
-    $sorted = @($Nets | Sort-Object @{ Expression = { [bool]$_.Connected }; Descending = $true }, @{ Expression = { [int]$_.Signal }; Descending = $true }, Ssid | Select-Object -First 12)
+    $sorted = @($Nets | Sort-Object @{ Expression = { [bool]$_.Connected }; Descending = $true }, @{ Expression = { [int]$_.Signal }; Descending = $true }, Ssid | Select-Object -First $limit)
     $dots = foreach ($n in $sorted) {
-        $r = 100 - 0.75 * [Math]::Max(0, [Math]::Min(100, [int]$n.Signal))
+        $r = $scale * (100 - 0.75 * [Math]::Max(0, [Math]::Min(100, [int]$n.Signal)))
         $high = [Math]::Asin([Math]::Min(1.0, ($cy - 8) / $r))
         $key = [uint64](Get-NetNameKey ([string]$n.Ssid))
         $angle = $low + ((($key -shr 1) % 1000) / 999.0) * ($high - $low)
@@ -161,13 +165,46 @@ function Get-NetSignalMap($Nets, [int]$W = 396, [int]$H = 88) {
         [pscustomobject]@{ Ssid = [string]$n.Ssid; Signal = [int]$n.Signal; InUse = [bool]$n.Connected
             X = [Math]::Round($cx + $side * $r * [Math]::Cos($angle), 1); Y = [Math]::Round($cy - $r * [Math]::Sin($angle), 1) }
     }
-    [pscustomobject]@{ W = $W; H = $H; Cx = $cx; Cy = $cy; Rings = @(40, 70, 100); Dots = @($dots) }
+    [pscustomobject]@{ W = $W; H = $H; Cx = $cx; Cy = $cy; Big = [bool]$Big
+        Rings = @(40, 70, 100 | ForEach-Object { [int][Math]::Round($_ * $scale) }); Dots = @($dots) }
+}
+
+# Where the names of the enlarged map go: the strongest networks, the one in
+# use first. Neighbours crowd near the centre at full signal, so a name is
+# written only where it sits on no other name or dot: right of its dot, else
+# left of it, else nowhere (the tooltip still says). The network in use is
+# always named and the others make way for it. $CharWidth is the width the
+# drawing gives one character of the name.
+function Get-NetSignalMapNames($Map, [double]$CharWidth = 6, [int]$Limit = 10) {
+    $taken = New-Object System.Collections.ArrayList
+    foreach ($o in $Map.Dots) { [void]$taken.Add(@(($o.X - 7), ($o.Y - 7), ($o.X + 7), ($o.Y + 7))) }
+    $spots = New-Object System.Collections.ArrayList
+    foreach ($d in $Map.Dots) {
+        if ($spots.Count -ge $Limit) { break }
+        $text = [string]$d.Ssid
+        if ($text.Length -gt 18) { $text = $text.Substring(0, 17) + [char]0x2026 }
+        $width = $CharWidth * $text.Length
+        foreach ($x in ($d.X + 11), ($d.X - 11 - $width)) {
+            $box = @(($x - 2), ($d.Y - 9), ($x + $width + 2), ($d.Y + 5))
+            if ($box[0] -lt 4 -or $box[2] -gt $Map.W - 4 -or $box[1] -lt 2) { continue }
+            $clash = $false
+            if (-not $d.InUse) {
+                foreach ($k in $taken) { if ($box[0] -lt $k[2] -and $k[0] -lt $box[2] -and $box[1] -lt $k[3] -and $k[1] -lt $box[3]) { $clash = $true; break } }
+            }
+            if ($clash) { continue }
+            [void]$taken.Add($box)
+            [void]$spots.Add([pscustomobject]@{ Dot = $d; Text = $text; X = $x; Y = $d.Y + 3.5 })
+            break
+        }
+    }
+    $spots.ToArray()
 }
 
 # The map as XAML: three rings, a line to the connected network, the dots
-# (each names its network when the pointer rests on it) and the machine.
-function Get-NetSignalMapXaml($t, $Nets, [string]$Label, [string]$Extra = '') {
-    $m = Get-NetSignalMap $Nets
+# (each names its network when the pointer rests on it, and carries it as its
+# Tag for a press) and the machine. Enlarged, the strongest are named too.
+function Get-NetSignalMapXaml($t, $Nets, [string]$Label, [string]$Extra = '', [switch]$Big) {
+    $m = Get-NetSignalMap $Nets -Big:$Big
     $inv = [Globalization.CultureInfo]::InvariantCulture
     $num = { param($v) ([double]$v).ToString('0.#', $inv) }
     $name = [Security.SecurityElement]::Escape($Label)
@@ -184,13 +221,22 @@ function Get-NetSignalMapXaml($t, $Nets, [string]$Label, [string]$Extra = '') {
         $d = $m.Dots[$i]
         $size = 6; $fill = "BF$($t.textSecondary)"
         if ($d.InUse) { $size = 9; $fill = $t.accent }
+        if ($Big) { $size = $size * 1.5 }
         $tip = [Security.SecurityElement]::Escape("$($d.Ssid) - $($d.Signal) %")
-        $x += "<Ellipse Width=`"$size`" Height=`"$size`" Canvas.Left=`"$(& $num ($d.X - $size / 2.0))`" Canvas.Top=`"$(& $num ($d.Y - $size / 2.0))`" Fill=`"#$fill`" ToolTip=`"$tip`"/>"
+        $tag = [Security.SecurityElement]::Escape([string]$d.Ssid)
+        $x += "<Ellipse Tag=`"$tag`" Width=`"$(& $num $size)`" Height=`"$(& $num $size)`" Canvas.Left=`"$(& $num ($d.X - $size / 2.0))`" Canvas.Top=`"$(& $num ($d.Y - $size / 2.0))`" Fill=`"#$fill`" ToolTip=`"$tip`"/>"
     }
     $x += "<Ellipse Width=`"7`" Height=`"7`" Canvas.Left=`"$(& $num ($m.Cx - 3.5))`" Canvas.Top=`"$(& $num ($m.Cy - 3.5))`" Fill=`"#$($t.text)`"/>"
-    "<Border Height=`"$($m.H)`" CornerRadius=`"10`" Background=`"#$($t.surface)`" ClipToBounds=`"True`" ToolTip=`"$name`" AutomationProperties.Name=`"$name`" $Extra>" +
+    if ($Big) {
+        # Consolas at 10 px is 5.5 px a character: the width the names are placed by.
+        foreach ($s in Get-NetSignalMapNames $m 5.5) {
+            $color = if ($s.Dot.InUse) { $t.text } else { $t.textSecondary }
+            $x += "<TextBlock Text=`"$([Security.SecurityElement]::Escape($s.Text))`" FontFamily=`"Consolas`" FontSize=`"10`" Foreground=`"#$color`" IsHitTestVisible=`"False`" Canvas.Left=`"$(& $num $s.X)`" Canvas.Top=`"$(& $num ($s.Y - 9.5))`"/>"
+        }
+    }
+    "<Border Height=`"$($m.H)`" CornerRadius=`"10`" Background=`"#$($t.surface)`" ClipToBounds=`"True`" Cursor=`"Hand`" ToolTip=`"$name`" AutomationProperties.Name=`"$name`" $Extra>" +
         "<Canvas Width=`"$($m.W)`" Height=`"$($m.H)`" HorizontalAlignment=`"Center`" ClipToBounds=`"True`">$x</Canvas></Border>"
 }
 
 Export-ModuleMember -Function Initialize-NetIcons, Get-NetIconXaml, Get-NetTileXaml, Get-NetBarCount, Get-NetBarsXaml,
-    Get-NetButtonXaml, Set-NetButtonText, Get-NetSwitchXaml, Get-NetStatXaml, Get-NetNameKey, Get-NetSignalMap, Get-NetSignalMapXaml
+    Get-NetButtonXaml, Set-NetButtonText, Get-NetSwitchXaml, Get-NetStatXaml, Get-NetNameKey, Get-NetSignalMap, Get-NetSignalMapNames, Get-NetSignalMapXaml

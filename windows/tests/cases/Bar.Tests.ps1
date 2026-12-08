@@ -137,4 +137,37 @@ Case 'the bar may hide and show itself for a game, and nothing else of vivac-bar
     Assert-True (Test-Path -LiteralPath (Join-Path $root 'bin\vivac-bar.ps1')) 'bin\vivac-bar.ps1 is missing'
 }
 
+# A background app (a torrent client, say) is no reason to light a workspace:
+# what the catalogue lists under "hidden" gets no glyph and is not counted, so
+# a workspace holding nothing else reads empty.
+Case 'a window the catalogue hides is left off the workspace strip' {
+    $root = Get-RepoRoot
+    $zebar = Join-Path $root 'static\zebar\vivac'
+    $icons = [IO.File]::ReadAllText((Join-Path $zebar 'workspace-icons.json')) | ConvertFrom-Json
+    Assert-True (@($icons.hidden) -ccontains 'qbittorrent') 'the catalogue does not hide qbittorrent'
+    foreach ($name in @($icons.hidden)) { Assert-True ($name -ceq $name.ToLowerInvariant()) "hidden process $name is not lower-case" }
+    $bar = [IO.File]::ReadAllText((Join-Path $zebar 'bar.js'))
+    Assert-True ($bar -match "from './strip-rule\.js'") 'bar.js does not use the strip rule'
+    Assert-True ($bar -match 'stripWindows\(windowsOf\(ws\), icons\.hidden\)') 'the strip is drawn from windows the rule has not filtered'
+    if (-not $hasNode) { Write-Host '  (node not installed: skipped)'; return }
+    $f = Join-Path ([IO.Path]::GetTempPath()) ('vivac-strip-' + [guid]::NewGuid().ToString('N').Substring(0, 8) + '.mjs')
+    [IO.File]::WriteAllText($f, @"
+import { stripWindows } from '$(([Uri]$zebar).AbsoluteUri)/strip-rule.js';
+const wins = [{ id: 'a', processName: 'qBittorrent' }, { id: 'b', processName: 'firefox' }, { id: 'c' }];
+console.log(JSON.stringify({
+  kept: stripWindows(wins, ['qbittorrent']).map((w) => w.id),
+  alone: stripWindows([wins[0]], ['qbittorrent']).length,
+  noList: stripWindows(wins, undefined).length,
+}));
+"@)
+    try {
+        $out = & node $f 2>&1
+        Assert-True ($LASTEXITCODE -eq 0) "node failed: $($out -join ' ')"
+        $r = $out | ConvertFrom-Json
+        Assert-True (($r.kept -join ',') -eq 'b,c') "kept $($r.kept -join ','), expected b,c"
+        Assert-True ($r.alone -eq 0) 'a hidden window alone still counts'
+        Assert-True ($r.noList -eq 3) 'a catalogue without a hidden list hid something'
+    } finally { Remove-Item -LiteralPath $f -Force -ErrorAction SilentlyContinue }
+}
+
 Complete-Cases

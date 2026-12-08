@@ -475,14 +475,26 @@ def waybar(args: list[str] | None = None) -> int:
 
 def _css(p: dict[str, str]) -> str:
     return f"""
-.vivac .net-card {{ background: {p['surface']}; border-radius: 12px; padding: 14px; }}
-.vivac .net-ssid {{ font-size: 17px; font-weight: 700; color: {p['text']}; }}
-.vivac .net-cell {{ background: {p['surfaceAlt']}; border-radius: 10px; padding: 8px 10px; }}
-.vivac .net-cell-k {{ font-size: 11px; color: {p['muted']}; }}
-.vivac .net-cell-v {{ font-size: 13px; font-weight: 700; color: {p['text']}; }}
-.vivac button.net-tab {{ min-height: 32px; border-radius: 9px; border: none; box-shadow: none;
-  background: {p['surface']}; color: {p['textSecondary']}; }}
-.vivac button.net-tab.sel {{ background: {p['actionFill']}; color: {p['actionText']}; font-weight: 700; }}
+.vivac .panel {{ border-radius: 12px; padding: 12px; box-shadow: inset 0 -3px {p['accent']}; }}
+.vivac .title {{ font-size: 13px; }}
+.vivac .subtitle {{ font-size: 11px; }}
+.vivac .head-glyph {{ font-size: 16px; min-width: 24px; min-height: 24px; }}
+.vivac .net-card {{ background: {p['surface']}; border-radius: 10px; padding: 12px; }}
+.vivac .net-card.cur {{ box-shadow: inset 0 -2px {p['accent']}; }}
+.vivac .net-ssid {{ font-size: 13px; font-weight: 700; color: {p['text']}; }}
+.vivac .net-sec {{ font-size: 11px; color: {p['textSecondary']}; }}
+.vivac .net-state {{ font-size: 11px; color: {p['success']}; border: 1px solid {p['success']};
+  border-radius: 6px; padding: 1px 8px; }}
+.vivac .net-cell {{ background: none; padding: 0; }}
+.vivac .net-cell-k {{ font-size: 11px; color: {p['textSecondary']}; }}
+.vivac .net-cell-v {{ font-size: 13px; color: {p['text']}; }}
+.vivac .net-tabs {{ background: {p['surface']}; border-radius: 10px; padding: 2px; }}
+.vivac button.net-tab {{ min-height: 20px; padding: 0 8px; border-radius: 8px; border: none; box-shadow: none;
+  background: transparent; color: {p['textSecondary']}; font-size: 13px; }}
+.vivac button.net-tab.sel {{ background: {p['surfaceAlt']}; color: {p['text']};
+  box-shadow: inset 0 -2px {p['accent']}; }}
+.vivac button.action {{ min-height: 28px; padding: 0 12px; border-radius: 8px; font-size: 13px; }}
+.vivac button.action.danger {{ background: transparent; border: 1px solid {p['alert']}; color: {p['alert']}; }}
 .vivac .net-pw {{ background: {p['surface']}; border-radius: 12px; padding: 10px; }}
 .vivac switch:checked {{ background: {p['actionFill']}; }}
 .vivac switch:checked slider {{ background: {p['actionText']}; }}
@@ -510,7 +522,7 @@ def main(*args: str) -> int:
     Gtk, GLib = k.Gtk, k.GLib
     panel = k.Panel("network", GLYPH_WIFI, T("net.title"), "",
                     hints=[("Tab", T("net.key.move")), ("Enter", T("net.key.connect")),
-                           ("F5", T("net.key.scan")), ("Esc", T("net.key.close"))], width=440)
+                           ("F5", T("net.key.scan")), ("Esc", T("net.key.close"))], width=420)
     provider = Gtk.CssProvider()
     provider.load_from_string(_css(panel.p))
     Gtk.StyleContext.add_provider_for_display(k.Gdk.Display.get_default(), provider,
@@ -553,7 +565,8 @@ def main(*args: str) -> int:
         return c
 
     def tabs(devs):
-        row = Gtk.Box(spacing=6, homogeneous=True)
+        row = Gtk.Box(spacing=0, homogeneous=True)
+        row.add_css_class("net-tabs")
         eth = [x for x in devs if x.kind == "ethernet"]
         for key, label in (("wifi", T("net.tab.wifi")), ("eth", T("net.tab.eth"))):
             b = Gtk.Button(label=label)
@@ -573,35 +586,40 @@ def main(*args: str) -> int:
         card.add_css_class("net-card")
         carrying = next((x for x in wifis if x.up and (not d or x.name == next(
             (a.dev for a in d.adapters if a.label == d.primary), x.name))), next((x for x in wifis if x.up), None))
-        head = Gtk.Box(spacing=10)
-        col = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, hexpand=True)
-        ssid = Gtk.Label(label=(carrying.connection if carrying else (T("net.disconnected") if on else T("net.radio_off"))),
-                         xalign=0, ellipsize=3)
-        ssid.add_css_class("net-ssid")
-        col.append(ssid)
-        if carrying:
-            sub = Gtk.Label(label=f"{GLYPH_CHECK} {T('net.connected')} · {carrying.name}", xalign=0)
-            sub.add_css_class("subtitle")
-            col.append(sub)
-        head.append(col)
-        sw = Gtk.Switch(active=on, valign=Gtk.Align.CENTER)
-        sw.connect("state-set", lambda _s, v: (bg(lambda: set_radio(v)), False)[1])
-        head.append(sw)
-        card.append(head)
+        # The compact card of the design: name, security and state on a line,
+        # the figures on another, the three actions under them. The radio's
+        # switch lives in the panel's header.
+        st["quiet"] = True
+        st["sw"].set_active(on)
+        st["quiet"] = False
         nets = networks(carrying.name) if carrying else []
         cur = next((n for n in nets if n.in_use), None)
+        head = Gtk.Box(spacing=8)
+        ssid = Gtk.Label(label=(carrying.connection if carrying else (T("net.disconnected") if on else T("net.radio_off"))),
+                         xalign=0, ellipsize=3, hexpand=True)
+        ssid.add_css_class("net-ssid")
+        head.append(ssid)
+        if carrying:
+            card.add_css_class("cur")
+            if cur and cur.security != "None":
+                sec = Gtk.Label(label=cur.security)
+                sec.add_css_class("net-sec")
+                head.append(sec)
+            state = Gtk.Label(label=f"\u25cf {T('net.state.connected')}", valign=Gtk.Align.CENTER)
+            state.add_css_class("net-state")
+            head.append(state)
+        card.append(head)
         if carrying and cur:
             ghz = f"{float(cur.freq.split()[0]) / 1000:g} GHz" if cur.freq[:1].isdigit() else cur.freq
-            for pair in ((cell(T("net.signal"), f"{cur.signal} %"), cell(T("net.band"), f"{ghz} \u00b7 {T('net.channel')} {cur.channel}")),
-                         (cell(T("net.ip"), _ip(carrying.name) or "\u2013"), cell(T("net.device"), carrying.name))):
-                grid = Gtk.Box(spacing=8, homogeneous=True)
-                for c in pair:
-                    grid.append(c)
-                card.append(grid)
-            acts = Gtk.Box(spacing=8, homogeneous=True)
-            acts.append(btn(T("net.disconnect"), lambda: bg(lambda: disconnect(carrying.name)), "primary"))
-            acts.append(btn(T("net.forget"), lambda: bg(lambda: forget(carrying.connection)), "danger"))
+            grid = Gtk.Grid(column_spacing=12, column_homogeneous=True)
+            grid.attach(cell(T("net.signal"), f"{cur.signal} %"), 0, 0, 1, 1)
+            grid.attach(cell(T("net.band"), ghz), 1, 0, 1, 1)
+            grid.attach(cell(T("net.ip"), _ip(carrying.name) or "\u2013"), 2, 0, 2, 1)
+            card.append(grid)
+            acts = Gtk.Box(spacing=12, homogeneous=True)
+            acts.append(btn(T("net.disconnect"), lambda: bg(lambda: disconnect(carrying.name))))
             acts.append(btn(T("net.settings"), lambda: subprocess.Popen(["nm-connection-editor"])))
+            acts.append(btn(T("net.forget"), lambda: bg(lambda: forget(carrying.connection)), "danger"))
             card.append(acts)
         body.append(card)
         if d:
@@ -838,6 +856,10 @@ def main(*args: str) -> int:
         root = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
         root.set_margin_top(12)
         st["root"] = root
+        sw = Gtk.Switch(valign=Gtk.Align.CENTER)
+        sw.connect("state-set", lambda _s, v: (None if st.get("quiet") else bg(lambda: set_radio(v)), False)[1])
+        st["sw"] = sw
+        panel.header_end.append(sw)
         first.join(5)
         scan()
         fill(True)

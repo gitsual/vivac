@@ -139,6 +139,65 @@ Case 'the signal map keeps the twelve strongest and draws one dot each, plus the
     Assert-True ((Get-NetSignalMapXaml $t @([pscustomobject]@{ Ssid = 'a & <b>'; Signal = 50; Connected = $true }) 'x') -match 'a &amp; &lt;b&gt;') 'names escaped'
 }
 
+# The map enlarged, to work from it: the same dial 1.9 times the size, as on
+# Linux, more networks on it, each dot naming its network to a press, and
+# the names written only where they sit on nothing else.
+Case 'the enlarged signal map is the same dial scaled, where Linux puts it' {
+    $nets = @([pscustomobject]@{ Ssid = 'Open'; Signal = 30; Connected = $false },
+        [pscustomobject]@{ Ssid = 'casa'; Signal = 80; Connected = $true },
+        [pscustomobject]@{ Ssid = 'Library'; Signal = 56; Connected = $false })
+    $m = Get-NetSignalMap $nets -Big
+    Assert-Equal '396 206' "$($m.W) $($m.H)"
+    Assert-Equal '76 133 190' ($m.Rings -join ' ')
+    $r = @($m.Dots | ForEach-Object { [Math]::Round([Math]::Sqrt([Math]::Pow($_.X - $m.Cx, 2) + [Math]::Pow($_.Y - $m.Cy, 2)) * 2) / 2 })
+    Assert-Equal '76 110 147.5' (($r | ForEach-Object { $_.ToString([Globalization.CultureInfo]::InvariantCulture) }) -join ' ')
+    foreach ($d in $m.Dots) { Assert-True ($d.X -ge 8 -and $d.X -le $m.W - 8 -and $d.Y -ge 6 -and $d.Y -lt $m.Cy) "inside: $($d.Ssid)" }
+    $many = @(1..60 | ForEach-Object { [pscustomobject]@{ Ssid = "n$_"; Signal = 50; Connected = $false } })
+    Assert-Equal 30 (Get-NetSignalMap $many -Big).Dots.Count
+    Assert-Equal 12 (Get-NetSignalMap $many).Dots.Count
+}
+Case 'names on the enlarged map sit on no other name or dot, and the network in use is always named' {
+    $crowd = @(0..19 | ForEach-Object { [pscustomobject]@{ Ssid = ('net-{0:00}' -f $_); Signal = 100 - ($_ % 3); Connected = ($_ -eq 0) } })
+    $m = Get-NetSignalMap $crowd -Big
+    $spots = @(Get-NetSignalMapNames $m)
+    Assert-True ($spots.Count -ge 1 -and $spots.Count -le 10) "names: $($spots.Count)"
+    Assert-True $spots[0].Dot.InUse 'the network in use is named first'
+    $boxes = @($spots | Where-Object { -not $_.Dot.InUse } | ForEach-Object { , @($_.X, ($_.Y - 9), ($_.X + 6 * $_.Text.Length), ($_.Y + 3)) })
+    $solid = $boxes + @($m.Dots | ForEach-Object { , @(($_.X - 6), ($_.Y - 6), ($_.X + 6), ($_.Y + 6)) })
+    for ($i = 0; $i -lt $boxes.Count; $i++) {
+        $a = $boxes[$i]
+        Assert-True ($a[0] -ge 4 -and $a[2] -le $m.W - 4) 'a name leaves the map'
+        for ($j = 0; $j -lt $solid.Count; $j++) {
+            if ($j -eq $i) { continue }
+            $b = $solid[$j]
+            Assert-True (-not ($a[0] -lt $b[2] -and $b[0] -lt $a[2] -and $a[1] -lt $b[3] -and $b[1] -lt $a[3])) "name $i sits on $j"
+        }
+    }
+    $long = Get-NetSignalMap @([pscustomobject]@{ Ssid = 'a-very-long-network-name-indeed'; Signal = 50; Connected = $false }) -Big
+    Assert-Equal ('a-very-long-netwo' + [char]0x2026) @(Get-NetSignalMapNames $long)[0].Text
+}
+Case 'the enlarged map is drawn with names, every dot says which network it is, and the panel acts on a press' {
+    $t = Get-PanelTokens (Get-Palette)
+    $nets = @([pscustomobject]@{ Ssid = 'casa'; Signal = 80; Connected = $true }, [pscustomobject]@{ Ssid = 'a & <b>'; Signal = 40; Connected = $false })
+    $small = Get-NetSignalMapXaml $t $nets 'x'
+    $big = Get-NetSignalMapXaml $t $nets 'x' -Big
+    Assert-True ($small -match 'Height="88"' -and $big -match 'Height="206"') 'the two sizes'
+    Assert-True ($small -notmatch '<TextBlock' -and ([regex]::Matches($big, '<TextBlock ')).Count -eq 2) 'names only on the enlarged one'
+    foreach ($x in $small, $big) {
+        Assert-True ($x -match 'Tag="casa"' -and $x -match 'Tag="a &amp; &lt;b&gt;"') 'a dot does not say its network'
+        Assert-True ($x -match 'Cursor="Hand"') 'the map does not look pressable'
+        Assert-True ($x -notmatch '\d,\d+"') 'no decimal commas, whatever the system language'
+        Assert-True ((ConvertTo-PanelElement $x) -is [Windows.FrameworkElement]) 'it parses'
+    }
+    $src = [IO.File]::ReadAllText((Join-Path (Get-RepoRoot) 'lib\Network.psm1'))
+    Assert-True ($src -match '\$f\.SignalMap\.Add_PreviewMouseLeftButtonUp') 'the panel does not listen to a press on the map'
+    Assert-True ($src -match 'Get-NetSignalMapXaml \$t \$inRange .* -Big:\$st\.MapBig') 'the panel never draws the enlarged map'
+    foreach ($lang in 'en', 'es') {
+        $conf = [IO.File]::ReadAllText((Join-Path (Get-RepoRoot) "i18n\$lang.conf"))
+        foreach ($key in 'net.map.grow', 'net.map.fold') { Assert-True ($conf -match "(?m)^$([regex]::Escape($key))=.+") "$lang lacks $key" }
+    }
+}
+
 $dir = New-TempProfile
 try {
     foreach ($name in Get-VivacCatalogue) {

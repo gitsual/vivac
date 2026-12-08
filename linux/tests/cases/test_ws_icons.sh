@@ -91,4 +91,21 @@ WS_FIXTURE="$later" PATH="$fixture/bin:$PATH" WS_CACHE="$later/cache.json" WS_NO
 # shellcheck disable=SC2001
 [[ "$(render "$later/cache.json" | jq -r .text | sed 's/<[^>]*>//g')" == *"4 $(glyph Spotify)"* ]] || fail 'post-launch class change not reflected'
 
-printf 'workspace icons: catalogue valid, replay debounced, golden render, precedence, post-launch change\n'
+# --- hidden: a window the catalogue hides is not on the strip at all ------------------------------------------
+# A background app (a torrent client, say) is no reason to light a workspace:
+# no glyph, no tooltip line, and a workspace holding nothing else reads empty.
+jq -e '(.hidden | type == "array" and length > 0) and all(.hidden[]; type == "string" and length > 0 and . == ascii_downcase)' \
+	"$waybar/workspace-icons.json" >/dev/null || fail 'catalogue: hidden must be a list of lower-case classes'
+quiet='{"address": "0xqb", "class": "org.qbittorrent.qBittorrent", "initialClass": "org.qbittorrent.qBittorrent", "title": "qBittorrent v5.1"}'
+jq --argjson q "$quiet" '.workspaces = ([.workspaces[] | select(.id != 9) | if .id == 2 then .windows += [$q] else . end]
+	+ [{id: 9, name: "9", windows: [$q], urgent: false}])' "$sandbox/cache.json" >"$sandbox/hidden.json"
+jq -e '.text == "9" and .class == "empty" and .tooltip == ""' <<<"$(render_n "$sandbox/hidden.json" 9)" >/dev/null ||
+	fail 'a workspace holding only a hidden window is not an empty number'
+[[ "$(render_n "$sandbox/hidden.json" 2)" == "$(button 2)" ]] || fail 'a hidden window changed the button of the workspace it shares'
+[[ "$(render "$sandbox/hidden.json")" == "$out" ]] || fail 'a hidden window changed the strip'
+loud="${quiet//org.qbittorrent.qBittorrent/org.example.Loud}"
+jq --argjson q "$loud" '.workspaces = ([.workspaces[] | select(.id != 9)] + [{id: 9, name: "9", windows: [$q], urgent: false}])' \
+	"$sandbox/cache.json" >"$sandbox/loud.json"
+jq -e '.class == "occupied"' <<<"$(render_n "$sandbox/loud.json" 9)" >/dev/null || fail 'a window the catalogue does not hide went missing'
+
+printf 'workspace icons: catalogue valid, replay debounced, golden render, precedence, post-launch change, hidden\n'

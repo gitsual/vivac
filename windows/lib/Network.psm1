@@ -325,7 +325,7 @@ function Show-Network([switch]$NoShow, [hashtable]$Registry, [ValidateSet('wifi'
     & $softForget
 
     $st = @{ State = $null; Task = $null; Scan = $null; Tab = $Tab; Ticks = 0; Next = 0; Pending = $null; AskNet = $null
-        ForgetArmed = $false; Updating = $false; Busy = $false; Sel = ''; Armed = ''; NetList = @(); History = (New-Object System.Collections.ArrayList) }
+        ForgetArmed = $false; Updating = $false; Busy = $false; Sel = ''; Armed = ''; NetList = @(); MapBig = $false; History = (New-Object System.Collections.ArrayList) }
 
     # A tab's content: its icon and name (Ethernet adds the speed of the cable
     # in use), in the active tab's text colour or the quiet one.
@@ -517,7 +517,9 @@ function Show-Network([switch]$NoShow, [hashtable]$Registry, [ValidateSet('wifi'
         $inRange = @()
         if ($hasIf -and $s.RadioOn) { $inRange = @($s.Networks) }
         if ($inRange.Count) {
-            $f.SignalMap.Content = & $inline (Get-NetSignalMapXaml $t $inRange (T 'net.map' @([string][Math]::Min(12, $inRange.Count))))
+            $shown = [Math]::Min($(if ($st.MapBig) { 30 } else { 12 }), $inRange.Count)
+            $hint = if ($st.MapBig) { T 'net.map.fold' } else { T 'net.map.grow' }
+            $f.SignalMap.Content = & $inline (Get-NetSignalMapXaml $t $inRange "$(T 'net.map' @([string]$shown)) - $hint" -Big:$st.MapBig)
             $f.SignalMap.Visibility = 'Visible'
         } else {
             $f.SignalMap.Content = $null
@@ -755,6 +757,27 @@ function Show-Network([switch]$NoShow, [hashtable]$Registry, [ValidateSet('wifi'
         }
         $null
     }
+
+    # The map is a control too: a press enlarges it, and on the enlarged one a
+    # press on a dot does what a click on its row does, anywhere else folds it
+    # back. The list stays the keyboard's way to the same networks.
+    $f.SignalMap.Add_PreviewMouseLeftButtonUp({
+            param($s, $e)
+            $net = $null
+            $dot = $e.OriginalSource
+            if ($st.MapBig -and $st.State -and $dot -is [Windows.Shapes.Ellipse] -and $dot.Tag) {
+                $net = @($st.State.Networks | Where-Object { $_.Ssid -eq [string]$dot.Tag })[0]
+            }
+            if ($net) {
+                $st.Armed = ''
+                $st.Sel = $net.Ssid
+                & $connect $net
+                & $renderNets
+            } else {
+                $st.MapBig = -not $st.MapBig
+                & $render
+            }
+        })
 
     # A click on a network joins it; a right click on a known one forgets it,
     # after a second right click.
