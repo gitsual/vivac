@@ -1551,6 +1551,16 @@ class LauncherTest {
     }
 
     @Test
+    fun `a switch file that cannot be written is said out loud, and the line still says goodbye`() {
+        val calls = mutableListOf<String>()
+        val l = Launcher(source, store, actions, widgets, linkFlag = { if (!it) throw java.io.IOException("read-only") }, onFarewell = { calls += "bye" })
+        l.setPcLinkEnabled(false)
+        assertEquals(listOf("bye"), calls)
+        assertFalse(l.pcLinkEnabled)
+        assertEquals(1, actions.calls.count { it.startsWith("say:") })
+    }
+
+    @Test
     fun `Tailscale over mobile data is off until the user allows it, and the choice is kept`() {
         val l = launcher()
         assertFalse(l.tsOnCell)

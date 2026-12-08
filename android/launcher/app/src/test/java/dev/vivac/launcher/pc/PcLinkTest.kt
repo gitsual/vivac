@@ -8,6 +8,7 @@ import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.io.IOException
@@ -16,7 +17,7 @@ import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.TimeUnit
 
 /** A computer's end of one connection: what it was told, and what it answers. */
-class FakeConn(vararg answers: String, private val failWrites: Boolean = false) : Conn {
+open class FakeConn(vararg answers: String, private val failWrites: Boolean = false) : Conn {
     val written = CopyOnWriteArrayList<String>()
     private val replies = LinkedBlockingQueue(answers.toList())
     @Volatile var closed = false
@@ -230,6 +231,92 @@ class PcLinkTest {
         val l = link { usb }
         running(l) { l.state.first { it is PcState.Online }; l.farewell() }
         assertTrue(usb.closed)
+    }
+
+    /** A connection whose file download never moves: it stays blocked until the socket is closed, as a real one does. */
+    private class StalledDownload : FakeConn("OK arch") {
+        private val gate = java.util.concurrent.CountDownLatch(1)
+        @Volatile var inRead = false
+        override fun readBytes(n: Int): ByteArray {
+            inRead = true
+            gate.await()
+            throw IOException("Socket closed")
+        }
+        override fun close() { super.close(); gate.countDown() }
+        fun release() = gate.countDown()
+    }
+
+    @Test
+    fun `switching the link off in the middle of a download cuts it at once and still says L off`() {
+        val conn = StalledDownload()
+        conn.onUpdate = listOf("u 99 1000")
+        val l = link { conn }
+        runBlocking {
+            val job = launch(Dispatchers.Default) { l.run() }
+            try {
+                withTimeout(5000) { l.state.first { it is PcState.Online } }
+                val update = launch(Dispatchers.Default) { l.fetchUpdate() }
+                withTimeout(2000) { while (!conn.inRead) kotlinx.coroutines.delay(5) }
+                l.farewell()
+                withTimeout(1000) { job.cancelAndJoin() }
+                update.cancel()
+            } finally {
+                conn.release()
+            }
+        }
+        assertTrue(conn.closed)
+        assertEquals("L off", conn.written.last())
+    }
+
+    @Test
+    fun `every successful open is a new connection epoch, even when the state looks the same`() {
+        val first = FakeConn("OK arch", failWrites = true)
+        val second = FakeConn("OK arch")
+        val conns = ArrayDeque(listOf(first, second))
+        val l = link { conns.removeFirstOrNull() }
+        runBlocking {
+            val job = launch(Dispatchers.Default) { l.run() }
+            try {
+                withTimeout(5000) { l.epoch.first { it == 2 } }
+                assertEquals(PcState.Online(Route.USB, "arch"), withTimeout(5000) { l.state.first { it is PcState.Online } })
+            } finally { job.cancelAndJoin() }
+        }
+    }
+
+    @Test
+    fun `after a real reconnect the workspaces page asks for its feed again on the new line`() {
+        val first = FakeConn("OK arch")
+        val second = FakeConn("OK arch")
+        val conns = ArrayDeque(listOf<FakeConn>(first, second))
+        val l = link { conns.removeFirstOrNull() }
+        val session = NativeSession { l.send(it) }
+        session.setVisible(true)
+        runBlocking {
+            val job = launch(Dispatchers.Default) { l.run() }
+            val follow = launch(Dispatchers.Default) { session.follow(l) }
+            try {
+                withTimeout(5000) { while ("n on" !in first.written) kotlinx.coroutines.delay(5) }
+                first.push("i bad") // the first line breaks; the second opens straight away
+                withTimeout(5000) { while ("n on" !in second.written) kotlinx.coroutines.delay(5) }
+            } finally { follow.cancelAndJoin(); job.cancelAndJoin() }
+        }
+    }
+
+    @Test
+    fun `a build is bulk-downloadable on the cable, or on Wi-Fi, never on mobile data alone`() {
+        val cell = FakeNetwork(NetSnapshot(cell = true))
+        val ts = FakeConn("OK arch")
+        val l = link(net = cell, tsOnCell = true) { ts }
+        running(l) {
+            l.state.first { it is PcState.Online }
+            assertFalse(l.unmetered())
+            cell.change(NetSnapshot(wifi = true))
+            assertTrue(l.unmetered())
+        }
+        val usb = FakeConn("OK arch")
+        val u = link(net = FixedNetwork(NetSnapshot(usb = true, cell = true))) { usb }
+        running(u) { u.state.first { it is PcState.Online }; assertTrue(u.unmetered()) }
+        assertFalse("not online, nothing to download from", link { null }.unmetered())
     }
 
     @Test

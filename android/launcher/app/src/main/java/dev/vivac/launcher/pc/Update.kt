@@ -53,9 +53,13 @@ class PcUpdate(
     tried: Long = own,
     /** Keeps [tried] where a restart finds it. */
     private val onTried: (Long) -> Unit = {},
+    /** Whether a whole APK may be downloaded now: on the cable or Wi-Fi, not on mobile data alone. */
+    private val unmetered: () -> Boolean = { true },
 ) {
     var busy by mutableStateOf(false)
         private set
+
+    companion object { const val CELL_WARNING = "Usando datos móviles: la descarga puede gastar datos" }
 
     /** The last build offered: a refused or declined install is not offered again until the computer has a newer one. */
     private var tried = maxOf(own, tried)
@@ -70,6 +74,7 @@ class PcUpdate(
     suspend fun check() {
         val newest = (version() as? Fetch.Version)?.versionCode ?: return
         if (newest <= tried || busy) return
+        if (!unmetered()) return // not noted: it is offered again once the phone is back on the cable or Wi-Fi
         note(newest)
         run()
     }
@@ -86,6 +91,7 @@ class PcUpdate(
         if (busy) return
         busy = true
         try {
+            if (!unmetered()) say(CELL_WARNING)
             when (val step = decideUpdate(own, fetch())) {
                 is UpdateStep.Say -> say(step.text)
                 is UpdateStep.Install -> {

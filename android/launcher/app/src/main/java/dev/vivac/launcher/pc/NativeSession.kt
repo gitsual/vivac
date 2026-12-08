@@ -1,6 +1,7 @@
 package dev.vivac.launcher.pc
 
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 
@@ -16,10 +17,23 @@ class NativeSession(private val send: (String) -> Unit) {
     private var visible = false
     private var online = false
     private var subscribed = false
+    private var epoch = 0
 
-    fun setVisible(on: Boolean) { visible = on; settle() }
+    @Synchronized fun setVisible(on: Boolean) { visible = on; settle() }
 
-    fun setOnline(on: Boolean) { online = on; settle() }
+    /**
+     * [epoch] says which connection this is: a new one means the computer forgot the subscription, even when the
+     * state never showed an offline moment in between (a fast reconnect), so it is made again.
+     */
+    @Synchronized fun setOnline(on: Boolean, epoch: Int = this.epoch) {
+        if (epoch != this.epoch) { this.epoch = epoch; subscribed = false }
+        online = on
+        settle()
+    }
+
+    /** Follows the link until cancelled: its online state and each new connection. */
+    suspend fun follow(link: PcLink) =
+        combine(link.state, link.epoch) { state, epoch -> (state is PcState.Online) to epoch }.collect { (on, e) -> setOnline(on, e) }
 
     private fun settle() {
         val want = visible && online

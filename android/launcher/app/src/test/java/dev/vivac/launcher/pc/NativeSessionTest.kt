@@ -33,6 +33,15 @@ class NativeSessionTest {
     }
 
     @Test
+    fun `a fast reconnect that the state never showed as offline still subscribes again`() {
+        session.setVisible(true)
+        session.setOnline(true, epoch = 1)
+        session.setOnline(true, epoch = 1)
+        session.setOnline(true, epoch = 2)
+        assertEquals(listOf("n on", "n on"), sent)
+    }
+
+    @Test
     fun `asking for a swap sends the line, and the model only changes when the computer answers`() {
         session.hear("""snap {"set":11,"shown":11,"focus":"","ws":[{"id":11,"windows":[]}]}""")
         session.swap()

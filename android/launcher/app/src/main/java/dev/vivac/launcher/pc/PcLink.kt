@@ -9,6 +9,7 @@ import kotlinx.coroutines.channels.BufferOverflow
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.selects.onTimeout
@@ -77,6 +78,15 @@ class PcLink(
 ) {
     private val live = MutableStateFlow<PcState>(PcState.Offline)
     val state: StateFlow<PcState> = live.asStateFlow()
+    private val connections = MutableStateFlow(0)
+    /**
+     * Counts every successful open. [state] is conflated: a quick reconnect can look like "online the whole time", yet
+     * the computer forgot everything told on the old line, so whoever subscribes keys on this too.
+     */
+    val epoch: StateFlow<Int> = connections.asStateFlow()
+
+    /** Whether a whole APK may be downloaded now: the line is on the cable, or the phone is on Wi-Fi/Ethernet. */
+    fun unmetered(): Boolean = (live.value as? PcState.Online)?.let { it.route == Route.USB || net.current().wifi } ?: false
     /** Everything written to the computer goes through here and is written by the writer alone, so nothing interleaves. */
     private val outbox = Channel<Out>(Channel.UNLIMITED)
 
@@ -168,9 +178,17 @@ class PcLink(
             for (target in LinkPolicy.targets(net.current(), pairing, tsOnCell())) {
                 val conn = dial(target, pairing) ?: continue
                 try {
-                    if (handshake(conn, pairing.token) == null) continue
-                    conn.writeLine(Pad.UPDATE)
-                    return@withContext receiveUpdate(conn) ?: Fetch.Failed
+                    // Cancelled mid-download, the socket is closed at once: a blocked read would not notice otherwise.
+                    return@withContext coroutineScope {
+                        val guard = launch { try { awaitCancellation() } finally { conn.close() } }
+                        try {
+                            if (handshake(conn, pairing.token) == null) return@coroutineScope null
+                            conn.writeLine(Pad.UPDATE)
+                            receiveUpdate(conn) ?: Fetch.Failed
+                        } finally {
+                            guard.cancel()
+                        }
+                    } ?: continue
                 } catch (_: IOException) {
                     return@withContext Fetch.Failed
                 } finally {
@@ -202,6 +220,7 @@ class PcLink(
                     val (conn, online) = found
                     while (outbox.tryReceive().isSuccess) Unit // nothing from an earlier visit
                     backoff.reset()
+                    connections.value += 1
                     live.value = online
                     try {
                         serve(conn, if (online.route == Route.USB) keepAliveMs else netKeepAliveMs)
@@ -269,6 +288,13 @@ class PcLink(
     private suspend fun serve(conn: Conn, keepAliveMs: Long) {
         dropLine = false
         coroutineScope {
+            // However the line ends (cancelled, broken, given up on), this cuts it at once: a read blocked in the middle of
+            // a file would otherwise run on, deaf to cancellation. The switch's goodbye goes out first.
+            launch {
+                try { awaitCancellation() } finally {
+                    withContext(NonCancellable) { if (goodbye) say(conn, Pad.link(false)); conn.close() }
+                }
+            }
             launch { read(conn, maxOf(3 * keepAliveMs, MIN_SILENCE_MS)) }
             launch {
                 while (true) {

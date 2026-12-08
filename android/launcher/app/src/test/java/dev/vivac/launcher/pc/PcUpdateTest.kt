@@ -104,6 +104,28 @@ class PcUpdateTest {
     }
 
     @Test
+    fun `the automatic check never downloads over mobile data and tries again later, the button warns and goes on`() = runBlocking {
+        val said = mutableListOf<String>()
+        val installer = FakeInstaller()
+        var cell = true
+        var fetched = 0
+        val update = PcUpdate(10, { fetched++; Fetch.Apk(12, apk) }, installer, { said += it }, Dispatchers.Default,
+            version = { Fetch.Version(12) }, unmetered = { !cell })
+        update.check()
+        assertEquals("no download on mobile data", 0, fetched)
+        assertTrue(said.isEmpty())
+        cell = false
+        update.check()
+        assertEquals("the same build is offered once it is back on Wi-Fi", 1, fetched)
+        assertEquals(1, installer.installed.size)
+        said.clear()
+        cell = true
+        update.run()
+        assertEquals("the button still asks, with a warning first", 2, fetched)
+        assertEquals(PcUpdate.CELL_WARNING, said.first())
+    }
+
+    @Test
     fun `the automatic look is at most once in half an hour`() {
         assertEquals(30 * 60_000L, dev.vivac.launcher.core.PC_UPDATE_CHECK_MS)
     }

@@ -184,7 +184,12 @@ class Launcher(
     val pcLinkEnabled: Boolean get() = linkOn
     private var linkOn by mutableStateOf(store.get(KEY_PC_LINK) != "0")
 
-    init { linkFlag.write(linkOn) }
+    init { leaveFlag(linkOn) }
+
+    /** The flag file for the computer; when it cannot be written the user hears of it, since the computer may not notice. */
+    private fun leaveFlag(on: Boolean) {
+        try { linkFlag.write(on) } catch (_: java.io.IOException) { actions.say("No se pudo guardar el interruptor: el ordenador puede tardar en enterarse") }
+    }
 
     /** The newest build of vivac the computer offered to install; asked about once, even across restarts. */
     val updateTried: Long get() = store.get(KEY_UPDATE_TRIED)?.toLongOrNull() ?: 0L
@@ -203,7 +208,7 @@ class Launcher(
     /** Switches the whole computer link; off, both of its pages go and the camp shows. */
     fun setPcLinkEnabled(on: Boolean) {
         // The file first: with no network the computer reads it over the cable, and the sockets come after it.
-        linkFlag.write(on)
+        leaveFlag(on)
         if (!on) onFarewell()
         linkOn = on
         store.put(mapOf(KEY_PC_LINK to if (on) "1" else "0"))

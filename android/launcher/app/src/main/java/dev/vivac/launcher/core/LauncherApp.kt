@@ -85,7 +85,7 @@ fun LauncherApp(
     val pcState = pc?.state?.collectAsState()?.value
     val pcOnline = pcState as? dev.vivac.launcher.pc.PcState.Online
     val updateScope = androidx.compose.runtime.rememberCoroutineScope()
-    val pcUpdate = if (pc != null && installer != null) remember(pc, installer, ownVersion) { dev.vivac.launcher.pc.PcUpdate(ownVersion, pc::fetchUpdateOnce, installer, actions::say, version = pc::fetchVersion, tried = launcher.updateTried, onTried = launcher::setUpdateTried) } else null
+    val pcUpdate = if (pc != null && installer != null) remember(pc, installer, ownVersion) { dev.vivac.launcher.pc.PcUpdate(ownVersion, pc::fetchUpdateOnce, installer, actions::say, version = pc::fetchVersion, tried = launcher.updateTried, onTried = launcher::setUpdateTried, unmetered = pc::unmetered) } else null
     val updateFromPc: (() -> Unit)? = pcUpdate?.let { u -> { updateScope.launch { u.run() } } }
     // Always on: while the computer answers (cable, Wi-Fi or Tailscale), a newer build on it installs by itself.
     if (pcUpdate != null) androidx.compose.runtime.LaunchedEffect(pcUpdate, pcOnline != null) { if (pcOnline != null) pcUpdate.watch(PC_UPDATE_CHECK_MS) }
@@ -126,7 +126,8 @@ fun LauncherApp(
     val nativeSession = remember(pc) { pc?.let { link -> dev.vivac.launcher.pc.NativeSession { link.send(it) } } }
     if (pc != null && nativeSession != null) {
         androidx.compose.runtime.LaunchedEffect(nativeSession) { pc.nativeLines.collect { nativeSession.hear(it) } }
-        androidx.compose.runtime.LaunchedEffect(nativeSession, pcOnline != null) { nativeSession.setOnline(pcOnline != null) }
+        // Follows each connection, not only online/offline: a fast reconnect must subscribe again.
+        androidx.compose.runtime.LaunchedEffect(nativeSession) { nativeSession.follow(pc) }
         val nativeInView = started && launcher.page == Launcher.NATIVE_PAGE && launcher.screen == Screen.CAMPAMENTO
         androidx.compose.runtime.LaunchedEffect(nativeSession, nativeInView) { nativeSession.setVisible(nativeInView) }
     }
