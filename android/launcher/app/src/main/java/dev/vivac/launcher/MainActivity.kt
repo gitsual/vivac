@@ -143,6 +143,11 @@ class MainActivity : ComponentActivity() {
         override fun onReceive(context: Context, intent: Intent) = launcher.refresh()
     }
 
+    /** Wi-Fi or Bluetooth switched, by vivac or anything else: the shade's switches follow. */
+    private val radios = object : BroadcastReceiver() {
+        override fun onReceive(context: Context, intent: Intent) = launcher.syncSwitches()
+    }
+
     override fun onStart() {
         super.onStart()
         widgets.startListening()
@@ -160,6 +165,10 @@ class MainActivity : ComponentActivity() {
             addAction(Intent.ACTION_TIMEZONE_CHANGED)
         }
         registerReceiver(clock, times)
+        registerReceiver(radios, IntentFilter().apply {
+            addAction(android.net.wifi.WifiManager.WIFI_STATE_CHANGED_ACTION)
+            addAction(android.bluetooth.BluetoothAdapter.ACTION_STATE_CHANGED)
+        })
         status.start()
         tick()
     }
@@ -167,6 +176,7 @@ class MainActivity : ComponentActivity() {
     override fun onStop() {
         status.stop()
         unregisterReceiver(clock)
+        unregisterReceiver(radios)
         unregisterReceiver(profilesChanged)
         widgets.stopListening()
         super.onStop()

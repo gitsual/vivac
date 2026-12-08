@@ -318,7 +318,7 @@ fun LauncherApp(
                     charging = facts.charging,
                     act = dev.vivac.launcher.avisos.AvisosActions(
                         open = launcher::openAviso, dismiss = launcher::dismissAviso, act = launcher::actAviso,
-                        reply = launcher::replyAviso, run = launcher::runQuick, edit = launcher::toggleQuickEditing,
+                        reply = launcher::replyAviso, run = launcher::runQuick, more = launcher::moreQuick, edit = launcher::toggleQuickEditing,
                         add = launcher::addQuick, remove = launcher::removeQuick, move = launcher::moveQuick, pickApps = launcher::openQuickApps, brightness = launcher::changeBrightness,
                         dismissApp = launcher::dismissApp, noticeSettings = launcher::noticeSettings, close = { launcher.back() },
                     ),

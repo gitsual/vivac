@@ -520,10 +520,14 @@ class Launcher(
 
     /** The torch as the phone has it: read again whenever the shade opens or vivac comes back. */
     var torch by mutableStateOf(actions.torchOn()); private set
+    var wifi by mutableStateOf(actions.wifiOn()); private set
+    var bluetooth by mutableStateOf(actions.bluetoothOn()); private set
 
     /** Reads the switches Android or another app may have changed behind vivac's back. */
     fun syncSwitches() {
         torch = actions.torchOn()
+        wifi = actions.wifiOn()
+        bluetooth = actions.bluetoothOn()
         rotation = actions.autoRotate()
         notices?.quiet()?.let { quiet = it }
     }
@@ -557,6 +561,15 @@ class Launcher(
         }
         when (c) {
             dev.vivac.launcher.avisos.Control.LINTERNA -> toggleTorch()
+            // One tap, as in Android's own shade, when Shizuku lets vivac; else Android's page, as before.
+            dev.vivac.launcher.avisos.Control.WIFI -> {
+                val on = actions.wifiOn()
+                if (actions.setWifi(!on)) wifi = !on else actions.systemPage(SystemPage.WIFI)
+            }
+            dev.vivac.launcher.avisos.Control.BLUETOOTH -> {
+                val on = actions.bluetoothOn()
+                if (actions.setBluetooth(!on)) bluetooth = !on else actions.systemPage(SystemPage.BLUETOOTH)
+            }
             dev.vivac.launcher.avisos.Control.NO_MOLESTAR -> {
                 if (notices?.setQuiet(!quiet) == true) quiet = !quiet else actions.say("No molestar necesita el acceso a las notificaciones.")
             }
@@ -573,9 +586,17 @@ class Launcher(
         }
     }
 
+    /** A long press on a switch: Android's page for it (to choose a network or a device); a tap for the rest. */
+    fun moreQuick(q: dev.vivac.launcher.avisos.Quick) {
+        val page = (q as? dev.vivac.launcher.avisos.Quick.Of)?.control?.let { PAGE_OF[it] }
+        if (page != null) actions.systemPage(page) else runQuick(q)
+    }
+
     /** Whether a switch shows as on: only the ones vivac itself switches have a state. */
     fun isOn(q: dev.vivac.launcher.avisos.Quick): Boolean = when ((q as? dev.vivac.launcher.avisos.Quick.Of)?.control) {
         dev.vivac.launcher.avisos.Control.LINTERNA -> torch
+        dev.vivac.launcher.avisos.Control.WIFI -> wifi
+        dev.vivac.launcher.avisos.Control.BLUETOOTH -> bluetooth
         dev.vivac.launcher.avisos.Control.NO_MOLESTAR -> quiet
         dev.vivac.launcher.avisos.Control.ROTACION -> rotation
         else -> false

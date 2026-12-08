@@ -1308,6 +1308,31 @@ class LauncherTest {
     }
 
     @Test
+    fun `Wi-Fi and Bluetooth switch in one tap when the phone lets vivac, and open Android's page when it does not`() {
+        val l = launcher()
+        actions.radiosWork = true
+        l.runQuick(Quick.Of(Control.WIFI))
+        l.runQuick(Quick.Of(Control.BLUETOOTH))
+        assertEquals(listOf("wifi:true", "bluetooth:true"), actions.calls)
+        assertTrue(l.isOn(Quick.Of(Control.WIFI)))
+        assertTrue(l.isOn(Quick.Of(Control.BLUETOOTH)))
+        l.runQuick(Quick.Of(Control.WIFI))
+        assertEquals("wifi:false", actions.calls.last())
+        assertFalse(l.isOn(Quick.Of(Control.WIFI)))
+        // Switched behind vivac's back: the shade shows it when it opens.
+        actions.bluetoothLit = false
+        l.openAvisos()
+        assertFalse(l.isOn(Quick.Of(Control.BLUETOOTH)))
+        // A long press is for choosing a network or a device: Android's page.
+        l.moreQuick(Quick.Of(Control.BLUETOOTH))
+        assertEquals("page:BLUETOOTH", actions.calls.last())
+        actions.radiosWork = false
+        l.runQuick(Quick.Of(Control.BLUETOOTH))
+        assertEquals("page:BLUETOOTH", actions.calls.last())
+        assertFalse(l.isOn(Quick.Of(Control.BLUETOOTH)))
+    }
+
+    @Test
     fun `each quick switch does its job, a page, the torch, quiet, rotation, Android's shade, vivac's settings, an app`() {
         actions.dotsOn = true
         val notices = FakeNotices()

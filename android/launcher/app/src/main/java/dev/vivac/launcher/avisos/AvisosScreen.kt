@@ -3,6 +3,7 @@ package dev.vivac.launcher.avisos
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -71,6 +72,8 @@ data class AvisosActions(
     val reply: (String, String) -> Unit = { _, _ -> },
     /** A quick switch tapped. */
     val run: (Quick) -> Unit = {},
+    /** A quick switch held: Android's page for it. */
+    val more: (Quick) -> Unit = {},
     /** Into or out of changing the quick switches. */
     val edit: () -> Unit = {},
     val add: (Quick) -> Unit = {},
@@ -209,7 +212,7 @@ private fun QuickSection(quick: List<Quick>, byPackage: Map<String, InstalledApp
                 Column {
                     pages[p].chunked(4).forEach { row ->
                         Row(Modifier.fillMaxWidth()) {
-                            row.forEach { q -> QuickTile(q, byPackage, on = isOn(q), chosen = false, Modifier.weight(1f).height(tileHeight)) { act.run(q) } }
+                            row.forEach { q -> QuickTile(q, byPackage, on = isOn(q), chosen = false, Modifier.weight(1f).height(tileHeight), onLongClick = { act.more(q) }) { act.run(q) } }
                             repeat(4 - row.size) { Spacer(Modifier.weight(1f)) }
                         }
                     }
@@ -300,8 +303,9 @@ private fun Brightness(level: Float, onChange: (Float) -> Unit) {
 private const val SUN = "M12 8a4 4 0 1 0 0 8a4 4 0 1 0 0-8z M12 2v2 M12 20v2 M4 12H2 M22 12h-2 M5 5l1.5 1.5 M17.5 17.5L19 19 M5 19l1.5-1.5 M17.5 6.5L19 5"
 
 /** A quick switch: a round button, coral when on (or chosen to edit), its name under it. */
+@OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
 @Composable
-private fun QuickTile(q: Quick, byPackage: Map<String, InstalledApp>, on: Boolean, chosen: Boolean, modifier: Modifier, onClick: () -> Unit) {
+private fun QuickTile(q: Quick, byPackage: Map<String, InstalledApp>, on: Boolean, chosen: Boolean, modifier: Modifier, onLongClick: (() -> Unit)? = null, onClick: () -> Unit) {
     val label = when (q) {
         is Quick.Of -> q.control.title
         is Quick.App -> byPackage[q.packageName]?.label ?: q.packageName
@@ -309,7 +313,7 @@ private fun QuickTile(q: Quick, byPackage: Map<String, InstalledApp>, on: Boolea
     Column(
         modifier
             .clip(RoundedCornerShape(16.dp))
-            .clickable(role = Role.Button, onClick = onClick)
+            .combinedClickable(role = Role.Button, onLongClick = onLongClick, onClick = onClick)
             .semantics(mergeDescendants = true) { contentDescription = if (on) "$label, activado" else label }
             .testTag("quick:$label")
             .padding(vertical = 4.dp),
