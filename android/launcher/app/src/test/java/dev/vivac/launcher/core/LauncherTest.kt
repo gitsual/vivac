@@ -1293,6 +1293,21 @@ class LauncherTest {
     }
 
     @Test
+    fun `the shade shows the torch as the phone has it, even when something else switched it`() {
+        val l = launcher()
+        l.toggleTorch()
+        assertTrue(l.torch)
+        actions.torchLit = false // put out from Android's own shade, or the camera
+        l.openAvisos()
+        assertFalse(l.torch)
+        actions.torchLit = true
+        l.refresh()
+        assertTrue(l.torch)
+        l.toggleTorch()
+        assertEquals("torch:false", actions.calls.last { it.startsWith("torch") })
+    }
+
+    @Test
     fun `each quick switch does its job, a page, the torch, quiet, rotation, Android's shade, vivac's settings, an app`() {
         actions.dotsOn = true
         val notices = FakeNotices()

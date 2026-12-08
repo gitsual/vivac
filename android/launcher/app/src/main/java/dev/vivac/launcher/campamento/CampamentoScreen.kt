@@ -1002,9 +1002,10 @@ private fun Header(
     battery: Pair<Int, Boolean>? = null,
     onPlaced: (Offset) -> Unit = {},
 ) {
-    // No page name: the dots below say where you are. Top left, the apps with notices, as a status bar would; by
-    // the lamp, the connections.
+    // No page name: the dots below say where you are. As a status bar would: the hour leftmost, then the apps with
+    // notices; by the lamp, the connections and the battery.
     Row(Modifier.fillMaxWidth().padding(top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+        if (hour != null) Text(hour, style = Type.figure.copy(fontSize = 16.sp, lineHeight = 20.sp), maxLines = 1, modifier = Modifier.padding(end = 10.dp).testTag("header:hour"))
         // As many notice glyphs as the bar has room for, then how many more.
         BoxWithConstraints(Modifier.weight(1f)) {
             val fit = ((maxWidth - 36.dp) / 30.dp).toInt().coerceIn(1, 6)
@@ -1012,7 +1013,6 @@ private fun Header(
         }
         // The others keep out of the lamp's ring: it reaches LAMP_RING past the button's own box.
         Row(Modifier.padding(end = LAMP_RING - LAMP_BOX / 2 + 10.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            if (hour != null) Text(hour, style = Type.figure.copy(fontSize = 16.sp, lineHeight = 20.sp), maxLines = 1)
             // Android's own bar is hidden here, so Tailscale shows as it would there: a key.
             Connections(status, Modifier)
             if (battery != null) BatteryFigure(battery.first, battery.second, figure = false)

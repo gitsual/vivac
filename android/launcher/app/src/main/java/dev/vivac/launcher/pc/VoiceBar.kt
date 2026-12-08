@@ -134,7 +134,8 @@ fun PcToggle(label: String, on: Boolean, onChange: (Boolean) -> Unit, modifier: 
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(10.dp),
     ) {
-        Text(label, style = Type.label)
+        // Two lines at most, so two switches share a row on a phone held upright.
+        Text(label, style = Type.label, maxLines = 2, modifier = Modifier.weight(1f, fill = false))
         Switch(on, onCheckedChange = null)
     }
 }

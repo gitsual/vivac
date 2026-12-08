@@ -449,6 +449,7 @@ class Launcher(
 
     /** vivac's own shade, which needs notification access; without it, Android's. */
     fun openAvisos() {
+        syncSwitches()
         if (notices != null && actions.dotsAllowed()) screen = Screen.AVISOS else actions.showNotifications()
     }
 
@@ -489,7 +490,15 @@ class Launcher(
         screen = Screen.CAMPAMENTO
     }
 
-    var torch by mutableStateOf(false); private set
+    /** The torch as the phone has it: read again whenever the shade opens or vivac comes back. */
+    var torch by mutableStateOf(actions.torchOn()); private set
+
+    /** Reads the switches Android or another app may have changed behind vivac's back. */
+    fun syncSwitches() {
+        torch = actions.torchOn()
+        rotation = actions.autoRotate()
+        notices?.quiet()?.let { quiet = it }
+    }
 
     /** The shade's quick switches, in your order. */
     var quick by mutableStateOf(dev.vivac.launcher.avisos.QuickTiles.decode(store.get(KEY_QUICK))); private set
@@ -571,7 +580,8 @@ class Launcher(
     fun noticeSettings(packageName: String) = actions.notificationSettings(packageName)
 
     fun toggleTorch() {
-        if (actions.torch(!torch)) torch = !torch else actions.say("La linterna no se puede encender ahora.")
+        val lit = actions.torchOn()
+        if (actions.torch(!lit)) torch = !lit else actions.say("La linterna no se puede encender ahora.")
     }
 
     fun openSettings() {
@@ -661,6 +671,7 @@ class Launcher(
     fun lockProfile(profile: Profile) = actions.lockProfile(profile.id, !profile.locked)
 
     fun refresh() {
+        syncSwitches()
         installed = source.installed()
         apps = named()
         profiles = source.profiles()

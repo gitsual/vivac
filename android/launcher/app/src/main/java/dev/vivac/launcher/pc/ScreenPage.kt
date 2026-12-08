@@ -145,20 +145,21 @@ fun ScreenPage(
             Modifier.align(Alignment.Center).padding(24.dp),
             style = Type.body,
         )
-        // Only as wide as their own contents, so the screen around them keeps its touches.
+        // The two switches share one row, half the width each; the route waits bottom left, out of their way.
         if (online != null) Row(
-            Modifier.align(Alignment.TopCenter).padding(horizontal = SCREEN_EDGE, vertical = 8.dp),
+            Modifier.align(Alignment.TopCenter).fillMaxWidth().padding(horizontal = SCREEN_EDGE, vertical = 8.dp).testTag("pc:switches"),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(10.dp),
         ) {
-            Text(
-                online.route.label,
-                style = Type.cota.copy(color = Ink.okText),
-                modifier = Modifier.background(Ink.deep.copy(alpha = 0.7f), RoundedCornerShape(8.dp)).border(1.dp, Ink.ok, RoundedCornerShape(8.dp)).padding(horizontal = 8.dp, vertical = 2.dp),
-            )
-            ScreenToggle(true, setScreen)
-            setLink?.let { LinkToggle(true, it) }
+            ScreenToggle(true, setScreen, Modifier.weight(1f))
+            setLink?.let { LinkToggle(true, it, Modifier.weight(1f)) }
         }
+        if (online != null) Text(
+            online.route.label,
+            style = Type.cota.copy(color = Ink.okText),
+            modifier = Modifier.align(Alignment.BottomStart).padding(horizontal = SCREEN_EDGE, vertical = 8.dp)
+                .background(Ink.deep.copy(alpha = 0.7f), RoundedCornerShape(8.dp)).border(1.dp, Ink.ok, RoundedCornerShape(8.dp)).padding(horizontal = 8.dp, vertical = 2.dp),
+        )
         Column(
             Modifier.align(Alignment.BottomEnd).padding(horizontal = SCREEN_EDGE, vertical = 8.dp),
             horizontalAlignment = Alignment.End,

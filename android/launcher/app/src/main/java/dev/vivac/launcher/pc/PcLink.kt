@@ -51,13 +51,21 @@ class PcLink(
     private val dialMs: Int = 800,
     /** How long an update may take, from asking to the last byte. */
     private val updateMs: Long = 60_000,
+    /** How long the one-line answer to [Pad.VERSION] may take: short, so a computer that never answers it frees the line soon. */
+    private val versionMs: Long = 5_000,
 ) {
     private val live = MutableStateFlow<PcState>(PcState.Offline)
     val state: StateFlow<PcState> = live.asStateFlow()
     /** Everything written to the computer goes through here and is written by [serve] alone, so nothing interleaves. */
     private val outbox = Channel<Out>(Channel.UNLIMITED)
 
-    private class Out(val line: String, val bytes: ByteArray? = null, val reply: CompletableDeferred<Fetch>? = null)
+    /** One order; with a [reply], [read] takes the computer's answer to it off the line (null: out of step). */
+    private class Out(
+        val line: String,
+        val bytes: ByteArray? = null,
+        val reply: CompletableDeferred<Fetch>? = null,
+        val read: (suspend (Conn) -> Fetch?)? = null,
+    )
 
     /** The update request [serve] is answering now, failed if the line drops under it. */
     @Volatile private var answering: CompletableDeferred<Fetch>? = null
@@ -83,8 +91,16 @@ class PcLink(
     suspend fun fetchUpdate(): Fetch {
         if (live.value !is PcState.Online) return Fetch.Failed
         val reply = CompletableDeferred<Fetch>()
-        post(Out(Pad.UPDATE, reply = reply))
+        post(Out(Pad.UPDATE, reply = reply, read = ::receiveUpdate))
         return withTimeoutOrNull(updateMs) { reply.await() } ?: Fetch.Failed
+    }
+
+    /** Asks only which build the computer holds ([Pad.VERSION]): [Fetch.Version], [Fetch.None] or [Fetch.Failed]. */
+    suspend fun fetchVersion(): Fetch {
+        if (live.value !is PcState.Online) return Fetch.Failed
+        val reply = CompletableDeferred<Fetch>()
+        post(Out(Pad.VERSION, reply = reply, read = ::receiveVersion))
+        return withTimeoutOrNull(versionMs + updateMs) { reply.await() } ?: Fetch.Failed
     }
 
     /** Looks for the computer and talks to it until cancelled (while vivac is on screen). */
@@ -136,7 +152,7 @@ class PcLink(
             conn.writeLine(out.line)
             out.bytes?.let(conn::writeBytes)
             val reply = out.reply ?: continue
-            reply.complete(receiveUpdate(conn) ?: return) // no sense or no answer: out of step, so the line goes
+            reply.complete(out.read?.invoke(conn) ?: return) // no sense or no answer: out of step, so the line goes
             answering = null
         }
     }
@@ -152,6 +168,16 @@ class PcLink(
                 is Offer.Apk -> Fetch.Apk(offer.versionCode, conn.readBytes(offer.size))
                 Offer.Bad -> null
             }
+        }
+        return null
+    }
+
+    /** Reads the answer to [Pad.VERSION]: one line. Null when none comes in time; a nonsense answer is [Fetch.Failed]. */
+    private suspend fun receiveVersion(conn: Conn): Fetch? {
+        val deadline = System.nanoTime() + versionMs * 1_000_000
+        while (System.nanoTime() < deadline) {
+            currentCoroutineContext().ensureActive()
+            return Pad.version(conn.readLine()) ?: continue
         }
         return null
     }

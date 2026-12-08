@@ -83,8 +83,10 @@ fun LauncherApp(
     val pcState = pc?.state?.collectAsState()?.value
     val pcOnline = pcState as? dev.vivac.launcher.pc.PcState.Online
     val updateScope = androidx.compose.runtime.rememberCoroutineScope()
-    val pcUpdate = if (pc != null && installer != null) remember(pc, installer, ownVersion) { dev.vivac.launcher.pc.PcUpdate(ownVersion, pc::fetchUpdate, installer, actions::say) } else null
+    val pcUpdate = if (pc != null && installer != null) remember(pc, installer, ownVersion) { dev.vivac.launcher.pc.PcUpdate(ownVersion, pc::fetchUpdate, installer, actions::say, version = pc::fetchVersion) } else null
     val updateFromPc: (() -> Unit)? = pcUpdate?.let { u -> { updateScope.launch { u.run() } } }
+    // Always on: while the computer answers (cable, Wi-Fi or Tailscale), a newer build on it installs by itself.
+    if (pcUpdate != null) androidx.compose.runtime.LaunchedEffect(pcUpdate, pcOnline != null) { if (pcOnline != null) pcUpdate.watch(PC_UPDATE_CHECK_MS) }
     androidx.compose.runtime.LaunchedEffect(pcOnline != null) { launcher.pcAvailable(pcOnline != null) }
     if (screen != null) androidx.compose.runtime.LaunchedEffect(screen, lifecycle, launcher.pcLinkEnabled) {
         if (launcher.pcLinkEnabled) lifecycle.repeatOnLifecycle(androidx.lifecycle.Lifecycle.State.STARTED) { screen.run() }
@@ -170,7 +172,7 @@ fun LauncherApp(
             onTwoFinger = launcher::onTwoFinger,
             stackOf = launcher::stackOf,
             screen = screen?.takeIf { screenOnline }?.let { s -> { m -> dev.vivac.launcher.pc.ScreenPage(s, m, voicePort, setScreen, launcher::setPcLinkEnabled) } },
-            pad = pcOnline?.let { online -> { m -> dev.vivac.launcher.pc.PadScreen(online, { line -> pc?.send(line) }, { launcher.showPage(0) }, m, voicePort, screenOnline, setScreen, launcher::setPcLinkEnabled, updateFromPc, pcUpdate?.busy == true) } },
+            pad = pcOnline?.let { online -> { m -> dev.vivac.launcher.pc.PadScreen(online, { line -> pc?.send(line) }, { launcher.showPage(0) }, m, voicePort, screenOnline, setScreen, launcher::setPcLinkEnabled) } },
             onStack = launcher::stackOn,
             onUnstack = launcher::unstack,
             onRemoveWidget = launcher::removeWidget,
@@ -443,3 +445,6 @@ fun LauncherApp(
         )
     }
 }
+
+/** How often vivac asks the computer, while it answers, whether it holds a newer build: one short line each time. */
+internal const val PC_UPDATE_CHECK_MS = 60_000L

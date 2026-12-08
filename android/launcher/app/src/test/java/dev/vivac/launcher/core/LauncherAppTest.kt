@@ -1114,6 +1114,27 @@ class LauncherAppTest {
     }
 
     @Test
+    fun `with notices about, the bar reads hour, notice glyphs, key, connections, battery, lamp from left to right`() {
+        store.values["widgets"] = "@com.termux:1"
+        actions.dotsOn = true
+        val notices = FakeNotices(listOf(aviso("a", "Ana"), aviso("c", "Ruta", pkg = "app.organicmaps", minutesAgo = 5)))
+        launcher = Launcher(FakeSource(listOf(termux, maps, settings)), store, actions, widgets, notices = notices).also { it.refresh() }
+        val status = dev.vivac.launcher.campamento.PhoneStatus(cell = 3, wifi = 2, tailscale = true)
+        compose.setContent { LauncherApp(launcher, "mar 17 nov · 15:48", facts, actions, views, status = status) }
+        compose.runOnUiThread { launcher.showPage(1) }
+        compose.mainClock.advanceTimeBy(2_000)
+        compose.waitForIdle()
+        fun at(node: androidx.compose.ui.test.SemanticsNodeInteraction) = node.fetchSemanticsNode().boundsInRoot
+        val hour = at(compose.onNodeWithTag("header:hour", useUnmergedTree = true))
+        val glyphs = at(compose.onNodeWithContentDescription("Avisos de", substring = true))
+        val key = at(compose.onNodeWithTag("tailscale:key", useUnmergedTree = true))
+        val battery = at(compose.onNodeWithContentDescription("Batería al 99 %, cargando"))
+        val lamp = at(compose.onNodeWithContentDescription("Ajustes del sistema"))
+        assertTrue("hour $hour, glyphs $glyphs, key $key, battery $battery, lamp $lamp",
+            hour.right <= glyphs.left && glyphs.right <= key.left && key.right <= battery.left && battery.right <= lamp.left)
+    }
+
+    @Test
     fun `a notice shows who wrote, its picture, its detail and the app's own buttons, which do their thing`() {
         val face = androidx.compose.ui.graphics.ImageBitmap(96, 96)
         val photo = androidx.compose.ui.graphics.ImageBitmap(720, 360)
@@ -1788,8 +1809,8 @@ class LauncherAppTest {
     }
 
     @Test
-    fun `the computer's newer build installs from settings and from its page, and offline the button waits`() {
-        val conn = dev.vivac.launcher.pc.FakeConn("OK arch").apply { onUpdate = listOf("u 99 3"); apk = byteArrayOf(7, 8, 9) }
+    fun `the computer's newer build installs by itself once it answers, and settings can still ask for it`() {
+        val conn = dev.vivac.launcher.pc.FakeConn("OK arch").apply { onVersion = "uv 99"; onUpdate = listOf("u 99 3"); apk = byteArrayOf(7, 8, 9) }
         var reachable = false
         val link = dev.vivac.launcher.pc.PcLink(
             object : dev.vivac.launcher.pc.PairingStore {
@@ -1805,16 +1826,18 @@ class LauncherAppTest {
         compose.runOnUiThread { launcher.openSettings() }
         compose.waitForIdle()
         compose.onNodeWithText("Actualizar desde el ordenador").performScrollTo().assertIsNotEnabled()
+        assertTrue(installer.installed.isEmpty())
+        // No tap: as soon as the computer answers, it is asked which build it holds, and 99 beats 5.
         reachable = true
-        compose.waitUntil(5000) { launcher.pcPage }
-        compose.onNodeWithText("Actualizar desde el ordenador").performScrollTo().assertIsEnabled().performClick()
         compose.waitUntil(5000) { installer.installed.size == 1 }
         assertTrue(installer.installed.single().contentEquals(byteArrayOf(7, 8, 9)))
         assertTrue("say:Instalando la versión 99…" in actions.calls)
-        // The same from the computer's own page.
+        assertTrue(dev.vivac.launcher.pc.Pad.VERSION in conn.written)
+        compose.onNodeWithText("Actualizar desde el ordenador").performScrollTo().assertIsEnabled().performClick()
+        compose.waitUntil(5000) { installer.installed.size == 2 }
+        // The computer's page has no update button: it is not needed.
         compose.runOnUiThread { launcher.back(); launcher.showPage(-1) }
         compose.waitForIdle()
-        compose.onNodeWithText("Actualizar desde el ordenador").performClick()
-        compose.waitUntil(5000) { installer.installed.size == 2 }
+        compose.onNodeWithText("Actualizar desde el ordenador").assertDoesNotExist()
     }
 }

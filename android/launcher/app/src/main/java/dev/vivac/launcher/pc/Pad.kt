@@ -43,6 +43,20 @@ object Pad {
         val size = parts.getOrNull(2)?.toIntOrNull()
         return if (parts.size == 3 && code != null && code >= 0 && size != null && size in 1..MAX_APK) Offer.Apk(code, size) else Offer.Bad
     }
+
+    /** Asks only which launcher build the computer holds: one line back, no file. Cheap enough to ask every minute. */
+    const val VERSION = "uv?"
+
+    /**
+     * The computer's answer to [VERSION]: `uv none` or `uv <versionCode>`. Null for a line that is not an answer (a
+     * late `pong`); [Fetch.Failed] for an answer that makes no sense.
+     */
+    fun version(line: String?): Fetch? {
+        if (line == null || !line.startsWith("uv ")) return null
+        val rest = line.removePrefix("uv ")
+        if (rest == "none") return Fetch.None
+        return rest.toLongOrNull()?.takeIf { it >= 0 }?.let { Fetch.Version(it) } ?: Fetch.Failed
+    }
 }
 
 /** What the computer says it has for [Pad.UPDATE]. */

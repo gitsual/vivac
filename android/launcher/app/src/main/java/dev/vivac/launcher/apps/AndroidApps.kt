@@ -233,13 +233,32 @@ class AppActions(private val context: Context) : Actions {
         start(Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(Settings.EXTRA_APP_PACKAGE, packageName).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
     }
 
+    private val cameras by lazy { context.getSystemService(android.hardware.camera2.CameraManager::class.java) }
+    private var flashId: String? = null
+    /** The first camera with a flash; looked for again until one is found. */
+    private val flashCamera: String? get() = flashId ?: runCatching {
+        cameras?.cameraIdList?.firstOrNull {
+            cameras?.getCameraCharacteristics(it)?.get(android.hardware.camera2.CameraCharacteristics.FLASH_INFO_AVAILABLE) == true
+        }
+    }.getOrNull().also { flashId = it }
+
+    // Android tells every app when the torch changes, so vivac knows when the camera or Android's shade put it out.
+    @Volatile private var torchLit = false
+    private val torchWatch by lazy {
+        object : android.hardware.camera2.CameraManager.TorchCallback() {
+            override fun onTorchModeChanged(cameraId: String, enabled: Boolean) { if (cameraId == flashCamera) torchLit = enabled }
+            override fun onTorchModeUnavailable(cameraId: String) { if (cameraId == flashCamera) torchLit = false }
+        }.also { runCatching { cameras?.registerTorchCallback(it, android.os.Handler(android.os.Looper.getMainLooper())) } }
+    }
+
+    override fun torchOn(): Boolean { torchWatch; return torchLit }
+
     /** The torch of the first camera with a flash; no permission needed, but the camera must be free. */
     override fun torch(on: Boolean): Boolean = runCatching {
-        val cameras = context.getSystemService(android.hardware.camera2.CameraManager::class.java) ?: return false
-        val id = cameras.cameraIdList.firstOrNull {
-            cameras.getCameraCharacteristics(it).get(android.hardware.camera2.CameraCharacteristics.FLASH_INFO_AVAILABLE) == true
-        } ?: return false
-        cameras.setTorchMode(id, on)
+        torchWatch
+        val id = flashCamera ?: return false
+        cameras?.setTorchMode(id, on) ?: return false
+        torchLit = on
         true
     }.getOrDefault(false)
 

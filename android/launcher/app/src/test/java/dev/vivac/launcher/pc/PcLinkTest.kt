@@ -27,7 +27,11 @@ class FakeConn(vararg answers: String, private val failWrites: Boolean = false) 
         written += line
         if (line == Pad.PING && pongs) replies += Pad.PONG
         if (line == Pad.UPDATE) onUpdate?.let { replies.addAll(it) }
+        if (line == Pad.VERSION) onVersion?.let { replies.add(it) }
     }
+
+    /** What it answers to [Pad.VERSION]. */
+    @Volatile var onVersion: String? = null
 
     /** What it answers to [Pad.UPDATE]: these lines, then [apk]'s bytes for whoever reads them. */
     @Volatile var onUpdate: List<String>? = null
@@ -200,6 +204,25 @@ class PcLinkTest {
         assertArrayEquals(byteArrayOf(1, 2, 3, 4, 5), got.apk)
         assertEquals(listOf(5), usb.rawReads)
         assertEquals(listOf(Pad.UPDATE, "c left"), usb.written.drop(1).filter { it != Pad.PING })
+    }
+
+    @Test
+    fun `asked only for the version, one line comes back and no file`() {
+        val usb = FakeConn("OK arch").apply { onVersion = "uv 42"; onUpdate = listOf("u 42 1"); apk = byteArrayOf(1) }
+        val l = link { usb }
+        assertEquals(Fetch.Version(42), running(l) { l.state.first { it is PcState.Online }; l.fetchVersion() })
+        assertTrue(usb.rawReads.isEmpty())
+        assertEquals(listOf(Pad.VERSION), usb.written.drop(1).filter { it != Pad.PING })
+    }
+
+    @Test
+    fun `the version answer reads none, a number, or nonsense`() {
+        assertEquals(Fetch.None, Pad.version("uv none"))
+        assertEquals(Fetch.Version(7), Pad.version("uv 7"))
+        assertEquals(null, Pad.version(Pad.PONG))
+        assertEquals(null, Pad.version(null))
+        assertEquals(Fetch.Failed, Pad.version("uv x"))
+        assertEquals(Fetch.Failed, Pad.version("uv -1"))
     }
 
     @Test

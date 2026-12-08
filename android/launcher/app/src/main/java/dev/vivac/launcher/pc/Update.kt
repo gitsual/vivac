@@ -13,6 +13,8 @@ import kotlinx.coroutines.withContext
 sealed interface Fetch {
     /** The launcher build the computer holds: its versionCode and the whole APK. */
     class Apk(val versionCode: Long, val apk: ByteArray) : Fetch
+    /** The versionCode of the build the computer holds, asked for without the file ([PcLink.fetchVersion]). */
+    data class Version(val versionCode: Long) : Fetch
     /** The computer answered, but holds no build. */
     data object None : Fetch
     /** No answer: offline, a dropped line, a garbled answer or a timeout. */
@@ -31,21 +33,44 @@ sealed interface UpdateStep {
 
 /** Pure: the phone's own versionCode [own] against what the computer gave. Only a newer build is installed. */
 fun decideUpdate(own: Long, fetched: Fetch): UpdateStep = when (fetched) {
-    Fetch.Failed -> UpdateStep.Say("Sin conexión con el ordenador")
+    Fetch.Failed, is Fetch.Version -> UpdateStep.Say("Sin conexión con el ordenador")
     Fetch.None -> UpdateStep.Say("El ordenador no tiene ninguna versión")
     is Fetch.Apk -> if (fetched.versionCode > own) UpdateStep.Install(fetched.versionCode, fetched.apk) else UpdateStep.Say("Ya está al día")
 }
 
-/** "Actualizar desde el ordenador": fetches the computer's build and installs it when newer. One at a time; [busy] meanwhile. */
+/**
+ * Updates from the computer: [run] fetches its build and installs it when newer, one at a time, [busy] meanwhile.
+ * [check] is the automatic side: it asks only for the [version] (one line) and runs the update when that is newer.
+ */
 class PcUpdate(
     private val own: Long,
     private val fetch: suspend () -> Fetch,
     private val installer: ApkInstaller,
     private val say: (String) -> Unit,
     private val io: CoroutineDispatcher = Dispatchers.IO,
+    private val version: suspend () -> Fetch = { Fetch.Failed },
 ) {
     var busy by mutableStateOf(false)
         private set
+
+    /** The last build [check] went for: a refused install is not tried again until the computer has a newer one. */
+    private var tried = own
+
+    /** Silent unless there is something newer: no answer, no build or the same build say nothing. */
+    suspend fun check() {
+        val newest = (version() as? Fetch.Version)?.versionCode ?: return
+        if (newest <= tried || busy) return
+        tried = newest
+        run()
+    }
+
+    /** [check] every [everyMs] until cancelled: while the computer answers, its new builds arrive by themselves. */
+    suspend fun watch(everyMs: Long) {
+        while (true) {
+            check()
+            kotlinx.coroutines.delay(everyMs)
+        }
+    }
 
     suspend fun run() {
         if (busy) return

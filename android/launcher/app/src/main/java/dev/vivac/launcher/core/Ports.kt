@@ -34,6 +34,8 @@ interface Actions {
     fun systemPage(page: SystemPage)
     /** Switches the torch; false when the phone will not (no flash, or the camera is in use). */
     fun torch(on: Boolean): Boolean
+    /** Whether the torch is lit now, whoever lit it. */
+    fun torchOn(): Boolean = false
     /** Whether the screen turns with the phone. */
     fun autoRotate(): Boolean
     /** Turns auto-rotation on or off; false when you have not let vivac change system settings. */

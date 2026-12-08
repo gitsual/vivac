@@ -19,6 +19,7 @@ import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.hasText
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -98,14 +99,11 @@ class PadScreenTest {
     }
 
     @Test
-    fun `the update button asks the computer, and says it is downloading meanwhile`() {
-        var asked = 0
-        var busy by mutableStateOf(false)
-        compose.setContent { PadScreen(PcState.Online(Route.USB, "arch"), { }, { }, update = { asked++; busy = true }, updating = busy) }
-        compose.onNodeWithText("Actualizar desde el ordenador").assertHeightIsAtLeast(48.dp).performClick()
-        compose.waitForIdle()
-        assertEquals(1, asked)
-        compose.onNodeWithText("Descargando…").assertIsNotEnabled().performClick()
-        assertEquals(1, asked)
+    fun `the phone's screen and the computer link share one row, side by side`() {
+        compose.setContent { PadScreen(PcState.Online(Route.USB, "arch"), { }, { }, setLink = { }) }
+        val screen = compose.onNodeWithText("Pantalla del móvil", useUnmergedTree = true).fetchSemanticsNode().boundsInRoot
+        val link = compose.onNodeWithText("Conexión con el ordenador", useUnmergedTree = true).fetchSemanticsNode().boundsInRoot
+        assertTrue("screen $screen, link $link", screen.right <= link.left && screen.top < link.bottom && link.top < screen.bottom)
+        compose.onNodeWithText("Actualizar desde el ordenador").assertDoesNotExist()
     }
 }

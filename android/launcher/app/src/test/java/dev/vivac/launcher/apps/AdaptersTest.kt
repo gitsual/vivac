@@ -362,6 +362,9 @@ class AdaptersTest {
         shadowOf(cameras).addCamera("0", flash)
         assertEquals(true, actions.torch(true))
         assertEquals(true, shadowOf(cameras).getTorchMode("0"))
+        assertEquals(true, actions.torchOn())
+        assertEquals(true, actions.torch(false))
+        assertEquals(false, actions.torchOn())
     }
 
     @Test

@@ -50,7 +50,9 @@ class FakeActions : Actions {
     override fun systemSettings() { calls += "settings" }
     var torchWorks = true
     override fun systemPage(page: SystemPage) { calls += "page:${page.name}" }
-    override fun torch(on: Boolean): Boolean { calls += "torch:$on"; return torchWorks }
+    var torchLit = false
+    override fun torch(on: Boolean): Boolean { calls += "torch:$on"; if (torchWorks) torchLit = on; return torchWorks }
+    override fun torchOn() = torchLit
     var rotationOn = false
     var canWriteSettings = true
     override fun autoRotate() = rotationOn

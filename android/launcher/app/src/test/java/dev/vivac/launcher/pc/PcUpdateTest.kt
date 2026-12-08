@@ -59,4 +59,18 @@ class PcUpdateTest {
         assertEquals(listOf("Ya está al día", "Instalando la versión 12…", "No se pudo instalar la versión del ordenador"), said)
         assertEquals(1, refused.installed.size)
     }
+
+    @Test
+    fun `while the computer answers, a newer build it announces is installed by itself, once, and silence stays quiet`() = runBlocking {
+        val said = mutableListOf<String>()
+        val installer = FakeInstaller(ok = false)
+        val versions = ArrayDeque(listOf<Fetch>(Fetch.Version(10), Fetch.Failed, Fetch.None, Fetch.Version(12), Fetch.Version(12)))
+        var fetched = 0
+        val update = PcUpdate(10, { fetched++; Fetch.Apk(12, apk) }, installer, { said += it }, Dispatchers.Default, version = { versions.removeFirstOrNull() ?: Fetch.Failed })
+        repeat(5) { update.check() }
+        // Only 12 is newer; a refused install is not retried on every check.
+        assertEquals(1, fetched)
+        assertEquals(1, installer.installed.size)
+        assertEquals(listOf("Instalando la versión 12…", "No se pudo instalar la versión del ordenador"), said)
+    }
 }
