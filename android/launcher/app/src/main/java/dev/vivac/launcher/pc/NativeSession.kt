@@ -18,6 +18,8 @@ class NativeSession(private val send: (String) -> Unit) {
     private var online = false
     private var subscribed = false
     private var epoch = 0
+    private var viewing: Int? = null
+    private var told: Int? = null
 
     @Synchronized fun setVisible(on: Boolean) { visible = on; settle() }
 
@@ -35,11 +37,23 @@ class NativeSession(private val send: (String) -> Unit) {
     suspend fun follow(link: PcLink) =
         combine(link.state, link.epoch) { state, epoch -> (state is PcState.Online) to epoch }.collect { (on, e) -> setOnline(on, e) }
 
+    /** The desktop the page looks at; the computer is told while subscribed, whose terminals' text it then sends. */
+    @Synchronized fun view(workspace: Int) { viewing = workspace; tell() }
+
+    private fun tell() {
+        val at = viewing ?: return
+        if (!subscribed || told == at) return
+        told = at
+        send(Pad.nativeView(at))
+    }
+
     private fun settle() {
         val want = visible && online
         if (want == subscribed) return
         subscribed = want
+        told = null
         send(Pad.native(want))
+        tell()
     }
 
     /** Asks the computer to swap its sets; [model] changes only when its snapshot of the other set arrives. */

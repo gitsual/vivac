@@ -49,6 +49,9 @@ object Pad {
     /** Subscribes to (or leaves) the news of the computer's workspaces. */
     fun native(on: Boolean) = if (on) "n on" else "n off"
 
+    /** Says which desktop (1-20) the workspaces page looks at: the computer sends the text of that one's terminals. */
+    fun nativeView(workspace: Int) = "n ws $workspace"
+
     /** Asks the computer to trade the two sets of desktops; the answer is a fresh snapshot of the new set. */
     fun swap() = "n swap"
 
@@ -64,7 +67,7 @@ object Pad {
     fun imageRequest(addr: String) = "i? $addr"
 
     private val ADDRESS = Regex("0x[0-9a-f]{1,16}")
-    private val NATIVE_KINDS = setOf("snap", "ws", "meta")
+    private val NATIVE_KINDS = setOf("snap", "ws", "meta", "text")
 
     /** Tells a line from the computer apart. Anything it does not know is [Inbound.Unknown], never an error. */
     fun inbound(line: String): Inbound = when {

@@ -61,8 +61,6 @@ fun LauncherApp(
     status: dev.vivac.launcher.campamento.PhoneStatus = dev.vivac.launcher.campamento.PhoneStatus(),
     /** The link to the computer, sought while vivac is on screen; its page shows left of the camp when it answers. */
     pc: dev.vivac.launcher.pc.PcLink? = null,
-    /** The computer's screen, kept connected while vivac is on screen; its page shows left of the camp (past the touchpad) while online. */
-    screen: dev.vivac.launcher.pc.ScreenSession? = null,
     /** One voice note for the computer, shared by its two pages (only one shows at a time). */
     voice: dev.vivac.launcher.pc.VoiceNote? = null,
     /** The microphone's permission; by default Android's, asked at runtime. */
@@ -71,12 +69,14 @@ fun LauncherApp(
     installer: dev.vivac.launcher.pc.ApkInstaller? = null,
     /** vivac's own versionCode, compared with the computer's build. */
     ownVersion: Long = 0,
-    /** The computer's workspaces 11-20, drawn by whoever gives it; it shows between the touchpad and the screen while the computer answers. */
+    /** The computer's workspaces 11-20, drawn by whoever gives it; it shows between the touchpad and the camp while the computer answers. */
     native: (@Composable (Modifier) -> Unit)? = null,
 ) {
     val micPort = mic ?: dev.vivac.launcher.pc.rememberMicPermission()
     val voicePort = voice?.let { remember(it, micPort) { dev.vivac.launcher.pc.VoicePort(it, micPort, actions::say) } }
-    val setScreen: (Boolean) -> Unit = { on -> pc?.screen(on) }
+    // Whether the computer has the phone as its extra screen: only what was last asked, since nothing reports it back.
+    var screenAsked by remember { androidx.compose.runtime.mutableStateOf(false) }
+    val setScreen: (Boolean) -> Unit = { on -> screenAsked = on; pc?.screen(on) }
     val lifecycle = androidx.lifecycle.compose.LocalLifecycleOwner.current.lifecycle
     if (pc != null) androidx.compose.runtime.LaunchedEffect(pc, lifecycle, launcher.pcLinkEnabled) {
         // Only while the link is switched on: switching it off cancels run(), which closes the socket.
@@ -90,36 +90,8 @@ fun LauncherApp(
     // Always on: while the computer answers (cable, Wi-Fi or Tailscale), a newer build on it installs by itself.
     if (pcUpdate != null) androidx.compose.runtime.LaunchedEffect(pcUpdate, pcOnline != null) { if (pcOnline != null) pcUpdate.watch(PC_UPDATE_CHECK_MS) }
     androidx.compose.runtime.LaunchedEffect(pcOnline != null) { launcher.pcAvailable(pcOnline != null) }
-    // The screen's line is dialled only while one of the computer's pages is in view, and for a while after: the
-    // camp and the laderas never cost data for it.
-    val demand = remember { dev.vivac.launcher.pc.ScreenDemand() }
-    var screenWanted by remember { androidx.compose.runtime.mutableStateOf(false) }
-    androidx.compose.runtime.LaunchedEffect(launcher.page) {
-        while (true) {
-            val now = System.nanoTime() / 1_000_000
-            screenWanted = demand.wanted(launcher.page, now)
-            val left = demand.lingerLeft(now)
-            if (launcher.page < 0 || left <= 0) break
-            kotlinx.coroutines.delay(left)
-        }
-        // Still on a computer page: wanted until the page changes (this effect restarts then).
-        if (launcher.page >= 0) screenWanted = false
-    }
     // The opt-in for Tailscale over mobile data changes where the link may look: look again now.
     if (pc != null) androidx.compose.runtime.LaunchedEffect(pc, launcher.tsOnCell) { pc.nudge() }
-    if (screen != null) androidx.compose.runtime.LaunchedEffect(screen, lifecycle, launcher.pcLinkEnabled, screenWanted) {
-        if (launcher.pcLinkEnabled && screenWanted) lifecycle.repeatOnLifecycle(androidx.lifecycle.Lifecycle.State.STARTED) { screen.run() }
-    }
-    val screenOnline = screen?.state?.collectAsState()?.value is dev.vivac.launcher.pc.ScreenState.Online
-    androidx.compose.runtime.LaunchedEffect(screenOnline) { launcher.screenAvailable(screenOnline) }
-    // Pictures are asked for only while the screen's page is in view; elsewhere the session waits, connected.
-    if (screen != null) {
-        val started = androidx.lifecycle.compose.LocalLifecycleOwner.current.lifecycle.currentStateFlow.collectAsState().value
-            .isAtLeast(androidx.lifecycle.Lifecycle.State.STARTED)
-        val inView = started && launcher.page == Launcher.SCREEN_PAGE && launcher.screen == Screen.CAMPAMENTO
-        androidx.compose.runtime.LaunchedEffect(inView) { screen.visible = inView }
-        androidx.compose.runtime.DisposableEffect(screen) { onDispose { screen.visible = false } }
-    }
     // The computer's workspaces: asked for only while their page is in view and the computer answers.
     val started = androidx.lifecycle.compose.LocalLifecycleOwner.current.lifecycle.currentStateFlow.collectAsState().value
         .isAtLeast(androidx.lifecycle.Lifecycle.State.STARTED)
@@ -139,8 +111,12 @@ fun LauncherApp(
             onFocus = { pc.send(dev.vivac.launcher.pc.Pad.focus(it)) },
             onClose = { pc.send(dev.vivac.launcher.pc.Pad.close(it)) },
             onMove = { addr, to -> pc.send(dev.vivac.launcher.pc.Pad.move(addr, to)) },
-            picture = { pc.fetchImage(it) },
+            onViewing = nativeSession::view,
             modifier = m,
+            route = pcOnline?.route?.label,
+            screenOn = screenAsked,
+            setScreen = setScreen,
+            setLink = launcher::setPcLinkEnabled,
         )
     }) else null
     BackHandler(enabled = launcher.canGoBack) { launcher.back() }
@@ -213,8 +189,7 @@ fun LauncherApp(
             veil = launcher.veil.alpha,
             onTwoFinger = launcher::onTwoFinger,
             stackOf = launcher::stackOf,
-            screen = screen?.takeIf { screenOnline }?.let { s -> { m -> dev.vivac.launcher.pc.ScreenPage(s, m, voicePort, setScreen, launcher::setPcLinkEnabled) } },
-            pad = pcOnline?.let { online -> { m -> dev.vivac.launcher.pc.PadScreen(online, { line -> pc?.send(line) }, { launcher.showPage(0) }, m, voicePort, screenOnline, setScreen, launcher::setPcLinkEnabled) } },
+            pad = pcOnline?.let { online -> { m -> dev.vivac.launcher.pc.PadScreen(online, { line -> pc?.send(line) }, { launcher.showPage(0) }, m, voicePort, screenAsked, setScreen, launcher::setPcLinkEnabled) } },
             native = nativePage?.takeIf { pcOnline != null },
             onStack = launcher::stackOn,
             onUnstack = launcher::unstack,

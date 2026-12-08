@@ -70,4 +70,28 @@ class NativeSessionTest {
         session.hear("ws {")
         assertEquals(before, session.model.value)
     }
+
+    @Test
+    fun `it says which desktop the page looks at after subscribing, and again when it changes or reconnects`() {
+        session.view(13)
+        assertEquals(emptyList<String>(), sent)
+        session.setOnline(true)
+        session.setVisible(true)
+        assertEquals(listOf("n on", "n ws 13"), sent)
+        session.view(13)
+        session.view(14)
+        assertEquals(listOf("n on", "n ws 13", "n ws 14"), sent)
+        session.setVisible(false)
+        session.view(15)
+        assertEquals("n off", sent.last())
+        session.setVisible(true)
+        assertEquals(listOf("n on", "n ws 13", "n ws 14", "n off", "n on", "n ws 15"), sent)
+    }
+
+    @Test
+    fun `the terminal text the computer sends lands in the model`() {
+        session.hear("""snap {"set":11,"shown":11,"focus":"","ws":[{"id":11,"windows":[{"a":"0xa1","c":"kitty","t":"t"}]}]}""")
+        session.hear("""text {"t":[{"a":"0xa1","l":["${'$'} ls"]}]}""")
+        assertEquals(listOf("${'$'} ls"), session.model.value.text["0xa1"])
+    }
 }

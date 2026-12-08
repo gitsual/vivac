@@ -1766,75 +1766,8 @@ class LauncherAppTest {
     }
 
     @Test
-    fun `with the computer's screen online, the page left of the camp shows it and keeps it while away`() {
-        store.values[TwoFinger.TWO_UP.key] = Gesture.SEARCH.name
-        val conn = dev.vivac.launcher.pc.FakeRfbConn()
-        conn.server.feed(dev.vivac.launcher.pc.Wire.hello38(40, 20, "arch"))
-        val session = dev.vivac.launcher.pc.ScreenSession({ conn }, kotlinx.coroutines.Dispatchers.Default, dev.vivac.launcher.pc.Backoff(unitMs = 2))
-        val pcLine = dev.vivac.launcher.pc.PcLink(
-            object : dev.vivac.launcher.pc.PairingStore {
-                override fun load() = dev.vivac.launcher.pc.Pairing("t0k", "arch", null, 8223)
-                override fun save(p: dev.vivac.launcher.pc.Pairing) = Unit
-            },
-            { _, _, _ -> dev.vivac.launcher.pc.FakeConn("OK arch") },
-            backoff = dev.vivac.launcher.pc.Backoff(unitMs = 1), keepAliveMs = 50,
-        )
-        launcher = Launcher(FakeSource(listOf(termux, maps, settings)), store, actions, widgets).also { it.refresh() }
-        compose.setContent { LauncherApp(launcher, "mar 17 nov · 15:48", facts, actions, views, pc = pcLine, screen = session) }
-        compose.waitUntil(5000) { launcher.pcPage }
-        assertTrue("on the camp the screen is not dialled", session.state.value is dev.vivac.launcher.pc.ScreenState.Offline && !launcher.screenPage)
-        // Looking at the computer's touchpad is what asks for its screen.
-        compose.runOnUiThread { launcher.showPage(-1) }
-        compose.waitForIdle()
-        compose.waitUntil(5000) { launcher.screenPage }
-        compose.runOnUiThread { launcher.showPage(0) }
-        compose.waitForIdle()
-        assertFalse("not in view, no pictures asked for", session.visible)
-        compose.onNodeWithTag("screen").assertDoesNotExist()
-        // A swipe right from the camp lands on the computer's screen, left of it.
-        compose.onRoot().performTouchInput { swipe(Offset(width * 0.2f, centerY), Offset(width * 0.8f, centerY), 250) }
-        compose.mainClock.advanceTimeBy(2_000)
-        compose.waitForIdle()
-        assertEquals(Launcher.SCREEN_PAGE, launcher.page)
-        compose.onNodeWithTag("screen").assertIsDisplayed()
-        compose.waitUntil(3000) { session.visible }
-        compose.onNodeWithTag("screen").performTouchInput { click(center) }
-        compose.waitUntil(3000) { dev.vivac.launcher.pc.parseSaid(conn.afterHandshake()).any { it is dev.vivac.launcher.pc.Said.Pointer } }
-        // Two fingers on the screen are the computer's, not the camp's own gesture.
-        compose.onNodeWithTag("screen").performMultiModalInput {
-            touch {
-                down(0, Offset(centerX - 100f, centerY + 100f))
-                down(1, Offset(centerX + 100f, centerY + 100f))
-                repeat(10) { step ->
-                    moveTo(0, Offset(centerX - 100f, centerY + 100f - 30f * (step + 1)))
-                    moveTo(1, Offset(centerX + 100f, centerY + 100f - 30f * (step + 1)))
-                }
-                up(0)
-                up(1)
-            }
-        }
-        compose.waitUntil(3000) { dev.vivac.launcher.pc.parseSaid(conn.afterHandshake()).any { it is dev.vivac.launcher.pc.Said.Pointer && it.mask == 16 } }
-        assertEquals(Screen.CAMPAMENTO, launcher.screen)
-        assertEquals(Launcher.SCREEN_PAGE, launcher.page)
-        // Back home: the session stays, but no longer asks for pictures.
-        compose.runOnUiThread { launcher.back() }
-        compose.waitForIdle()
-        assertEquals(0, launcher.page)
-        compose.waitUntil(3000) { !session.visible }
-        assertTrue(session.state.value is dev.vivac.launcher.pc.ScreenState.Online)
-        assertFalse(conn.closed)
-        // The computer goes away while its page shows: the camp comes back.
-        compose.runOnUiThread { launcher.showPage(Launcher.SCREEN_PAGE) }
-        compose.waitForIdle()
-        conn.server.hangUp()
-        compose.waitUntil(5000) { !launcher.screenPage }
-        assertEquals(0, launcher.page)
-    }
-
-    @Test
-    fun `switching the computer link off stops dialing both links and takes their pages away`() {
+    fun `switching the computer link off stops dialing and takes its pages away`() {
         val pcDials = java.util.concurrent.atomic.AtomicInteger()
-        val screenDials = java.util.concurrent.atomic.AtomicInteger()
         val conn = dev.vivac.launcher.pc.FakeConn("OK arch")
         val link = dev.vivac.launcher.pc.PcLink(
             object : dev.vivac.launcher.pc.PairingStore {
@@ -1844,47 +1777,31 @@ class LauncherAppTest {
             { _, _, _ -> pcDials.incrementAndGet(); conn },
             backoff = dev.vivac.launcher.pc.Backoff(unitMs = 1), keepAliveMs = 50,
         )
-        val rfb = dev.vivac.launcher.pc.FakeRfbConn()
-        rfb.server.feed(dev.vivac.launcher.pc.Wire.hello38(40, 20, "arch"))
-        val session = dev.vivac.launcher.pc.ScreenSession({ screenDials.incrementAndGet(); rfb }, kotlinx.coroutines.Dispatchers.Default, dev.vivac.launcher.pc.Backoff(unitMs = 2))
         launcher = Launcher(FakeSource(listOf(termux, maps, settings)), store, actions, widgets).also { it.refresh() }
-        compose.setContent { LauncherApp(launcher, "mar 17 nov · 15:48", facts, actions, views, pc = link, screen = session) }
+        compose.setContent { LauncherApp(launcher, "mar 17 nov · 15:48", facts, actions, views, pc = link) }
         compose.waitUntil(5000) { launcher.pcPage }
-        compose.runOnUiThread { launcher.showPage(-1) }
-        compose.waitForIdle()
-        compose.waitUntil(5000) { launcher.screenPage }
-        // The screen's page came in while the pager was still on its way: settle, then go to the touchpad again.
-        compose.runOnUiThread { launcher.showPage(0) }
-        compose.mainClock.advanceTimeBy(2_000)
-        compose.waitForIdle()
         compose.runOnUiThread { launcher.showPage(-1) }
         compose.mainClock.advanceTimeBy(2_000)
         compose.waitForIdle()
         assertEquals(-1, launcher.page)
         compose.onNodeWithText("Conexión con el ordenador").assertIsDisplayed().performClick()
-        compose.waitUntil(5000) { !launcher.pcPage && !launcher.screenPage }
+        compose.waitUntil(5000) { !launcher.pcPage }
         assertFalse(launcher.pcLinkEnabled)
         assertEquals(0, launcher.page)
-        compose.waitUntil(5000) { conn.closed && rfb.closed }
+        compose.waitUntil(5000) { conn.closed }
         val pcSoFar = pcDials.get()
-        val screenSoFar = screenDials.get()
         Thread.sleep(300)
         compose.waitForIdle()
         assertEquals("no more dialing the touchpad", pcSoFar, pcDials.get())
-        assertEquals("no more dialing the screen", screenSoFar, screenDials.get())
         assertTrue(link.state.value is dev.vivac.launcher.pc.PcState.Offline)
-        assertTrue(session.state.value is dev.vivac.launcher.pc.ScreenState.Offline)
         compose.onNodeWithTag("pad").assertDoesNotExist()
-        // Back on, both come back.
+        // Back on, it dials again.
         compose.runOnUiThread { launcher.setPcLinkEnabled(true) }
-        // Polled with a deadline, not one fixed sleep: the dialers run on their own threads. waitForIdle (not
-        // waitUntil) so the paused main looper runs the restarted effects.
         val deadline = System.nanoTime() + 5_000_000_000
         compose.runOnUiThread { launcher.showPage(-1) }
         compose.waitForIdle()
-        val dialing = { pcDials.get() > pcSoFar && screenDials.get() > screenSoFar }
-        while (!dialing() && System.nanoTime() < deadline) { compose.waitForIdle(); Thread.sleep(10) }
-        assertTrue("dialing again once back on", dialing())
+        while (pcDials.get() <= pcSoFar && System.nanoTime() < deadline) { compose.waitForIdle(); Thread.sleep(10) }
+        assertTrue("dialing again once back on", pcDials.get() > pcSoFar)
     }
 
     @Test
@@ -1951,7 +1868,7 @@ class LauncherAppTest {
         compose.runOnUiThread { launcher.openSettings() }
         compose.waitForIdle()
         compose.onNodeWithText("el ordenador no le empuja nada", substring = true).performScrollTo().assertIsDisplayed()
-        compose.onNodeWithText("touchpad, los escritorios 11–20 y la pantalla", substring = true).assertExists()
+        compose.onNodeWithText("touchpad y los escritorios 11–20", substring = true).assertExists()
         assertFalse(launcher.tsOnCell)
         compose.onNodeWithText("Tailscale con datos móviles").performScrollTo().performClick()
         assertTrue(launcher.tsOnCell)

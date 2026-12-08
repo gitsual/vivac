@@ -17,7 +17,9 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.test.assertTextContains
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -26,7 +28,8 @@ import org.junit.runner.RunWith
 class NativePageTest {
     @get:Rule val compose = createComposeRule()
     private val calls = mutableListOf<String>()
-    private var jpeg: ByteArray? = null
+    private val viewed = mutableListOf<Int>()
+    private val asked = mutableListOf<String>()
     private var live by mutableStateOf(snap())
 
     /** The computer answers a swap with a fresh snapshot of the other set, as the real one does. */
@@ -55,13 +58,12 @@ class NativePageTest {
             live,
             onSwap = { calls += "swap"; swapped() },
             onFocus = { calls += "focus $it" }, onClose = { calls += "close $it" }, onMove = { a, n -> calls += "move $a $n" },
-            picture = { calls += "picture $it"; jpeg },
+            onViewing = { viewed += it },
+            route = "USB",
+            screenOn = false,
+            setScreen = { asked += "screen $it" },
+            setLink = { asked += "link $it" },
         )
-    }
-
-    private fun pngBytes(): ByteArray {
-        val bmp = android.graphics.Bitmap.createBitmap(8, 8, android.graphics.Bitmap.Config.ARGB_8888)
-        return java.io.ByteArrayOutputStream().also { bmp.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, it) }.toByteArray()
     }
 
     @Test
@@ -96,26 +98,59 @@ class NativePageTest {
     }
 
     @Test
-    fun `a tap on the body asks for one picture, shows it, and a window on a hidden desktop is focused first`() {
-        jpeg = pngBytes()
+    fun `the thin bar tops the page, above the desktops row, with the route and the two switches`() {
         show()
-        compose.onNodeWithTag("native:body:0xa1").performClick()
-        compose.waitUntil(3000) { calls.contains("picture 0xa1") }
-        compose.onNodeWithContentDescription("Ventana claude").assertExists()
-        assertEquals("on the shown desktop no focus is needed", listOf("picture 0xa1"), calls)
-        calls.clear()
-        compose.onNodeWithContentDescription("Escritorio 13").performClick()
-        compose.onNodeWithTag("native:body:0xc3").performClick()
-        compose.waitUntil(3000) { calls.contains("picture 0xc3") }
-        assertEquals(listOf("focus 0xc3", "picture 0xc3"), calls)
+        compose.onNodeWithText("USB").assertIsDisplayed()
+        val bar = compose.onNodeWithTag("pc:switches").fetchSemanticsNode().boundsInRoot
+        val row = compose.onNodeWithText("ORDENADOR · 11–20").fetchSemanticsNode().boundsInRoot
+        assertTrue("bar ${bar} above row ${row}", bar.bottom <= row.top)
+        assertEquals(40f, bar.height / compose.density.density, 1f)
+        compose.onNodeWithContentDescription("Pantalla del móvil").performClick()
+        compose.onNodeWithContentDescription("Conexión con el ordenador").performClick()
+        assertEquals(listOf("screen true", "link false"), asked)
     }
 
     @Test
-    fun `no picture says so and does not crash`() {
-        jpeg = null
-        show()
+    fun `without the bar's callbacks it is not drawn`() {
+        compose.setContent { NativePage(snap(), onSwap = {}, onFocus = {}, onClose = {}, onMove = { _, _ -> }) }
+        compose.onNodeWithTag("pc:switches").assertDoesNotExist()
+    }
+
+    @Test
+    fun `a card shows the terminal text of its window, the prompt apart, and never a picture`() {
+        val withText = snap().after("text", """{"t":[{"a":"0xa1","l":["lorty@arch ~ ${'$'} make","built ok"]}]}""")
+        show(withText)
+        compose.onNodeWithTag("native:body:0xa1").assertTextContains("lorty@arch ~ ${'$'} make", substring = true)
+        compose.onNodeWithTag("native:body:0xa1").assertTextContains("built ok", substring = true)
+        // The other kitty window has no text: app and title, as for any window that is not a terminal.
+        compose.onNodeWithTag("native:body:0xb2").assertTextContains("kitty · shell")
         compose.onNodeWithTag("native:body:0xa1").performClick()
-        compose.onNodeWithText("Sin imagen").assertIsDisplayed()
+        compose.onNodeWithTag("native:body:0xb2").performClick()
+        assertEquals("a tap on the body asks for nothing", emptyList<String>(), calls)
+    }
+
+    @Test
+    fun `a window that is not a terminal shows its app and title`() {
+        show()
+        compose.onNodeWithContentDescription("Escritorio 13").performClick()
+        compose.onNodeWithTag("native:body:0xc3").assertTextContains("foot · logs")
+    }
+
+    @Test
+    fun `the page says which desktop it looks at, at first and at each pill`() {
+        show()
+        compose.waitForIdle()
+        compose.onNodeWithContentDescription("Escritorio 13").performClick()
+        compose.waitForIdle()
+        assertEquals(listOf(11, 13), viewed)
+    }
+
+    @Test
+    fun `promptSplit takes the shell or Claude prompt apart from the rest`() {
+        assertEquals("lorty@arch ~ ${'$'} " to "make", promptSplit("lorty@arch ~ ${'$'} make"))
+        assertEquals("> " to "hello", promptSplit("> hello"))
+        assertEquals("" to "plain output", promptSplit("plain output"))
+        assertEquals("a long line without a prompt".repeat(3), promptSplit("a long line without a prompt".repeat(3)).second)
     }
 
     @Test
@@ -132,7 +167,7 @@ class NativePageTest {
 
     @Test
     fun `without an answer the page does not pretend, the button asks and the set stays as the computer said`() {
-        compose.setContent { NativePage(snap(), onSwap = { calls += "swap" }, onFocus = {}, onClose = {}, onMove = { _, _ -> }, picture = { null }) }
+        compose.setContent { NativePage(snap(), onSwap = { calls += "swap" }, onFocus = {}, onClose = {}, onMove = { _, _ -> }) }
         compose.onNodeWithText("Ver 1–10").performClick()
         compose.onNodeWithText("ORDENADOR · 11–20").assertIsDisplayed()
         compose.onNodeWithText("Ver 1–10").assertIsDisplayed()

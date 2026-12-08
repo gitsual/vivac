@@ -46,34 +46,29 @@ class MainActivityTest {
     private val prefs get() = app.getSharedPreferences("home", 0)
     private lateinit var clock: AppWidgetProviderInfo
 
-    private val screenDials = java.util.concurrent.atomic.AtomicInteger()
     private val pcDials = java.util.concurrent.atomic.AtomicInteger()
 
-    // The tests must never reach the live desktop (wayvnc on 127.0.0.1:5900, vivac-pc-pad): every dial is a fake.
+    // The tests must never reach the live desktop (vivac-pc-pad): every dial is a fake.
     @Before
     fun noRealComputer() {
         // The phone is on Wi-Fi, so the computer's network address is one worth dialling.
         val cm = app.getSystemService(android.net.ConnectivityManager::class.java)
         val wifi = org.robolectric.shadows.ShadowNetworkCapabilities.newInstance().also { shadowOf(it).addTransportType(android.net.NetworkCapabilities.TRANSPORT_WIFI) }
         shadowOf(cm).setNetworkCapabilities(cm.activeNetwork, wifi)
-        MainActivity.screenDialer = { dev.vivac.launcher.pc.ScreenDialer { screenDials.incrementAndGet(); throw java.io.IOException("no screen in tests") } }
         MainActivity.pcDialer = dev.vivac.launcher.pc.Dialer { _, _, _ -> pcDials.incrementAndGet(); null }
     }
 
     @After
     fun realComputerBack() {
-        MainActivity.screenDialer = MainActivity.REAL_SCREEN_DIALER
         MainActivity.pcDialer = MainActivity.REAL_PC_DIALER
     }
 
     @Test
-    fun `on screen it looks for the computer only through the dialers it is given`() {
+    fun `on screen it looks for the computer only through the dialer it is given`() {
         start()
         // The touchpad link only dials once paired: pair it, and it asks the fake.
         dev.vivac.launcher.pc.PairReceiver.store(app).save(dev.vivac.launcher.pc.Pairing("t0k", "arch", "100.1.2.3", 8223))
         compose.waitUntil(10_000) { pcDials.get() > 0 }
-        // The screen's line waits for one of the computer's pages to be in view: on the camp it is never dialled.
-        assertEquals(0, screenDials.get())
     }
 
     @Before

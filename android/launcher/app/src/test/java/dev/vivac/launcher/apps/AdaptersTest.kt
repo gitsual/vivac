@@ -368,6 +368,17 @@ class AdaptersTest {
     }
 
     @Test
+    fun `Wi-Fi and Bluetooth are read from Android, and switching them says no without Shizuku`() {
+        val actions = AppActions(app)
+        // Robolectric's Wi-Fi is on; its Bluetooth adapter is off.
+        assertEquals(true, actions.wifiOn())
+        assertEquals(false, actions.bluetoothOn())
+        // No Shizuku service here: vivac cannot switch them, and the launcher falls back to Android's page.
+        assertEquals(false, actions.setWifi(false))
+        assertEquals(false, actions.setBluetooth(true))
+    }
+
+    @Test
     fun `rotation changes only with permission to change settings, and an app's notification page opens`() {
         val actions = AppActions(app)
         // Whatever Android answers about the permission, vivac follows it.

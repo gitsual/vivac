@@ -19,18 +19,21 @@ data class Workspaces(
     val shown: Int = 0,
     val focus: String = "",
     val ws: List<NativeWorkspace> = emptyList(),
+    /** What each terminal window shows, its last lines by address; a window the computer sent none for is not here. */
+    val text: Map<String, List<String>> = emptyMap(),
 ) {
     fun windows(id: Int): List<NativeWindow> = ws.firstOrNull { it.id == id }?.windows.orEmpty()
 
     /** The workspaces with something in them. */
     fun occupied(): List<Int> = ws.filter { it.windows.isNotEmpty() }.map { it.id }
 
-    /** Applies one `n` message: `snap` (everything), `ws` (one workspace replaced) or `meta` (shown and focus). */
+    /** Applies one `n` message: `snap` (everything), `ws` (one workspace replaced), `meta` (shown and focus) or `text`. */
     fun after(kind: String, json: String): Workspaces = try {
         when (kind) {
             "snap" -> snapshot(JSONObject(json)) ?: this
             "ws" -> replaced(JSONObject(json)) ?: this
             "meta" -> JSONObject(json).let { copy(shown = it.getInt("shown"), focus = it.optString("focus", "")) }
+            "text" -> heard(JSONObject(json))
             else -> this
         }
     } catch (_: JSONException) {
@@ -40,13 +43,35 @@ data class Workspaces(
     private fun snapshot(o: JSONObject): Workspaces? {
         val list = o.optJSONArray("ws") ?: return null
         val spaces = (0 until list.length()).map { workspace(list.optJSONObject(it) ?: return null) ?: return null }
-        return Workspaces(o.getInt("set"), o.optInt("shown", 0), o.optString("focus", ""), spaces)
+        return Workspaces(o.getInt("set"), o.optInt("shown", 0), o.optString("focus", ""), spaces).keepingText(text)
+    }
+
+    /** The text of the windows that are still here: a closed window's text goes with it. */
+    private fun keepingText(old: Map<String, List<String>>): Workspaces {
+        val here = ws.flatMap { w -> w.windows.map { it.addr } }.toSet()
+        return copy(text = old.filterKeys { it in here })
+    }
+
+    /** `{"t":[{"a":ADDR,"l":[lines]}]}`: those windows' text replaced (an empty list clears it); windows not known are ignored. */
+    private fun heard(o: JSONObject): Workspaces {
+        val list = o.optJSONArray("t") ?: return this
+        val here = ws.flatMap { w -> w.windows.map { it.addr } }.toSet()
+        var next = text
+        for (i in 0 until minOf(list.length(), MAX_TEXTS)) {
+            val e = list.optJSONObject(i) ?: continue
+            val addr = e.optString("a", "")
+            val lines = e.optJSONArray("l") ?: continue
+            if (addr !in here) continue
+            val got = (0 until minOf(lines.length(), MAX_LINES)).map { lines.optString(it, "").take(MAX_COLS) }
+            next = if (got.isEmpty()) next - addr else next + (addr to got)
+        }
+        return if (next == text) this else copy(text = next)
     }
 
     private fun replaced(o: JSONObject): Workspaces? {
         val next = workspace(o) ?: return null
         if (ws.none { it.id == next.id }) return null
-        return copy(ws = ws.map { if (it.id == next.id) next else it })
+        return copy(ws = ws.map { if (it.id == next.id) next else it }).keepingText(text)
     }
 
     private fun workspace(o: JSONObject): NativeWorkspace? {
@@ -62,5 +87,16 @@ data class Workspaces(
         return NativeWindow(addr, w.optString("c", ""), w.optString("t", ""))
     }
 
-    private companion object { val ADDRESS = Regex("0x[0-9a-f]{1,16}") }
+    private companion object {
+        val ADDRESS = Regex("0x[0-9a-f]{1,16}")
+        const val MAX_TEXTS = 8
+        const val MAX_LINES = 20
+        const val MAX_COLS = 120
+    }
 }
+
+private val PROMPT = Regex("""^(.{0,60}?[$#%>❯»] )(.*)$""")
+
+/** A terminal line apart into its prompt (`lorty@arch ~ $ `, `> `) and what follows; no prompt: all of it is the rest. */
+fun promptSplit(line: String): Pair<String, String> =
+    PROMPT.find(line)?.let { it.groupValues[1] to it.groupValues[2] } ?: ("" to line)

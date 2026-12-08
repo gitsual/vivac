@@ -431,6 +431,16 @@ class PcLinkTest {
     }
 
     @Test
+    fun `a one-off fetch given a garbled header, or a file cut short, fails and closes the line`() {
+        val garbled = FakeConn("OK arch").apply { onUpdate = listOf("u x 5") }
+        assertEquals(Fetch.Failed, runBlocking { link { garbled }.fetchUpdateOnce() })
+        assertTrue(garbled.closed)
+        val cut = FakeConn("OK arch").apply { onUpdate = listOf("u 42 9"); apk = byteArrayOf(1, 2) }
+        assertEquals(Fetch.Failed, runBlocking { link { cut }.fetchUpdateOnce() })
+        assertTrue(cut.closed)
+    }
+
+    @Test
     fun `a one-off fetch while the link is up rides the live line`() {
         val usb = FakeConn("OK arch").apply { onUpdate = listOf("u none") }
         val l = link { usb }

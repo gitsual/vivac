@@ -59,6 +59,7 @@ class PadTest {
         assertEquals(Inbound.Native("snap", "{\"set\":11}"), Pad.inbound("n snap {\"set\":11}"))
         assertEquals(Inbound.Native("meta", "{}"), Pad.inbound("n meta {}"))
         assertEquals(Inbound.Native("ws", "{}"), Pad.inbound("n ws {}"))
+        assertEquals(Inbound.Native("text", "{}"), Pad.inbound("n text {}"))
     }
 
     @Test
@@ -80,6 +81,7 @@ class PadTest {
     fun `the workspaces feed and the window actions are one line each`() {
         assertEquals("n on", Pad.native(true))
         assertEquals("n off", Pad.native(false))
+        assertEquals("n ws 13", Pad.nativeView(13))
         assertEquals("n swap", Pad.swap())
         assertEquals("a f 0xa1", Pad.focus("0xa1"))
         assertEquals("a x 0xa1", Pad.close("0xa1"))

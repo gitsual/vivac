@@ -180,7 +180,7 @@ class Launcher(
     /** Whether the computer answers, so its page waits left of the camp. */
     var pcPage by mutableStateOf(false); private set
 
-    /** Whether vivac talks to the computer at all (touchpad and screen); on until you switch it off. */
+    /** Whether vivac talks to the computer at all (touchpad and workspaces); on until you switch it off. */
     val pcLinkEnabled: Boolean get() = linkOn
     private var linkOn by mutableStateOf(store.get(KEY_PC_LINK) != "0")
 
@@ -212,7 +212,7 @@ class Launcher(
         if (!on) onFarewell()
         linkOn = on
         store.put(mapOf(KEY_PC_LINK to if (on) "1" else "0"))
-        if (!on) { pcAvailable(false); screenAvailable(false) }
+        if (!on) pcAvailable(false)
     }
 
     /** The computer came or went; gone, its page goes too and the camp shows. */
@@ -221,14 +221,6 @@ class Launcher(
         if (!on && (page == -1 || page == NATIVE_PAGE)) page = 0
     }
 
-    /** Whether the computer's screen session is online, so its page waits left of the camp, past the touchpad ([SCREEN_PAGE]). */
-    var screenPage by mutableStateOf(false); private set
-
-    /** The computer's screen came or went; gone while in view, the camp shows. */
-    fun screenAvailable(on: Boolean) {
-        screenPage = on && pcLinkEnabled
-        if (!on && page == SCREEN_PAGE) page = 0
-    }
     /** The widget whose card is open (after a long press on it). */
     var editing by mutableStateOf<Int?>(null); private set
     var screen by mutableStateOf(Screen.CAMPAMENTO); private set
@@ -1201,7 +1193,6 @@ class Launcher(
     /** Shows [page]: the camp, a ladera, or the empty one past the last, where a new ladera starts. */
     fun showPage(page: Int) {
         this.page = when (page) {
-            SCREEN_PAGE -> if (screenPage) SCREEN_PAGE else 0
             NATIVE_PAGE -> if (pcPage) NATIVE_PAGE else 0
             else -> page.coerceIn(if (pcPage) -1 else 0, board.pages)
         }
@@ -1391,12 +1382,9 @@ class Launcher(
 
     companion object {
         /**
-         * The computer's screen page, leftmost, past the touchpad. Negative, so every rule for laderas (page > 0) leaves it
-         * out and Back from it goes home as from the touchpad; not -1, which is the touchpad; and small, so no page
-         * arithmetic can overflow on it.
+         * The computer's workspaces 11-20, as a page of vivac's own, between the touchpad and the camp. Negative, so every
+         * rule for laderas (page > 0) leaves it out and Back from it goes home as from the touchpad; not -1, the touchpad.
          */
-        const val SCREEN_PAGE = -2
-        /** The computer's workspaces 11-20, as a page of vivac's own. */
         const val NATIVE_PAGE = -3
         const val KEY_DOCK = "dock"
         const val KEY_PINNED = "pinned"

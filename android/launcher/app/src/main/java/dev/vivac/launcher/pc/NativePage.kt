@@ -1,13 +1,12 @@
 package dev.vivac.launcher.pc
 
-import android.graphics.BitmapFactory
-import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
@@ -22,11 +21,10 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -34,7 +32,6 @@ import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.scale
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
-import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.onGloballyPositioned
@@ -42,13 +39,16 @@ import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import dev.vivac.launcher.theme.Ink
 import dev.vivac.launcher.theme.Type
-import kotlinx.coroutines.launch
 import kotlin.math.roundToInt
 
 /** What is being carried to another desktop: the window and where on the page the finger is. */
@@ -57,8 +57,10 @@ private data class Carry(val win: NativeWindow, val title: String, val at: Offse
 /**
  * The computer's workspaces as a page of vivac's own: ten pills for the ten desktops (a dot where something is
  * open), and under them the windows of the one in view as cards. A tap on a card's header focuses its window on the
- * computer, the cross closes it, the six dots are carried to a pill to move it there, and a tap on the card's body asks
- * for one picture of the window ([picture]; never streamed). "Ver 1–10" swaps the two sets on the computer and shows the one that becomes the phone's.
+ * computer, the cross closes it, the six dots are carried to a pill to move it there. A card's body is the text its
+ * terminal shows ([Workspaces.text], the last lines that fit), or the app and title of a window that is not one; never
+ * a picture. "Ver 1–10" swaps the two sets on the computer and shows the one that becomes the phone's. Above it all,
+ * one thin bar: the route, then the "Pantalla" and "Ordenador" switches (each only with its callback).
  */
 @Composable
 fun NativePage(
@@ -68,16 +70,23 @@ fun NativePage(
     onFocus: (String) -> Unit,
     onClose: (String) -> Unit,
     onMove: (String, Int) -> Unit,
-    picture: suspend (String) -> ByteArray?,
+    /** Which desktop the page looks at now (the shown one at first, then each pill); the computer sends that one's text. */
+    onViewing: (Int) -> Unit = {},
     modifier: Modifier = Modifier,
+    /** The way to the computer ("USB", "Wi‑Fi", "Tailscale"), in the bar's chip; null, no chip. */
+    route: String? = null,
+    /** Whether the phone is the computer's extra screen, as far as vivac knows. */
+    screenOn: Boolean = false,
+    /** Turns the phone's screen mode on the computer on or off; null hides that switch. */
+    setScreen: ((Boolean) -> Unit)? = null,
+    /** Switches the whole computer link off; null hides that switch. */
+    setLink: ((Boolean) -> Unit)? = null,
 ) {
     val base = model.set
     var picked by remember(base) { mutableStateOf<Int?>(null) }
     val viewing = picked ?: model.shown.takeIf { it in base until base + 10 } ?: base
     val occupied = model.occupied()
-    val pictures = remember { mutableStateMapOf<String, androidx.compose.ui.graphics.ImageBitmap?>() }
-    val unseen = remember { mutableStateMapOf<String, Boolean>() }
-    val scope = rememberCoroutineScope()
+    LaunchedEffect(viewing) { onViewing(viewing) }
 
     var origin by remember { mutableStateOf(Offset.Zero) }
     val pills = remember { mutableMapOf<Int, Rect>() }
@@ -99,6 +108,23 @@ fun NativePage(
 
     Box(modifier.onGloballyPositioned { origin = it.positionInRoot() }) {
         Column(Modifier.fillMaxSize()) {
+            if (route != null || setScreen != null || setLink != null) Row(
+                Modifier.fillMaxWidth().height(40.dp).background(Ink.deep.copy(alpha = 0.7f), RoundedCornerShape(14.dp))
+                    .padding(start = 8.dp, end = 2.dp).testTag("pc:switches"),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(2.dp),
+            ) {
+                if (route != null) Text(
+                    route,
+                    style = Type.cota.copy(color = Ink.okText),
+                    modifier = Modifier.border(1.dp, Ink.ok, RoundedCornerShape(8.dp)).padding(horizontal = 7.dp, vertical = 1.dp),
+                )
+                if (setScreen != null) BarToggle("Pantalla", "Pantalla del móvil", screenOn, setScreen, Modifier.weight(1f))
+                if (setLink != null) {
+                    Box(Modifier.width(1.dp).height(20.dp).background(Ink.field))
+                    BarToggle("Ordenador", "Conexión con el ordenador", true, setLink, Modifier.weight(1f))
+                }
+            }
             Row(Modifier.fillMaxWidth().heightIn(min = 44.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
                 val label = if (carry != null) "Suelta en un escritorio" else "Ordenador · ${base}–${base + 9}"
                 Text(label.uppercase(), style = Type.cota.copy(color = if (carry != null) Ink.accentText else Ink.textMuted))
@@ -159,7 +185,7 @@ fun NativePage(
                                 horizontalArrangement = Arrangement.spacedBy(10.dp),
                             ) {
                                 Box(Modifier.size(40.dp).background(Ink.field, RoundedCornerShape(13.dp)), contentAlignment = Alignment.Center) {
-                                    Text(">_", style = Type.mono.copy(color = Ink.accentText))
+                                    Text(">_", style = Type.mono.copy(color = toneOf(w)))
                                 }
                                 Column(Modifier.weight(1f)) {
                                     Text(w.title.ifEmpty { w.cls }, style = Type.body.copy(fontSize = androidx.compose.ui.unit.TextUnit(14f, androidx.compose.ui.unit.TextUnitType.Sp)), maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -202,28 +228,36 @@ fun NativePage(
                                 contentAlignment = Alignment.Center,
                             ) { Text("✕", style = Type.body.copy(color = Ink.textMuted)) }
                         }
-                        Box(
+                        BoxWithConstraints(
                             Modifier
                                 .weight(1f)
                                 .fillMaxWidth()
                                 .background(Ink.deep, RoundedCornerShape(20.dp))
-                                .clickable {
-                                    scope.launch {
-                                        // A window on a desktop that is not in view: bring the desktop first.
-                                        if (viewing != model.shown) onFocus(w.addr)
-                                        val bytes = picture(w.addr)
-                                        val bitmap = bytes?.let { BitmapFactory.decodeByteArray(it, 0, it.size) }
-                                        pictures[w.addr] = bitmap?.asImageBitmap()
-                                        unseen[w.addr] = bitmap == null
-                                    }
-                                }
                                 .padding(12.dp)
+                                .semantics(mergeDescendants = true) {}
                                 .testTag("native:body:${w.addr}"),
                             contentAlignment = Alignment.Center,
                         ) {
-                            val shot = pictures[w.addr]
-                            if (shot != null) Image(shot, contentDescription = "Ventana ${w.title}", Modifier.fillMaxSize())
-                            else Text(if (unseen[w.addr] == true) "Sin imagen" else "Toca para ver la ventana", style = Type.small, textAlign = TextAlign.Center)
+                            val lines = model.text[w.addr]
+                            if (lines != null) {
+                                // The tail of the screen is what matters: as many of the last lines as the card holds.
+                                val fit = (maxHeight / 16.dp).toInt().coerceAtLeast(1)
+                                val tone = toneOf(w)
+                                Text(
+                                    buildAnnotatedString {
+                                        lines.takeLast(fit).forEachIndexed { i, line ->
+                                            if (i > 0) append("\n")
+                                            val (prompt, rest) = promptSplit(line)
+                                            withStyle(SpanStyle(color = tone)) { append(prompt) }
+                                            append(rest)
+                                        }
+                                    },
+                                    Modifier.fillMaxSize(),
+                                    style = Type.mono.copy(color = Ink.text),
+                                    softWrap = false,
+                                    overflow = TextOverflow.Clip,
+                                )
+                            } else Text(listOf(w.cls, w.title).filter { it.isNotEmpty() }.joinToString(" · "), style = Type.small, textAlign = TextAlign.Center)
                         }
                     }
                 }
@@ -246,4 +280,11 @@ fun NativePage(
             ) { Text(c.title, style = Type.label, maxLines = 1, overflow = TextOverflow.Ellipsis) }
         }
     }
+}
+
+/** The colour of a terminal window: Claude Code's coral, a shell's green, anything else glacier blue. */
+private fun toneOf(w: NativeWindow): Color = when {
+    "claude" in w.title.lowercase() || "claude" in w.cls.lowercase() || w.title.startsWith("✳") -> Ink.tileTones[1]
+    w.cls.lowercase().contains("kitty") -> Ink.tileTones[3]
+    else -> Ink.tileTones[2]
 }

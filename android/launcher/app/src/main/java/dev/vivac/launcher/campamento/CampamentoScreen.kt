@@ -169,9 +169,7 @@ fun CampamentoScreen(
     status: PhoneStatus = PhoneStatus(),
     /** The computer's touchpad, directly left of the camp (page -1), while the computer answers. */
     pad: (@Composable (Modifier) -> Unit)? = null,
-    /** The computer's screen, left of the touchpad (or of the camp without one) ([dev.vivac.launcher.core.Launcher.SCREEN_PAGE]), while its session is online. */
-    screen: (@Composable (Modifier) -> Unit)? = null,
-    /** The computer's workspaces 11-20, between the touchpad and the screen ([dev.vivac.launcher.core.Launcher.NATIVE_PAGE]), while the computer answers. */
+    /** The computer's workspaces 11-20, between the touchpad and the camp ([dev.vivac.launcher.core.Launcher.NATIVE_PAGE]), while the computer answers. */
     native: (@Composable (Modifier) -> Unit)? = null,
 ) {
     drag.locked = locked
@@ -180,17 +178,15 @@ fun CampamentoScreen(
     var rootOrigin by remember { mutableStateOf(Offset.Zero) }
     // Where the computer's pad is on screen while its page shows: the camp's own gestures leave it alone.
     var padArea by remember { mutableStateOf<androidx.compose.ui.geometry.Rect?>(null) }
-    // Likewise the computer's screen: its page takes every touch for the computer.
-    var screenArea by remember { mutableStateOf<androidx.compose.ui.geometry.Rect?>(null) }
     // And the workspaces page, which drags windows between desktops with its own finger.
     var nativeArea by remember { mutableStateOf<androidx.compose.ui.geometry.Rect?>(null) }
-    val onPad: (Offset) -> Boolean = { at -> listOfNotNull(padArea, screenArea, nativeArea).any { it.contains(at + rootOrigin) } }
+    val onPad: (Offset) -> Boolean = { at -> listOfNotNull(padArea, nativeArea).any { it.contains(at + rootOrigin) } }
     // The settings button's centre on screen: the summit of the rings and the source of the beam.
     var lamp by remember { mutableStateOf<Offset?>(null) }
     val currentPage by rememberUpdatedState(page)
     // Every ladera in use, and one more past the last, empty, to start a new one.
     val shownPages = board.pages + 1
-    val layout = dev.vivac.launcher.core.PagerPages(pad = pad != null, screen = screen != null, native = native != null, shown = shownPages)
+    val layout = dev.vivac.launcher.core.PagerPages(pad = pad != null, native = native != null, shown = shownPages)
     val pageCount by rememberUpdatedState(shownPages)
     // Holding a carried thing at the left or right edge for a moment turns the page, once per visit to the edge.
     LaunchedEffect(drag.held) {
@@ -244,9 +240,9 @@ fun CampamentoScreen(
                     battery = (facts.batteryPercent to facts.charging).takeIf { bare },
                 ) { lamp = it }
             }
-            // A new pager when the computer's touchpad, workspaces or screen comes or goes: all sit left of the camp, so any
+            // A new pager when the computer's touchpad or workspaces comes or goes: both sit left of the camp, so either
             // shifts the camp's index, and a fresh pager keeps the camp in its place on screen.
-            val pager = androidx.compose.runtime.key(pad != null, screen != null, native != null) { rememberPagerState(initialPage = layout.indexOf(page)) { layout.count } }
+            val pager = androidx.compose.runtime.key(pad != null, native != null) { rememberPagerState(initialPage = layout.indexOf(page)) { layout.count } }
             // The launcher decides the page (home, a widget sent elsewhere); a swipe tells it where you went.
             LaunchedEffect(page, pager) { layout.indexOf(page).let { if (pager.currentPage != it) pager.animateScrollToPage(it) } }
             // Only where a swipe settles: the first value is where the pager already was, and on its way to a page
@@ -278,10 +274,6 @@ fun CampamentoScreen(
             ) { index ->
                 val view = layout.viewAt(index)
                 val p = (view as? dev.vivac.launcher.core.PageView.Ladera)?.page ?: if (view == dev.vivac.launcher.core.PageView.Camp) 0 else -1
-                if (view == dev.vivac.launcher.core.PageView.Screen && screen != null) Box(Modifier.fillMaxSize().onGloballyPositioned { screenArea = it.boundsInRoot() }) {
-                    androidx.compose.runtime.DisposableEffect(Unit) { onDispose { screenArea = null } }
-                    screen(Modifier.fillMaxSize())
-                } else
                 if (view == dev.vivac.launcher.core.PageView.Native && native != null) Box(Modifier.fillMaxSize().onGloballyPositioned { nativeArea = it.boundsInRoot() }) {
                     androidx.compose.runtime.DisposableEffect(Unit) { onDispose { nativeArea = null } }
                     native(Modifier.fillMaxSize())

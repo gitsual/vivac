@@ -147,6 +147,10 @@ class AppIconsTest {
         assertEquals(listOf(IconPackInfo("a.pack", "Arcticons"), IconPackInfo("z.pack", "Zeta")), AppIcons.packs(app))
         assertEquals(emptyMap<String, String>(), AppIcons.readFilter(app, "not.installed"))
         assertNull(AppIcons.drawableOf(app, "not.installed", "x"))
+        // An installed package (vivac itself): its drawables are found by name, a pack without an appfilter reads as empty.
+        assertNotNull(AppIcons.drawableOf(app, app.packageName, "ic_launcher_foreground"))
+        assertNull(AppIcons.drawableOf(app, app.packageName, "no_such_icon"))
+        assertEquals(emptyMap<String, String>(), AppIcons.readFilter(app, app.packageName))
         val real = AppIcons(app)
         runBlocking { assertNull(real.load("not.installed", IconChoice(IconStyle.PACK, "not.installed"))) }
         runBlocking { real.load(app.packageName, IconChoice(IconStyle.ORIGINAL)) }

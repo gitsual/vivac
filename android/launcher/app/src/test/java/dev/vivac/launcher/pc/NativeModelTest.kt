@@ -71,4 +71,21 @@ class NativeModelTest {
         assertEquals(listOf(NativeWindow("0xa1", "", "")), m.windows(11))
         assertTrue(m.ws.size == 1)
     }
+
+    @Test
+    fun `terminal text is kept per window, replaced, emptied, and dropped with its window`() {
+        val first = Workspaces().after("snap", snap(11, 11, "", Triple(11, "0xa1", "one"), Triple(12, "0xb2", "two")))
+        val a = first.after("text", """{"t":[{"a":"0xa1","l":["x","y"]},{"a":"0xb2","l":["z"]}]}""")
+        assertEquals(mapOf("0xa1" to listOf("x", "y"), "0xb2" to listOf("z")), a.text)
+        val b = a.after("text", """{"t":[{"a":"0xa1","l":["new"]}]}""")
+        assertEquals(mapOf("0xa1" to listOf("new"), "0xb2" to listOf("z")), b.text)
+        assertEquals("an empty list is no text", mapOf("0xb2" to listOf("z")), b.after("text", """{"t":[{"a":"0xa1","l":[]}]}""").text)
+        assertEquals("a window the phone never heard of has no text", a, a.after("text", """{"t":[{"a":"0xee","l":["q"]}]}"""))
+        assertEquals("a bad address is ignored", a, a.after("text", """{"t":[{"a":"nope","l":["q"]}]}"""))
+        val closed = a.after("ws", """{"id":12,"windows":[]}""")
+        assertEquals("a closed window's text goes with it", mapOf("0xa1" to listOf("x", "y")), closed.text)
+        assertEquals("a new snapshot keeps the text of windows still there", a.text, a.after("snap", snap(11, 11, "", Triple(11, "0xa1", "one"), Triple(12, "0xb2", "two"))).text)
+        assertEquals(a, a.after("text", "{"))
+        assertEquals(a, a.after("text", """{"t":5}"""))
+    }
 }
