@@ -711,9 +711,9 @@ def main(tab: str = "cpu") -> int:
   background: {p['successSoft']}; color: {p['successText']}; }}
 .vivac .sys-pill.warn {{ background: {p['warnSoft']}; color: {p['accent']}; }}
 .vivac .sys-pill.alert {{ background: {p['alertSoft']}; color: {p['alertText']}; }}
-.vivac .sys-card {{ background: {p['surface']}; border-radius: 12px; padding: 14px; }}
-.vivac .sys-hero {{ background: {p['surface']}; border-radius: 12px; padding: 12px; }}
-.vivac .sys-strip {{ background: {p['surface']}; border-radius: 12px; padding: 8px 4px; }}
+.vivac .sys-card {{ background: {p['surface']}; border-radius: 10px; padding: 14px; }}
+.vivac .sys-hero {{ background: {p['surface']}; border-radius: 10px; padding: 12px; }}
+.vivac .sys-strip {{ background: {p['surface']}; border-radius: 10px; padding: 8px 4px; }}
 .vivac .sys-sep {{ background: {p['line']}; min-width: 1px; }}
 .vivac .sys-k {{ font-size: 11px; letter-spacing: 1px; font-weight: 700; color: {p['textSecondary']}; }}
 .vivac .sys-v {{ font-size: 15px; font-weight: 700; color: {p['text']}; }}
@@ -733,7 +733,7 @@ def main(tab: str = "cpu") -> int:
 .vivac .sys-dot {{ min-width: 8px; min-height: 8px; border-radius: 2px; }}
 .vivac .sys-kind {{ font-size: 12px; color: {p['textSecondary']}; background: {p['surfaceAlt']};
   border-radius: 10px; padding: 1px 10px; }}
-.vivac .sys-disk {{ background: {p['surface']}; border-radius: 12px; padding: 10px 14px; }}
+.vivac .sys-disk {{ background: {p['surface']}; border-radius: 10px; padding: 10px 14px; }}
 .vivac .sys-disk.alert {{ background: {p['alertSoft']}; box-shadow: inset 0 0 0 2px {p['alert']}; }}
 .vivac .sys-disk-mount {{ font-size: 15px; font-weight: 700; color: {p['text']}; }}
 .vivac .sys-disk-pct {{ font-size: 12px; font-weight: 700; color: {p['text']}; }}

@@ -208,7 +208,7 @@ def main() -> int:
     def style() -> None:
         p = pal
         css = f"""
-.vivac .cal-hero {{ background: {p['surface']}; border-radius: 12px; padding: 14px 16px; }}
+.vivac .cal-hero {{ background: {p['surface']}; border-radius: 10px; padding: 14px 16px; }}
 .vivac .cal-big {{ font-size: 84px; font-weight: 700; color: {p['accent']}; letter-spacing: -3px; }}
 .vivac .cal-hero-day {{ font-size: 22px; font-weight: 700; color: {p['text']}; }}
 .vivac .cal-hero-date {{ font-size: 12px; color: {p['textSecondary']}; }}
@@ -223,7 +223,7 @@ def main() -> int:
   background: {p['surfaceAlt']}; color: {p['textSecondary']}; font-size: 12px; }}
 .vivac button.cal-today:hover {{ background: {p['actionFill']}; color: {p['actionText']}; }}
 .vivac button.cal-today:disabled {{ opacity: 1; }}
-.vivac .cal-grid {{ background: {p['surface']}; border-radius: 12px; }}
+.vivac .cal-grid {{ background: {p['surface']}; border-radius: 10px; }}
 """
         prov = Gtk.CssProvider()
         prov.load_from_string(css)

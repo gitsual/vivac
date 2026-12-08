@@ -141,11 +141,9 @@ def waybar(args: list[str] | None = None) -> int:
 
 def _css(p: dict[str, str]) -> str:
     return f"""
-.vivac .bt-empty {{ background: {p['surface']}; border-radius: 12px; padding: 22px; }}
+.vivac .bt-empty {{ background: {p['surface']}; border-radius: 10px; padding: 22px; }}
 .vivac .bt-big {{ font-size: 40px; color: {p['muted']}; }}
-.vivac .bt-card {{ background: {p['surface']}; border-radius: 12px; padding: 6px; }}
-.vivac switch:checked {{ background: {p['actionFill']}; }}
-.vivac switch:checked slider {{ background: {p['actionText']}; }}
+.vivac .bt-card {{ background: {p['surface']}; border-radius: 10px; padding: 6px; }}
 """
 
 

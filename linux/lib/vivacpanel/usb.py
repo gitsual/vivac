@@ -176,7 +176,7 @@ def eject_and_notify(drive: Drive) -> str:
 
 def _css(p: dict[str, str]) -> str:
     return f"""
-.vivac .usb-card {{ background: {p['surface']}; border-radius: 12px; padding: 8px 6px 4px 6px; }}
+.vivac .usb-card {{ background: {p['surface']}; border-radius: 10px; padding: 8px 6px 4px 6px; }}
 .vivac .usb-head {{ background: transparent; }}
 .vivac .usb-ring-pct {{ font-size: 24px; font-weight: 700; color: {p['text']}; }}
 .vivac .usb-legend {{ font-size: 13px; color: {p['text']}; }}
@@ -185,7 +185,6 @@ def _css(p: dict[str, str]) -> str:
 .vivac .usb-swatch-surfaceAlt {{ background: {p['surfaceAlt']}; border-radius: 3px; }}
 .vivac .usb-path {{ font-size: 12px; background: {p['bg']}; color: {p['textSecondary']};
   border-radius: 8px; padding: 6px 10px; }}
-.vivac .usb-card button.action {{ min-height: 32px; }}
 .vivac .usb-card button.action.primary:focus-visible {{ box-shadow: 0 0 0 2px {p['bg']}, 0 0 0 4px {p['focusRing']}; }}
 """
 

@@ -151,17 +151,17 @@ def mix(a: str, b: str, t: float) -> str:
 
 
 def css(p: dict[str, str]) -> str:
-    """One stylesheet for every panel: radii 14 panel / 10 control / 8 row,
-    spacing on 4/8/12/16/24, selection as actionFill with a focus ring."""
+    """One stylesheet for every panel, the compact design: radii 12 panel / 10 card / 8 control,
+    the accent as a 3 px line under the panel, 28 px actions, spacing on 4/8/12/16/24."""
     return f"""
 window.vivac {{ background: transparent; }}
 .vivac * {{ font-family: "JetBrainsMono Nerd Font Propo", "JetBrains Mono", monospace; }}
-.vivac .panel {{ background: {p['bg']}; color: {p['text']}; border-radius: 14px;
-  box-shadow: inset 0 0 0 2px {p['accent']}; padding: 16px 16px 12px 16px; }}
-.vivac .head-glyph {{ font-size: 22px; color: {p['accent']}; min-width: 36px; min-height: 36px;
-  border-radius: 10px; background: {p['surface']}; }}
-.vivac .title {{ font-size: 15px; font-weight: 700; color: {p['text']}; }}
-.vivac .subtitle {{ font-size: 12px; color: {p['textSecondary']}; }}
+.vivac .panel {{ background: {p['bg']}; color: {p['text']}; border-radius: 12px;
+  box-shadow: inset 0 -3px {p['accent']}; padding: 12px; }}
+.vivac .head-glyph {{ font-size: 16px; color: {p['accent']}; min-width: 24px; min-height: 24px;
+  border-radius: 8px; background: {p['surface']}; }}
+.vivac .title {{ font-size: 13px; font-weight: 700; color: {p['text']}; }}
+.vivac .subtitle {{ font-size: 11px; color: {p['textSecondary']}; }}
 .vivac .section {{ font-size: 11px; font-weight: 700; color: {p['accent']}; letter-spacing: 1px;
   margin: 12px 4px 4px 4px; }}
 .vivac .count {{ font-size: 11px; color: {p['textSecondary']}; background: {p['surface']};
@@ -192,12 +192,21 @@ window.vivac {{ background: transparent; }}
 .vivac button.icon:hover {{ background: {p['surfaceAlt']}; }}
 .vivac button.icon.on {{ background: {p['alert']}; color: {p['bg']}; }}
 .vivac button.icon:focus-visible {{ box-shadow: 0 0 0 2px {p['bg']}, 0 0 0 4px {p['focusRing']}; }}
-.vivac button.action {{ border-radius: 10px; padding: 6px 12px; border: none; box-shadow: none;
-  background: {p['surfaceAlt']}; color: {p['text']}; font-size: 12px; }}
+.vivac button.action {{ min-height: 28px; border-radius: 8px; padding: 0 12px; border: none; box-shadow: none;
+  background: {p['surfaceAlt']}; color: {p['text']}; font-size: 13px; }}
 .vivac button.action:hover {{ background: {p['actionFill']}; color: {p['actionText']}; }}
 .vivac button.action.primary {{ background: {p['actionFill']}; color: {p['actionText']}; font-weight: 700; }}
 .vivac button.action.primary:hover {{ background: {p['focusRing']}; }}
+.vivac button.action.danger {{ background: transparent; border: 1px solid {p['alert']}; color: {p['alert']}; }}
 .vivac button.action.danger:hover {{ background: {p['alert']}; color: {p['bg']}; }}
+.vivac .card {{ background: {p['surface']}; border-radius: 10px; padding: 12px; }}
+.vivac .tabs {{ background: {p['surface']}; border-radius: 10px; padding: 2px; }}
+.vivac button.tab {{ min-height: 20px; padding: 0 8px; border-radius: 8px; border: none; box-shadow: none;
+  background: transparent; color: {p['textSecondary']}; font-size: 13px; }}
+.vivac button.tab:hover {{ color: {p['text']}; }}
+.vivac button.tab.sel {{ background: {p['surfaceAlt']}; color: {p['text']}; box-shadow: inset 0 -2px {p['accent']}; }}
+.vivac switch:checked {{ background: {p['actionFill']}; }}
+.vivac switch:checked slider {{ background: {p['actionText']}; }}
 .vivac scale trough {{ min-height: 6px; border-radius: 3px; background: {p['surfaceAlt']}; }}
 .vivac scale highlight {{ border-radius: 3px; background: {p['accent']}; }}
 .vivac scale slider {{ min-width: 16px; min-height: 16px; border-radius: 8px; background: {p['text']};

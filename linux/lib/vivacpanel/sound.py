@@ -137,8 +137,8 @@ CAP = 150  # the sound server's ceiling the panel allows; 100 is the unity mark
 
 def _css(p: dict[str, str]) -> str:
     return f"""
-.vivac .snd-card {{ background: {p['surface']}; border-radius: 12px; padding: 14px; }}
-.vivac .snd-app {{ background: {p['surface']}; border-radius: 12px; padding: 10px 12px 8px 12px; }}
+.vivac .snd-card {{ background: {p['surface']}; border-radius: 10px; padding: 14px; }}
+.vivac .snd-app {{ background: {p['surface']}; border-radius: 10px; padding: 10px 12px 8px 12px; }}
 .vivac .snd-cap-label {{ font-size: 12px; font-weight: 700; letter-spacing: 1px; color: {p['muted']}; }}
 .vivac .snd-side {{ font-size: 12px; color: {p['textSecondary']}; }}
 .vivac .snd-count {{ font-size: 12px; color: {p['text']}; background: {p['bg']}; border-radius: 8px; padding: 0 7px; }}

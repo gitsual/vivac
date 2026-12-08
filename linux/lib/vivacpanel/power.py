@@ -97,7 +97,7 @@ def run(key: str) -> None:
 
 def extra_css(p: dict[str, str]) -> str:
     return f"""
-.vivac .ptile {{ background: {p['surface']}; border-radius: 12px; border: none; box-shadow: none;
+.vivac .ptile {{ background: {p['surface']}; border-radius: 10px; border: none; box-shadow: none;
   min-height: 130px; padding: 0; color: {p['text']}; }}
 .vivac .ptile:hover {{ background: {p['surfaceAlt']}; }}
 .vivac .ptile.sel {{ background: {p['surfaceAlt']}; box-shadow: 0 0 0 2px {p['bg']}, 0 0 0 4px {p['focusRing']}; }}

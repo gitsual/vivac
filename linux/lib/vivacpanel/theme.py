@@ -103,7 +103,7 @@ def pictures_dir() -> Path:
 
 def extra_css(p: dict[str, str]) -> str:
     return f"""
-.vivac .tcard {{ background: {p['surface']}; border-radius: 12px; border: none; box-shadow: none; padding: 8px; color: {p['text']}; }}
+.vivac .tcard {{ background: {p['surface']}; border-radius: 10px; border: none; box-shadow: none; padding: 8px; color: {p['text']}; }}
 .vivac .tcard:hover {{ background: {p['surfaceAlt']}; }}
 .vivac .tcard.sel {{ box-shadow: 0 0 0 2px {p['bg']}, 0 0 0 4px {p['focusRing']}; }}
 .vivac .tcard.worn {{ box-shadow: inset 0 0 0 2px {p['accent']}; }}
@@ -111,7 +111,7 @@ def extra_css(p: dict[str, str]) -> str:
 .vivac .tname {{ font-size: 13px; font-weight: 700; }}
 .vivac .tessence {{ font-size: 11px; color: {p['textSecondary']}; }}
 .vivac .tuse {{ font-size: 11px; color: {p['accent']}; }}
-.vivac .picture {{ background: {p['surface']}; border-radius: 12px; padding: 10px 12px; border: none; box-shadow: none; }}
+.vivac .picture {{ background: {p['surface']}; border-radius: 10px; padding: 10px 12px; border: none; box-shadow: none; }}
 .vivac .picture:hover {{ background: {p['surfaceAlt']}; }}
 .vivac .picture.sel {{ box-shadow: 0 0 0 2px {p['bg']}, 0 0 0 4px {p['focusRing']}; }}
 """

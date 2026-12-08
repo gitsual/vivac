@@ -251,12 +251,11 @@ def _css(p: dict[str, str]) -> str:
 .vivac button.clip-forget-all {{ min-height: 28px; padding: 0 10px; border-radius: 8px; box-shadow: none;
   background: transparent; color: {p['alert']}; border: 1px solid {p['alert']}; font-size: 12px; }}
 .vivac button.clip-forget-all:hover {{ background: {p['alert']}; color: {p['bg']}; }}
-.vivac .clip-detail {{ background: {p['surface']}; border-radius: 12px; padding: 14px; }}
+.vivac .clip-detail {{ background: {p['surface']}; border-radius: 10px; padding: 14px; }}
 .vivac .clip-kind {{ font-size: 12px; color: {p['textSecondary']}; }}
 .vivac .clip-preview {{ background: {p['bg']}; border-radius: 10px; padding: 12px; font-size: 13px; color: {p['text']}; }}
 .vivac .clip-preview.mask {{ color: {p['accent']}; letter-spacing: 2px; }}
 .vivac .clip-stat {{ font-size: 12px; color: {p['textSecondary']}; }}
-.vivac .clip-detail button.action {{ min-height: 32px; }}
 """
 
 

@@ -545,13 +545,13 @@ def main() -> int:
 .vivac .fc-refresh {{ background: {p['surface']}; color: {p['textSecondary']}; border-radius: 10px; border: none;
   box-shadow: none; padding: 0 10px; min-height: 30px; font-size: 12px; }}
 .vivac .fc-refresh:hover {{ background: {p['surfaceAlt']}; color: {p['text']}; }}
-.vivac .fc-card {{ background: {p['surface']}; border-radius: 12px; padding: 14px; }}
-.vivac .fc-hero {{ background: {p['surface']}; border-radius: 12px; padding: 16px; }}
+.vivac .fc-card {{ background: {p['surface']}; border-radius: 10px; padding: 14px; }}
+.vivac .fc-hero {{ background: {p['surface']}; border-radius: 10px; padding: 16px; }}
 .vivac .fc-glyph-big {{ font-size: 80px; color: {p['accent']}; min-width: 92px; }}
 .vivac .fc-temp {{ font-size: 60px; font-weight: 700; color: {p['text']}; letter-spacing: -2px; }}
 .vivac .fc-cond {{ font-size: 15px; font-weight: 700; color: {p['text']}; }}
 .vivac .fc-feels {{ font-size: 12px; color: {p['textSecondary']}; }}
-.vivac .fc-stat {{ background: {p['surface']}; border-radius: 12px; padding: 10px 12px; }}
+.vivac .fc-stat {{ background: {p['surface']}; border-radius: 10px; padding: 10px 12px; }}
 .vivac .fc-stat-k {{ font-size: 11px; letter-spacing: 1px; font-weight: 700; color: {p['textSecondary']}; }}
 .vivac .fc-stat-g {{ font-size: 13px; color: {p['accent']}; }}
 .vivac .fc-stat-v {{ font-size: 19px; font-weight: 700; color: {p['text']}; }}

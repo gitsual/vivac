@@ -475,10 +475,6 @@ def waybar(args: list[str] | None = None) -> int:
 
 def _css(p: dict[str, str]) -> str:
     return f"""
-.vivac .panel {{ border-radius: 12px; padding: 12px; box-shadow: inset 0 -3px {p['accent']}; }}
-.vivac .title {{ font-size: 13px; }}
-.vivac .subtitle {{ font-size: 11px; }}
-.vivac .head-glyph {{ font-size: 16px; min-width: 24px; min-height: 24px; }}
 .vivac .net-card {{ background: {p['surface']}; border-radius: 10px; padding: 12px; }}
 .vivac .net-card.cur {{ box-shadow: inset 0 -2px {p['accent']}; }}
 .vivac .net-ssid {{ font-size: 13px; font-weight: 700; color: {p['text']}; }}
@@ -493,11 +489,7 @@ def _css(p: dict[str, str]) -> str:
   background: transparent; color: {p['textSecondary']}; font-size: 13px; }}
 .vivac button.net-tab.sel {{ background: {p['surfaceAlt']}; color: {p['text']};
   box-shadow: inset 0 -2px {p['accent']}; }}
-.vivac button.action {{ min-height: 28px; padding: 0 12px; border-radius: 8px; font-size: 13px; }}
-.vivac button.action.danger {{ background: transparent; border: 1px solid {p['alert']}; color: {p['alert']}; }}
 .vivac .net-pw {{ background: {p['surface']}; border-radius: 12px; padding: 10px; }}
-.vivac switch:checked {{ background: {p['actionFill']}; }}
-.vivac switch:checked slider {{ background: {p['actionText']}; }}
 .vivac .net-err {{ color: {p['alert']}; font-size: 12px; }}
 """
 

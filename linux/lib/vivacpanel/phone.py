@@ -105,7 +105,7 @@ def clipboard_text() -> str:
 
 def extra_css(p: dict[str, str]) -> str:
     return f"""
-.vivac .ptile {{ background: {p['surface']}; border-radius: 12px; border: none; box-shadow: none;
+.vivac .ptile {{ background: {p['surface']}; border-radius: 10px; border: none; box-shadow: none;
   min-height: 104px; padding: 0; color: {p['text']}; }}
 .vivac .ptile:hover {{ background: {p['surfaceAlt']}; }}
 .vivac .ptile:disabled {{ opacity: 0.38; }}

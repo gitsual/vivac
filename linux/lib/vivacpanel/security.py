@@ -247,7 +247,7 @@ def main() -> int:
     def style() -> None:
         p = pal
         css = f"""
-.vivac .sec-hero {{ background: {p['surface']}; border-radius: 12px; padding: 16px; box-shadow: inset 0 0 0 1px {p['alert']}; }}
+.vivac .sec-hero {{ background: {p['surface']}; border-radius: 10px; padding: 16px; box-shadow: inset 0 0 0 1px {p['alert']}; }}
 .vivac .sec-hero.ok {{ box-shadow: inset 0 0 0 1px {p['success']}; }}
 .vivac .sec-shield {{ min-width: 72px; min-height: 72px; border-radius: 20px; background: {p['alertSoft']};
   box-shadow: inset 0 0 0 2px {p['alert']}; color: {p['alertText']}; font-size: 40px; }}
@@ -260,7 +260,7 @@ def main() -> int:
 .vivac .sec-issue-g {{ font-size: 14px; color: {p['alert']}; }}
 .vivac .sec-sec {{ font-size: 12px; letter-spacing: 1px; font-weight: 700; color: {p['muted']}; }}
 .vivac .sec-note {{ font-size: 12px; color: {p['textSecondary']}; }}
-.vivac .sec-card {{ background: {p['surface']}; border-radius: 12px; padding: 12px; }}
+.vivac .sec-card {{ background: {p['surface']}; border-radius: 10px; padding: 12px; }}
 .vivac .sec-card.warn {{ box-shadow: inset 3px 0 0 {p['alert']}; }}
 .vivac .sec-tile {{ min-width: 38px; min-height: 38px; border-radius: 10px; background: {p['surfaceAlt']}; }}
 .vivac .sec-tile-g {{ font-size: 18px; color: {p['accent']}; }}
