@@ -38,6 +38,17 @@ the phone screen turned off. "L on" clears it. The phone's own file (PHONE_FLAG)
 is read on every watch tick for every phone, so a switch flipped while the pad
 is not connected is still seen; a missing or unreadable file changes nothing.
 
+Native workspaces (the phone's own page for workspaces 11-20; docs/bridge.md):
+n on|off subscribes. Nothing is ever sent unasked: only after n on the PC sends
+"n snap {json}" (the whole set of ten workspaces, their windows, the one shown
+and the one in focus) and then, as Hyprland's socket2 reports changes, "n ws
+{json}" (one workspace replaced) and "n meta {"shown":N,"focus":"0x.."}". At most
+four n lines a second per client (changes are merged; many at once become one
+snapshot). The phone's set is 11-20, or 1-10 while the sets are swapped.
+a f|x|m ADDR [N] focuses, closes or moves a window (vivac-pc-windows checks it is
+one of the phone's); no reply, the result arrives as a delta. "i? ADDR" asks for
+a picture: "i ADDR <nbytes>\\n" + a JPEG (at most 2 MiB), or "i ADDR none\\n".
+
 It listens on 127.0.0.1 (the phone reaches it through adb reverse over the USB
 cable), on this computer's Tailscale address and on its LAN addresses, never on
 0.0.0.0. Port 8224 (VIVAC_SCREEN_PORT) is the screen relay: the same addresses
@@ -51,6 +62,7 @@ import json
 import os
 import re
 import secrets
+import select
 import shutil
 import shlex
 import socket
@@ -83,6 +95,11 @@ BUILD_APK = "/home/lorty/m2/hipurbia-os/android/launcher/app/build/outputs/apk/r
 CLAMP = 2000
 # The phone's own copy of its switch: "on" or "off" in the launcher's external files
 # (adb shell can read it without a permission). Read on every watch tick.
+HYPRCTL = os.environ.get("HYPRCTL") or "hyprctl"
+PC_WINDOWS = os.environ.get("VIVAC_PC_WINDOWS") or "vivac-pc-windows"
+ADDR_RE = re.compile(r"^0x[0-9a-f]{1,16}$")
+N_LINE_MAX = 64 * 1024
+IMAGE_MAX = 2 * 1024 * 1024
 PHONE_FLAG = os.environ.get("VIVAC_PAD_PHONE_FLAG") or "/sdcard/Android/data/dev.vivac.launcher/files/pc-link"
 LINK_TICK = 2.0
 RECEIVER = "dev.vivac.launcher/.pc.PairReceiver"
@@ -230,6 +247,12 @@ class Client(threading.Thread):
         self.held = set()
         self.acc = {"x": 0, "y": 0}
         self.warned = set()
+        self.wlock = threading.Lock()  # every write after OK: a header and its bytes go out under one hold
+        self.images = threading.BoundedSemaphore(2)
+
+    def send(self, data):
+        with self.wlock:
+            self.conn.sendall(data)
 
     def warn(self, word, line):
         if word not in self.warned:
@@ -266,6 +289,7 @@ class Client(threading.Thread):
         except (OSError, ValueError):
             pass
         finally:
+            FEED.unsubscribe(self)
             self.release_held()
             try:
                 self.conn.close()
@@ -283,7 +307,7 @@ class Client(threading.Thread):
     def handle(self, line):
         cmd, _, rest = line.partition(" ")
         if cmd == "p" and not rest:
-            self.conn.sendall(b"pong\n")
+            self.send(b"pong\n")
         elif cmd == "m":
             dx, dy = self.ints(rest, line)
             if dx is not None:
@@ -314,6 +338,17 @@ class Client(threading.Thread):
             self.combo(rest, line)
         elif cmd == "s":
             self.screen(rest, line)
+        elif cmd == "n":
+            if rest == "on":
+                FEED.subscribe(self)
+            elif rest == "off":
+                FEED.unsubscribe(self)
+            else:
+                self.warn(cmd, line)
+        elif cmd == "a":
+            self.action(rest, line)
+        elif cmd == "i?":
+            self.picture(rest, line)
         elif cmd == "L":
             if rest in ("on", "off"):
                 with _link_lock:
@@ -383,14 +418,51 @@ class Client(threading.Thread):
         except OSError:
             version, data = None, b""
         if version is None or not data:
-            self.conn.sendall(b"u none\n")
+            self.send(b"u none\n")
             return
-        self.conn.sendall(("u %d %d\n" % (version, len(data))).encode() + data)
+        self.send(("u %d %d\n" % (version, len(data))).encode() + data)
 
     def version(self):
         """uv? : "uv <versionCode>\n", or "uv none\n": only the number, so the phone can ask often."""
         version = apk_version(APK) if os.path.isfile(APK) else None
-        self.conn.sendall(b"uv none\n" if version is None else ("uv %d\n" % version).encode())
+        self.send(b"uv none\n" if version is None else ("uv %d\n" % version).encode())
+
+    def action(self, rest, line):
+        """a f|x|m ADDR [N]: vivac-pc-windows does it, after checking it is the phone's."""
+        f = rest.split(" ")
+        verbs = {"f": "focus", "x": "close", "m": "move"}
+        if not (f and f[0] in verbs and len(f) == (3 if f[0] == "m" else 2) and ADDR_RE.match(f[1])
+                and (f[0] != "m" or re.fullmatch(r"[0-9]{1,2}", f[2]))):
+            self.warn("a", line)
+            return
+        try:
+            subprocess.run([PC_WINDOWS, verbs[f[0]]] + f[1:], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                           stderr=subprocess.DEVNULL, timeout=10, check=False)
+        except (OSError, subprocess.SubprocessError) as e:
+            log("%s %s failed: %s" % (PC_WINDOWS, verbs[f[0]], e))
+
+    def picture(self, addr, line):
+        """i? ADDR: "i ADDR <n>\\n" + a JPEG, or "i ADDR none\\n"."""
+        if not ADDR_RE.match(addr):
+            self.warn("i?", line)
+            return
+
+        def work():
+            data = b""
+            if self.images.acquire(blocking=False):
+                try:
+                    r = subprocess.run([PC_WINDOWS, "capture", addr], stdin=subprocess.DEVNULL, capture_output=True, timeout=10)
+                    if r.returncode == 0 and 0 < len(r.stdout) <= IMAGE_MAX:
+                        data = r.stdout
+                except (OSError, subprocess.SubprocessError) as e:
+                    log("capture %s failed: %s" % (addr, e))
+                finally:
+                    self.images.release()
+            try:
+                self.send(("i %s %d\n" % (addr, len(data))).encode() + data if data else ("i %s none\n" % addr).encode())
+            except OSError:
+                pass
+        threading.Thread(target=work, daemon=True).start()
 
     def screen(self, rest, line):
         if rest not in ("on", "off"):
@@ -415,6 +487,194 @@ class Client(threading.Thread):
             return True
         threading.Thread(target=transcribe_and_type, args=(data,), daemon=True).start()
         return True
+
+
+# --- The native workspaces feed ---------------------------------------------------------------------
+
+def hypr_json(*args):
+    try:
+        r = subprocess.run([HYPRCTL, "-j", *args], capture_output=True, text=True, timeout=5)
+        return json.loads(r.stdout) if r.returncode == 0 else None
+    except (OSError, subprocess.SubprocessError, ValueError):
+        return None
+
+
+def phone_set_first():
+    """11 normally; 1 while the phone and this computer have traded their sets."""
+    run = os.environ.get("XDG_RUNTIME_DIR") or "/run/user/%d" % os.getuid()
+    return 1 if os.path.exists(os.path.join(run, "vivac-phone-screen.swapped")) else 11
+
+
+def build_model(clients, monitors, active, first, title_max=120):
+    """Pure. The phone's ten workspaces as {"set","shown","focus","ws":[{"id","windows":[{a,c,t}]}]}."""
+    slots = {i: [] for i in range(first, first + 10)}
+    for c in clients if isinstance(clients, list) else []:
+        wid = (c.get("workspace") or {}).get("id")
+        addr = c.get("address", "")
+        if c.get("mapped", True) and wid in slots and isinstance(addr, str) and ADDR_RE.match(addr):
+            slots[wid].append({"a": addr, "c": str(c.get("class", ""))[:60], "t": str(c.get("title", ""))[:title_max]})
+    shown = first
+    mons = monitors if isinstance(monitors, list) else []
+    phone = [m for m in mons if m.get("name") == "VIVAC-PHONE"]
+    for m in phone or mons:
+        wid = (m.get("activeWorkspace") or {}).get("id")
+        if wid in slots:
+            shown = wid
+            break
+    focus = (active or {}).get("address", "") if isinstance(active, dict) else ""
+    if not any(w["a"] == focus for ws in slots.values() for w in ws):
+        focus = ""
+    return {"set": first, "shown": shown, "focus": focus, "ws": [{"id": i, "windows": slots[i]} for i in sorted(slots)]}
+
+
+def encode_n(kind, obj):
+    return ("n %s %s\n" % (kind, json.dumps(obj, separators=(",", ":"), ensure_ascii=False))).encode()
+
+
+def diff_model(old, new):
+    """Pure. [(kind, obj)] to turn old into new: snap, or ws and meta lines."""
+    if old is None or old["set"] != new["set"]:
+        return [("snap", new)]
+    out = []
+    oldws = {w["id"]: w for w in old["ws"]}
+    for w in new["ws"]:
+        if oldws.get(w["id"]) != w:
+            out.append(("ws", w))
+    if (old["shown"], old["focus"]) != (new["shown"], new["focus"]):
+        out.append(("meta", {"shown": new["shown"], "focus": new["focus"]}))
+    return out
+
+
+def current_model():
+    clients = hypr_json("clients")
+    if clients is None:
+        return None
+    first = phone_set_first()
+    for title_max in (120, 40, 0):
+        model = build_model(clients, hypr_json("monitors"), hypr_json("activewindow"), first, title_max)
+        if len(encode_n("snap", model)) <= N_LINE_MAX:
+            return model
+    return model
+
+
+def hypr_socket2():
+    run = os.environ.get("XDG_RUNTIME_DIR") or "/run/user/%d" % os.getuid()
+    sig = os.environ.get("HYPRLAND_INSTANCE_SIGNATURE", "")
+    if re.fullmatch(r"[A-Za-z0-9_.-]+", sig):
+        return os.path.join(run, "hypr", sig, ".socket2.sock")
+    found = sorted((p for p in (os.path.join(run, "hypr", d, ".socket2.sock") for d in os.listdir(os.path.join(run, "hypr")))
+                    if os.path.exists(p)), key=os.path.getmtime) if os.path.isdir(os.path.join(run, "hypr")) else []
+    return found[-1] if found else ""
+
+
+class HyprFeed:
+    """One socket2 reader for every client that said "n on"; started with the first, stopped with the last."""
+    TITLE_DELAY, DELAY, WINDOW, MAX_LINES = 0.5, 0.1, 1.0, 4
+    QUIET = ("urgent", "screencast", "submap", "configreloaded", "bell", "keyboardlayout", "activelayout", "ignoregrouplock",
+             "lockgroups", "pin", "minimized", "custom", "togglegroup")
+
+    def __init__(self):
+        self.lock = threading.Lock()
+        self.subs = []
+        self.model = None
+        self.stop = None
+
+    def subscribe(self, client):
+        with self.lock:
+            if client in self.subs:
+                return
+            if not self.subs:
+                self.model = current_model()
+                self.stop = threading.Event()
+                threading.Thread(target=self.run, args=(self.stop,), daemon=True).start()
+            self.subs.append(client)
+            if self.model is not None:
+                self.write(client, [encode_n("snap", self.model)])
+
+    def unsubscribe(self, client):
+        with self.lock:
+            if client not in self.subs:
+                return
+            self.subs.remove(client)
+            if not self.subs:
+                self.stop.set()
+                self.model = None
+
+    def write(self, client, lines):
+        try:
+            for line in lines:
+                client.send(line)
+        except OSError:
+            if client in self.subs:
+                self.subs.remove(client)
+                if not self.subs:
+                    self.stop.set()
+                    self.model = None
+
+    def run(self, stop):
+        sock, buf, due, sent = None, b"", None, []
+        while not stop.is_set():
+            if sock is None:
+                try:
+                    sock = socket.socket(socket.AF_UNIX)
+                    sock.connect(hypr_socket2())
+                except (OSError, ValueError):
+                    sock.close() if sock else None
+                    sock = None
+                    stop.wait(1.0)
+                    continue
+            try:
+                ready = select.select([sock], [], [], 0.05)[0]
+                data = sock.recv(65536) if ready else None
+            except OSError:
+                data = b""
+            if data == b"":
+                sock.close()
+                sock, buf = None, b""
+                continue
+            now = time.monotonic()
+            if data:
+                buf += data
+                while b"\n" in buf:
+                    raw, _, buf = buf.partition(b"\n")
+                    name = raw.decode("utf-8", "replace").partition(">>")[0]
+                    if name in self.QUIET:
+                        continue
+                    when = now + (self.TITLE_DELAY if name.startswith("windowtitle") else self.DELAY)
+                    due = when if due is None else min(due, when)
+            if due is not None and now >= due:
+                wait = self.refresh(stop, sent)
+                due = None if wait is None else time.monotonic() + wait
+        if sock:
+            sock.close()
+
+    def refresh(self, stop, sent):
+        """Send what changed since the last time. None when done, else seconds to wait (rate limit)."""
+        new = current_model()
+        if new is None:
+            return None
+        with self.lock:
+            if stop.is_set() or not self.subs:
+                return None
+            changes = diff_model(self.model, new)
+            if not changes:
+                return None
+            now = time.monotonic()
+            sent[:] = [t for t in sent if now - t < self.WINDOW]
+            if len(changes) > 3 or (len(sent) + len(changes) > self.MAX_LINES and len(sent) < self.MAX_LINES):
+                changes = [("snap", new)]
+            if len(sent) + len(changes) > self.MAX_LINES:
+                return max(0.05, self.WINDOW - (now - sent[0]) + 0.02)
+            lines = [encode_n(k, o) for k, o in changes]
+            for client in list(self.subs):
+                self.write(client, lines)
+            sent.extend([now] * len(lines))
+            self.model = new
+        return None
+
+
+FEED = HyprFeed()
+
 
 
 def run_phone_screen(arg):

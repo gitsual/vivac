@@ -14,6 +14,9 @@
 #   hypr_dispatch_expr DISP [ARGS...]   print the Lua expression, rc 2 if unknown
 #   hypr_dispatch DISP [ARGS...]        run it
 #
+# closewindow address:0x.. and movetoworkspacesilent N,address:0x.. exist in Lua
+# only with HYPR_IPC_KEYED_WINDOW=1 (see the case in the table).
+#
 # Sourced, not executed: functions only, no side effects at source time.
 # VIVAC_HYPR_IPC_MODE=lua|classic skips the probe (tests); HYPR_IPC_TIMEOUT
 # bounds every hyprctl call in seconds (default 5).
@@ -143,6 +146,22 @@ hypr_dispatch_expr() {
 	focuswindow)
 		if ((${#args[@]} == 1)) && [[ "${args[0]}" =~ ^address:0x[0-9a-fA-F]+$ ]]; then
 			printf 'hl.dsp.focus({ window = "%s" })\n' "${args[0]}"
+			return 0
+		fi
+		;;
+	closewindow)
+		# Keyed by address. Lua silently ignores keys it does not know, and an
+		# unkeyed close closes the ACTIVE window, so these two exist only for a
+		# caller that set HYPR_IPC_KEYED_WINDOW=1 after proving the keyed forms
+		# on a throwaway window (Hyprland 0.57.2 passes).
+		if [[ "${HYPR_IPC_KEYED_WINDOW:-}" == 1 ]] && ((${#args[@]} == 1)) && [[ "${args[0]}" =~ ^address:0x[0-9a-f]{1,16}$ ]]; then
+			printf 'hl.dsp.window.close({ window = "%s" })\n' "${args[0]}"
+			return 0
+		fi
+		;;
+	movetoworkspacesilent)
+		if [[ "${HYPR_IPC_KEYED_WINDOW:-}" == 1 ]] && ((${#args[@]} == 1)) && [[ "${args[0]}" =~ ^([0-9]{1,2}),(address:0x[0-9a-f]{1,16})$ ]]; then
+			printf 'hl.dsp.window.move({ workspace = %s, follow = false, window = "%s" })\n' "${BASH_REMATCH[1]}" "${BASH_REMATCH[2]}"
 			return 0
 		fi
 		;;

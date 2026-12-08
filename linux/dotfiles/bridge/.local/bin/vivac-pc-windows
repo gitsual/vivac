@@ -1,0 +1,92 @@
+#!/usr/bin/env bash
+# The windows of the phone's workspaces, as the phone may touch them
+# (vivac-pc-pad runs this for "a f|x|m" and "i?"; docs/bridge.md).
+#
+#   vivac-pc-windows focus ADDR      bring the window to the front
+#   vivac-pc-windows close ADDR      close it
+#   vivac-pc-windows move ADDR N     send it to workspace N (the view stays)
+#   vivac-pc-windows capture ADDR    a JPEG of the window on stdout
+#
+# A closed set: ADDR must look like 0x<hex>, be in a fresh `hyprctl -j clients`
+# AND sit on a workspace of the phone's set (11-20, or 1-10 while the sets are
+# swapped); N must be in that set too. Anything else exits 2 and dispatches
+# nothing.
+#
+# Close and move are keyed by address through lib/hypr-ipc.sh. Lua silently
+# ignores keys it does not know and would close the ACTIVE window, so that was
+# proven on a throwaway window first (Hyprland 0.57.2). VIVAC_WINDOWS_KEYED=0
+# is the way back: focus the window, act on the active one, focus what was.
+set -Eeuo pipefail
+
+self="$(readlink -f -- "${BASH_SOURCE[0]}")"
+repo_root="${VIVAC_REPO:-$(cd -- "$(dirname -- "$self")/../../../.." && pwd -P)}"
+# shellcheck source=lib/hypr-ipc.sh
+source "$repo_root/lib/hypr-ipc.sh"
+
+keyed="${VIVAC_WINDOWS_KEYED:-1}"
+if [[ "$keyed" == 1 ]]; then export HYPR_IPC_KEYED_WINDOW=1; else unset HYPR_IPC_KEYED_WINDOW; fi
+swapped="${XDG_RUNTIME_DIR:-/tmp}/vivac-phone-screen.swapped"
+
+die() {
+	printf 'vivac-pc-windows: %s\n' "$1" >&2
+	exit 2
+}
+
+# The first workspace of the phone's set of ten.
+first=11
+[[ -e "$swapped" ]] && first=1
+in_set() { [[ "$1" =~ ^[0-9]{1,2}$ ]] && ((10#$1 >= first && 10#$1 < first + 10)); }
+
+verb="${1:-}"
+addr="${2:-}"
+[[ "$verb" =~ ^(focus|close|move|capture)$ ]] || die "usage: vivac-pc-windows focus|close|move|capture ADDR [N]"
+[[ "$addr" =~ ^0x[0-9a-f]{1,16}$ ]] || die "bad address"
+if [[ "$verb" == move ]]; then
+	n="${3:-}"
+	in_set "$n" || die "workspace outside the phone's set"
+	n=$((10#$n))
+fi
+
+# The window as the compositor lists it right now, and only if it is the phone's.
+clients="$(hyprctl -j clients 2>/dev/null)" || die "no client list"
+line="$(jq -r --arg a "$addr" '.[] | select(.address == $a and .mapped != false) |
+	[.workspace.id, .at[0], .at[1], .size[0], .size[1]] | @tsv' <<<"$clients" | head -n 1)" || line=""
+[[ -n "$line" ]] || die "no such window"
+IFS=$'\t' read -r ws x y w h <<<"$line"
+in_set "$ws" || die "window is not on the phone's workspaces"
+
+focus() { hypr_dispatch focuswindow "address:$1" >/dev/null; }
+
+case "$verb" in
+focus) focus "$addr" ;;
+close)
+	if [[ "$keyed" == 1 ]]; then
+		hypr_dispatch closewindow "address:$addr" >/dev/null
+	else
+		prev="$(hyprctl -j activewindow 2>/dev/null | jq -r '.address // empty' 2>/dev/null)" || prev=""
+		focus "$addr"
+		hypr_dispatch killactive >/dev/null
+		[[ "$prev" =~ ^0x[0-9a-f]{1,16}$ && "$prev" != "$addr" ]] && focus "$prev"
+	fi
+	;;
+move)
+	if [[ "$keyed" == 1 ]]; then
+		hypr_dispatch movetoworkspacesilent "$n,address:$addr" >/dev/null
+	else
+		prev="$(hyprctl -j activewindow 2>/dev/null | jq -r '.address // empty' 2>/dev/null)" || prev=""
+		focus "$addr"
+		hypr_dispatch movetoworkspace "$n" >/dev/null
+		[[ "$prev" =~ ^0x[0-9a-f]{1,16}$ && "$prev" != "$addr" ]] && focus "$prev"
+	fi
+	;;
+capture)
+	# A window that is not on a workspace in view is not drawn: bring it up first.
+	shown="$(hyprctl -j monitors 2>/dev/null | jq -r --argjson ws "$ws" '[.[] | select(.activeWorkspace.id == $ws)] | length')" || shown=0
+	if [[ "$shown" == 0 ]]; then
+		focus "$addr"
+		sleep "${VIVAC_WINDOWS_SETTLE:-0.15}"
+	fi
+	[[ "$w" =~ ^[0-9]+$ && "$h" =~ ^[0-9]+$ ]] && ((w > 0 && h > 0)) || die "window has no size"
+	exec grim -g "$x,$y ${w}x${h}" -s 0.5 -t jpeg -q 70 -
+	;;
+esac

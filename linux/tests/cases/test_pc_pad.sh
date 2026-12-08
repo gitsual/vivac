@@ -60,6 +60,64 @@ head -c 300001 /dev/urandom >"$sandbox/apk/app-release.apk"
 printf '{"version":3,"elements":[{"type":"SINGLE","versionCode":42,"versionName":"1.4"}]}\n' >"$sandbox/apk/output-metadata.json"
 export VIVAC_PAD_APK="$sandbox/apk/app-release.apk" sandbox_flag="$sandbox/aapt-on"
 
+# Native workspaces feed: a fake hyprctl (state in files), a fake socket2 (a UNIX
+# socket that forwards whatever is appended to events.in and counts its
+# clients), and a fake vivac-pc-windows that logs the actions it is given.
+mkdir -p "$sandbox/hypr" "$sandbox/run/hypr/fakesig"
+cat >"$sandbox/bin/hyprctl-fake" <<'FAKE'
+#!/usr/bin/env bash
+case "$*" in
+'-j clients') cat "$HYPR_STATE/clients.json" ;;
+'-j monitors') cat "$HYPR_STATE/monitors.json" ;;
+'-j activewindow') cat "$HYPR_STATE/active.json" ;;
+*) exit 2 ;;
+esac
+FAKE
+cat >"$sandbox/bin/pc-windows-fake" <<'FAKE'
+#!/usr/bin/env bash
+printf 'win %s\n' "$*" >>"$CALLS"
+if [[ "$1" == capture ]]; then
+	[[ "$2" == 0xdead ]] && exit 1
+	head -c 30000 /dev/zero | tr '\0' 'J'
+fi
+FAKE
+cat >"$sandbox/s2.py" <<'FAKE'
+import os, select, socket, sys, time
+path, events, count = sys.argv[1:4]
+srv = socket.socket(socket.AF_UNIX); srv.bind(path); srv.listen(8); srv.setblocking(False)
+conns, pos = [], 0
+def report():
+    open(count, "w").write(str(len(conns)))
+report()
+while True:
+    r, _, _ = select.select([srv] + conns, [], [], 0.05)
+    for s in r:
+        if s is srv:
+            c, _ = srv.accept(); conns.append(c); report()
+        else:
+            try:
+                d = s.recv(4096)
+            except OSError:
+                d = b""
+            if not d:
+                conns.remove(s); s.close(); report()
+    try:
+        data = open(events, "rb").read()
+    except OSError:
+        data = b""
+    if len(data) > pos:
+        chunk, pos = data[pos:], len(data)
+        for c in list(conns):
+            try:
+                c.sendall(chunk)
+            except OSError:
+                conns.remove(c); report()
+FAKE
+chmod +x "$sandbox/bin"/*
+export HYPR_STATE="$sandbox/hypr" HYPRCTL="$sandbox/bin/hyprctl-fake" VIVAC_PC_WINDOWS="$sandbox/bin/pc-windows-fake"
+export XDG_RUNTIME_DIR="$sandbox/run" HYPRLAND_INSTANCE_SIGNATURE=fakesig
+: >"$sandbox/events.in"
+
 port="$(python3 -c 'import socket; s=socket.socket(); s.bind(("127.0.0.1",0)); print(s.getsockname()[1])')"
 export PATH="$sandbox/bin:$PATH" CALLS="$sandbox/calls" ADB="$sandbox/bin/adb" WTYPE="$sandbox/bin/wtype"
 export XDG_STATE_HOME="$sandbox/state" VIVAC_PAD_PORT="$port" VIVAC_PAD_BIND=127.0.0.1
@@ -344,6 +402,217 @@ cmp -s "$pubsrc/app-release.apk" "$pubdata/vivac/launcher/app-release.apk" || fa
 cmp -s "$pubsrc/output-metadata.json" "$pubdata/vivac/launcher/output-metadata.json" || fail "publish did not copy the metadata"
 [[ -z "$(fd -t f 'tmp|\.part' "$pubdata" 2>/dev/null)" ]] || fail "publish left a temp file"
 env -u VIVAC_PAD_APK XDG_DATA_HOME="$pubdata" "$tool" publish "$sandbox/nope.apk" >/dev/null 2>&1 && fail "publish accepted a missing APK"
+
+# --- Native workspaces feed (S3b) -------------------------------------------------------------------
+# n on: a snapshot, then deltas read from socket2; n off closes socket2; two
+# clients share one socket2 reader; the phone's set follows the swap; at most
+# four n lines a second; a, i? and the n lines never interleave on the wire.
+cat >"$HYPR_STATE/clients.json" <<'JSON'
+[{"address":"0xa1","mapped":true,"workspace":{"id":11,"name":"11"},"class":"kitty","title":"one"},
+ {"address":"0xa2","mapped":true,"workspace":{"id":13,"name":"13"},"class":"firefox","title":"two"},
+ {"address":"0xb1","mapped":true,"workspace":{"id":3,"name":"3"},"class":"kitty","title":"mine"}]
+JSON
+cat >"$HYPR_STATE/monitors.json" <<'JSON'
+[{"name":"HDMI-A-1","activeWorkspace":{"id":3}},{"name":"VIVAC-PHONE","activeWorkspace":{"id":13}}]
+JSON
+printf '{"address":"0xa1"}\n' >"$HYPR_STATE/active.json"
+python3 "$sandbox/s2.py" "$sandbox/run/hypr/fakesig/.socket2.sock" "$sandbox/events.in" "$sandbox/s2.count" &
+s2=$!
+trap '[[ -n "$server" ]] && kill "$server" 2>/dev/null || true; kill "$s2" 2>/dev/null || true; rm -rf -- "$sandbox"' EXIT
+for _ in $(seq 50); do [[ -S "$sandbox/run/hypr/fakesig/.socket2.sock" ]] && break; sleep 0.1; done
+: >"$CALLS"
+python3 - "$port" "$tok" "$sandbox" <<'PY' || fail "native feed scenario failed (see above)"
+import hashlib, json, os, socket, subprocess, sys, time
+port, token, sb = int(sys.argv[1]), sys.argv[2], sys.argv[3]
+state = sb + "/hypr"
+def put(name, obj):
+    tmp = "%s/%s.tmp" % (state, name)
+    open(tmp, "w").write(json.dumps(obj)); os.replace(tmp, "%s/%s" % (state, name))
+def event(line):
+    open(sb + "/events.in", "a").write(line + "\n")
+def clients(*rows):
+    put("clients.json", [{"address": a, "mapped": True, "workspace": {"id": w, "name": str(w)}, "class": c, "title": t} for a, w, c, t in rows])
+def fail(msg):
+    print("FAIL: " + msg); sys.exit(1)
+
+class Pad:
+    def __init__(self):
+        self.s = socket.create_connection(("127.0.0.1", port), 3)
+        self.f = self.s.makefile("rwb", buffering=0)
+        self.f.write(("VIVAC-PAD 1 %s\n" % token).encode())
+        if not self.f.readline().startswith(b"OK"):
+            fail("no OK")
+        self.s.settimeout(0.05)
+        self.buf = b""
+        self.lines = []      # (time, text)
+        self.images = {}
+    def send(self, line):
+        self.f.write((line + "\n").encode())
+    def pump(self, secs):
+        end = time.time() + secs
+        while time.time() < end:
+            try:
+                d = self.s.recv(65536)
+            except socket.timeout:
+                continue
+            if not d:
+                return
+            self.buf += d
+            while b"\n" in self.buf:
+                head, _, rest = self.buf.partition(b"\n")
+                text = head.decode()
+                if text.startswith("i ") and not text.endswith(" none"):
+                    n = int(text.split(" ")[2])
+                    if len(rest) < n:
+                        break
+                    self.images[text.split(" ")[1]] = rest[:n]
+                    rest = rest[n:]
+                self.buf = rest
+                self.lines.append((time.time(), text))
+    def wait(self, pred, secs=3):
+        end = time.time() + secs
+        while time.time() < end:
+            for t, l in self.lines:
+                if pred(l):
+                    return l
+            self.pump(0.1)
+        fail("timed out; got %r" % [l[:80] for _, l in self.lines])
+    def n(self, kind):
+        return [l for _, l in self.lines if l.startswith("n " + kind + " ")]
+    def close(self):
+        self.f.close()
+        self.s.close()
+
+def jn(line):
+    return json.loads(line.split(" ", 2)[2])
+def s2count():
+    try: return int(open(sb + "/s2.count").read() or 0)
+    except OSError: return 0
+
+# 1. n on: a full snapshot, only the phone's set, ten slots.
+a = Pad()
+a.pump(0.5)
+if a.lines: fail("an unsolicited line before n on: %r" % a.lines)
+a.send("n on")
+snap = jn(a.wait(lambda l: l.startswith("n snap ")))
+if snap["set"] != 11 or snap["shown"] != 13 or snap["focus"] != "0xa1": fail("snapshot meta: %r" % snap)
+if [w["id"] for w in snap["ws"]] != list(range(11, 21)): fail("not ten slots 11-20: %r" % [w["id"] for w in snap["ws"]])
+ws = {w["id"]: w["windows"] for w in snap["ws"]}
+if ws[11] != [{"a": "0xa1", "c": "kitty", "t": "one"}] or ws[13] != [{"a": "0xa2", "c": "firefox", "t": "two"}]: fail("windows: %r" % ws)
+if any(x["a"] == "0xb1" for w in snap["ws"] for x in w["windows"]): fail("a window of the computer leaked into the snapshot")
+if s2count() != 1: fail("socket2 clients: %d" % s2count())
+
+# 2. A new window: one ws delta for that workspace.
+clients(("0xa1", 11, "kitty", "one"), ("0xa2", 13, "firefox", "two"), ("0xb1", 3, "kitty", "mine"), ("0xa3", 12, "kitty", "three"))
+event("openwindow>>a3,12,kitty,three")
+d = jn(a.wait(lambda l: l.startswith("n ws ")))
+if d["id"] != 12 or d["windows"] != [{"a": "0xa3", "c": "kitty", "t": "three"}]: fail("ws delta: %r" % d)
+if len(a.n("snap")) != 1: fail("a delta was sent as a snapshot")
+
+# 3. Focus: a meta line.
+put("active.json", {"address": "0xa3"})
+event("activewindowv2>>a3")
+m = jn(a.wait(lambda l: l.startswith("n meta ")))
+if m != {"shown": 13, "focus": "0xa3"}: fail("meta: %r" % m)
+
+# 4. A title change waits for its 500 ms debounce.
+clients(("0xa1", 11, "kitty", "one"), ("0xa2", 13, "firefox", "two"), ("0xb1", 3, "kitty", "mine"), ("0xa3", 12, "kitty", "three!"))
+before = len(a.n("ws")); t0 = time.time()
+event("windowtitlev2>>a3,three!")
+a.wait(lambda l: l.startswith("n ws ") and "three!" in l)
+if time.time() - t0 < 0.4: fail("title change not debounced (%.2fs)" % (time.time() - t0))
+
+# 5. Two clients share one socket2 reader; the second gets its own snapshot.
+b = Pad()
+b.send("n on")
+snap_b = jn(b.wait(lambda l: l.startswith("n snap ")))
+if {x["a"] for w in snap_b["ws"] for x in w["windows"]} != {"0xa1", "0xa2", "0xa3"}: fail("second snapshot: %r" % snap_b)
+a.pump(0.6)
+if len(a.n("snap")) != 1: fail("the first client got the second one's snapshot")
+if s2count() != 1: fail("two clients opened %d socket2 readers" % s2count())
+
+# 6. The swap changes the set: a new snapshot with set 1.
+open(sb + "/run/vivac-phone-screen.swapped", "w").close()
+put("monitors.json", [{"name": "HDMI-A-1", "activeWorkspace": {"id": 13}}, {"name": "VIVAC-PHONE", "activeWorkspace": {"id": 3}}])
+event("moveworkspacev2>>3,3,VIVAC-PHONE")
+sw = jn(a.wait(lambda l: l.startswith("n snap ") and '"set":1,' in l.replace(" ", "")))
+if sw["set"] != 1 or [w["id"] for w in sw["ws"]] != list(range(1, 11)) or sw["shown"] != 3: fail("swapped snapshot: %r" % sw)
+if not any(x["a"] == "0xb1" for w in sw["ws"] for x in w["windows"]): fail("swapped set lacks the computer's old window")
+os.unlink(sb + "/run/vivac-phone-screen.swapped")
+put("monitors.json", [{"name": "HDMI-A-1", "activeWorkspace": {"id": 3}}, {"name": "VIVAC-PHONE", "activeWorkspace": {"id": 13}}])
+event("moveworkspacev2>>3,3,HDMI-A-1")
+a.wait(lambda l: l.startswith("n snap ") and '"set":11,' in l.replace(" ", ""))
+
+# 7. Rate: a burst of changes is merged, never more than four lines in a second.
+mark = len(a.lines)
+for i in range(12):
+    clients(("0xa1", 11, "kitty", "one"), ("0xa2", 13 if i % 2 else 14, "firefox", "two"), ("0xa3", 12, "kitty", "three!"), ("0xc%d" % i, 15 + i % 5, "k", "x%d" % i))
+    event("openwindow>>c%d,%d,k,x" % (i, 15 + i % 5))
+    time.sleep(0.08)
+a.pump(2.5)
+times = [t for t, l in a.lines[mark:] if l.startswith("n ")]
+if not times: fail("a burst produced nothing")
+for t in times:
+    if sum(1 for u in times if t <= u < t + 1.0) > 4: fail("more than 4 n lines in a second: %r" % [round(u - times[0], 2) for u in times])
+# ... and the merged result equals a fresh snapshot.
+fresh = Pad(); fresh.send("n on")
+fs = jn(fresh.wait(lambda l: l.startswith("n snap ")))
+def apply(model, lines):
+    cur = json.loads(json.dumps(model))
+    for l in lines:
+        k = l.split(" ", 2)[1]
+        if k == "snap": cur = jn(l)
+        elif k == "ws":
+            d = jn(l)
+            for i, w in enumerate(cur["ws"]):
+                if w["id"] == d["id"]: cur["ws"][i] = d
+        elif k == "meta": cur.update(jn(l))
+    return cur
+if apply({}, [l for _, l in a.lines if l.startswith("n ")]) != fs: fail("deltas do not add up to a fresh snapshot")
+fresh.close()
+
+# 8. a f|x|m: validated, no reply; a bad or foreign address never reaches the helper.
+open(sb + "/calls", "w").close()
+for l in ["a f 0xa1", "a x 0xa2", "a m 0xa2 14", "a x nope", "a x 0xA2", "a m 0xa2 123", "a m 0xa2", "a q 0xa1", "a x 0xa2; touch /tmp/x", "a f 0x" + "1" * 17]:
+    a.send(l)
+time.sleep(0.8)
+calls = [c for c in open(sb + "/calls").read().splitlines() if c.startswith("win ")]
+want = ["win focus 0xa1", "win close 0xa2", "win move 0xa2 14"]
+if sorted(calls) != sorted(want): fail("helper calls: %r" % calls)
+
+# 9. i?: the JPEG framed, under the write lock while deltas flow; i ADDR none on failure.
+digest = hashlib.sha256(b"J" * 30000).hexdigest()
+for i in range(6):
+    clients(("0xa1", 11, "kitty", "one"), ("0xa2", 13, "firefox", "two"), ("0xa3", 12, "kitty", "three!"), ("0xd%d" % i, 16, "k", "y"))
+    event("openwindow>>d%d,16,k,y" % i)
+    a.send("i? 0xa2")
+    time.sleep(0.3)
+a.send("i? 0xdead")
+a.send("i? nope")
+a.pump(1.5)
+if "0xa2" not in a.images or hashlib.sha256(a.images["0xa2"]).hexdigest() != digest: fail("image bytes damaged or missing: %r" % list(a.images))
+if not any(l == "i 0xdead none" for _, l in a.lines): fail("no 'i 0xdead none' for a failed capture")
+if any("nope" in l for _, l in a.lines): fail("answered a malformed address")
+bad = [l for _, l in a.lines if not (l.startswith(("n ", "i ", "pong")) )]
+if bad: fail("stray lines on the wire: %r" % bad[:3])
+
+# 10. n off: this client hears nothing more; the last one closes socket2.
+a.send("n off"); time.sleep(0.4)
+mark = len(a.lines)
+clients(("0xa1", 11, "kitty", "one"), ("0xa9", 19, "kitty", "late"))
+event("openwindow>>a9,19,kitty,late")
+b.wait(lambda l: "0xa9" in l)
+a.pump(0.6)
+if any(l.startswith("n ") for _, l in a.lines[mark:]): fail("n lines after n off")
+if s2count() != 1: fail("socket2 closed with a subscriber left (%d)" % s2count())
+b.send("n off"); time.sleep(0.6)
+if s2count() != 0: fail("socket2 still open with no subscriber (%d)" % s2count())
+# a client that goes away without n off frees socket2 too
+c = Pad(); c.send("n on"); c.wait(lambda l: l.startswith("n snap ")); c.close(); time.sleep(0.8)
+if s2count() != 0: fail("a dropped client left socket2 open (%d)" % s2count())
+a.close(); b.close()
+print("native feed ok")
+PY
 
 kill -0 "$server" 2>/dev/null || fail "server died"
 echo "ok: vivac-pc-pad"

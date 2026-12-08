@@ -120,6 +120,43 @@ VIVAC_HYPR_IPC_MODE=lua call hypr_dispatch frobnicate 1 2>/dev/null || rc=$?
 ((rc == 2)) || fail 'unknown dispatcher is not rc 2'
 [[ ! -s "$HYPR_STUB_DIR/calls" ]] || fail "a rejected dispatcher reached hyprctl: $(<"$HYPR_STUB_DIR/calls")"
 
+# --- window actions keyed by address (vivac-pc-windows): proven on a throwaway window --------------------------
+# Lua silently ignores unknown keys, so a keyed close that is not understood would close the ACTIVE
+# window: the keyed forms are only emitted when the caller sets HYPR_IPC_KEYED_WINDOW=1.
+keyed() { HYPR_IPC_KEYED_WINDOW=1 call hypr_dispatch_expr "$@"; }
+[[ "$(keyed closewindow address:0x5581f2a0)" == 'hl.dsp.window.close({ window = "address:0x5581f2a0" })' ]] || fail "closewindow translation"
+[[ "$(keyed movetoworkspacesilent 14,address:0x5581f2a0)" == 'hl.dsp.window.move({ workspace = 14, follow = false, window = "address:0x5581f2a0" })' ]] || fail "movetoworkspacesilent translation"
+for bad in 'closewindow' 'closewindow 0x12' 'closewindow address:12' 'closewindow address:0xZZ' 'closewindow address:0x1;x' 'closewindow address:0x1 extra' \
+	'movetoworkspacesilent address:0x1' 'movetoworkspacesilent 3,0x1' 'movetoworkspacesilent x,address:0x1' 'movetoworkspacesilent 3,address:0x1;rm' 'movetoworkspacesilent 3'; do
+	rc=0
+	# shellcheck disable=SC2086
+	HYPR_IPC_KEYED_WINDOW=1 call hypr_dispatch_expr $bad >/dev/null 2>&1 || rc=$?
+	((rc == 2)) || fail "'$bad' should exit 2 even keyed, exited $rc"
+done
+# Unkeyed in Lua: refused, never sent as an unkeyed close (which would hit the active window).
+for ok in 'closewindow address:0x5581f2a0' 'movetoworkspacesilent 14,address:0x5581f2a0'; do
+	rc=0
+	# shellcheck disable=SC2086
+	HYPR_IPC_KEYED_WINDOW=0 call hypr_dispatch_expr $ok >/dev/null 2>&1 || rc=$?
+	((rc == 2)) || fail "'$ok' without HYPR_IPC_KEYED_WINDOW=1 should exit 2 in Lua, exited $rc"
+	rc=0
+	# shellcheck disable=SC2086
+	call hypr_dispatch_expr $ok >/dev/null 2>&1 || rc=$?
+	((rc == 2)) || fail "'$ok' with the variable unset should exit 2 in Lua, exited $rc"
+done
+reset_stub
+rc=0
+VIVAC_HYPR_IPC_MODE=lua call hypr_dispatch closewindow address:0x1 2>/dev/null || rc=$?
+((rc == 2)) || fail "unkeyed hypr_dispatch closewindow in Lua is not rc 2"
+[[ ! -s "$HYPR_STUB_DIR/calls" ]] || fail "an unkeyed window close reached hyprctl: $(<"$HYPR_STUB_DIR/calls")"
+# Classic mode passes them through as they are.
+reset_stub
+HYPR_STUB_LUA=0 HYPRLAND_INSTANCE_SIGNATURE=ccc call hypr_dispatch closewindow address:0x5581f2a0 >/dev/null || fail "classic closewindow"
+grep -qx 'dispatch closewindow address:0x5581f2a0 ' "$HYPR_STUB_DIR/calls" || fail "classic closewindow was altered: $(<"$HYPR_STUB_DIR/calls")"
+reset_stub
+HYPR_STUB_LUA=0 HYPRLAND_INSTANCE_SIGNATURE=ccd call hypr_dispatch movetoworkspacesilent 14,address:0x5581f2a0 >/dev/null || fail "classic movetoworkspacesilent"
+grep -qxF 'dispatch movetoworkspacesilent 14\,address:0x5581f2a0 ' "$HYPR_STUB_DIR/calls" || fail "classic movetoworkspacesilent was altered: $(<"$HYPR_STUB_DIR/calls")"
+
 # --- Lua mode: dispatch carries the hl.dsp expression, never the classic words ------------------------------
 reset_stub
 HYPR_STUB_LUA=1 HYPRLAND_INSTANCE_SIGNATURE=aaa call hypr_dispatch workspace e+1 >/dev/null || fail 'Lua-mode dispatch failed'
