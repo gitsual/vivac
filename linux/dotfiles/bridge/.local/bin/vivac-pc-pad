@@ -56,9 +56,9 @@ monitor shows). While subscribed, for the kitty windows of that workspace that h
 socket ($XDG_RUNTIME_DIR/kitty-<window pid>; kitty runs with allow_remote_control socket-only and
 listen_on unix:${XDG_RUNTIME_DIR}/kitty-{kitty_pid}) the visible text is read with
 "kitty @ --to unix:SOCKET get-text --extent screen" (no shell; pid and socket path validated), at most
-every VIVAC_PAD_TEXT_EVERY seconds (2) and woken by Hyprland events, and sent only when changed as ONE line:
+every VIVAC_PAD_TEXT_EVERY seconds (1) and woken by Hyprland events, and sent only when changed as ONE line:
 "n text {"t":[{"a":"0x..","l":["last","lines"]}]}" - only the changed windows, each at most 14 non-empty
-lines of at most 60 characters, no ANSI, about 1.5 KiB. Windows without a socket send nothing (the phone
+lines of at most 120 characters (the phone wraps them; the last line is the prompt and what is typed), no ANSI, about 2 KiB. Windows without a socket send nothing (the phone
 shows app and title). Nothing while the link is off.
 a f|x|m ADDR [N] focuses, closes or moves a window (vivac-pc-windows checks it is
 one of the phone's); no reply, the result arrives as a delta. "i? ADDR" asks for
@@ -120,8 +120,8 @@ IMAGE_MAX = 2 * 1024 * 1024
 PHONE_FLAG = os.environ.get("VIVAC_PAD_PHONE_FLAG") or "/sdcard/Android/data/dev.vivac.launcher/files/pc-link"
 LINK_TICK = 2.0
 KITTY = os.environ.get("VIVAC_KITTY") or "kitty"
-TEXT_EVERY = float(os.environ.get("VIVAC_PAD_TEXT_EVERY", "2"))
-TEXT_LINES, TEXT_COLS, TEXT_BYTES, TEXT_WINDOWS = 14, 60, 1536, 6
+TEXT_EVERY = float(os.environ.get("VIVAC_PAD_TEXT_EVERY", "1"))
+TEXT_LINES, TEXT_COLS, TEXT_BYTES, TEXT_WINDOWS = 14, 120, 2400, 6
 ANSI_RE = re.compile(r"\x1b\[[0-?]*[ -/]*[@-~]|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)|\x1b[@-Z\\-_]")
 # A write that makes no progress for this long drops the client (a half-open phone).
 SEND_TIMEOUT = float(os.environ.get("VIVAC_PAD_SEND_TIMEOUT", "5"))
@@ -717,7 +717,8 @@ def hypr_socket2():
 
 
 def clean_text(raw):
-    """Pure. The last TEXT_LINES non-empty lines of a terminal's text, no ANSI, each cut to TEXT_COLS, under TEXT_BYTES."""
+    """Pure. The last TEXT_LINES non-empty lines of a terminal's text (the prompt and what is typed are the last), no ANSI,
+    no trailing spaces, each cut to TEXT_COLS (the phone wraps them), under TEXT_BYTES."""
     lines = [ANSI_RE.sub("", l).replace("\t", " ").rstrip() for l in (raw or "").splitlines()]
     lines = [l[:TEXT_COLS] for l in lines if l.strip()][-TEXT_LINES:]
     lines = ["".join(ch for ch in l if ch.isprintable()) for l in lines]
@@ -742,7 +743,7 @@ def kitty_socket(pid):
         return None
     if not real.startswith(os.path.realpath(run) + os.sep):
         return None
-    return path
+    return real
 
 
 def kitty_text(path):
@@ -858,9 +859,8 @@ class HyprFeed:
         while not stop.is_set():
             left = last + TEXT_EVERY - time.monotonic()
             if left > 0:
-                stop.wait(left)
+                stop.wait(left)  # typing fires no Hyprland event: the poll alone, one period, keeps the card fresh
                 continue
-            self.poked.wait(TEXT_EVERY)
             self.poked.clear()
             if stop.is_set():
                 break

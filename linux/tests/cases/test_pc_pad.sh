@@ -696,12 +696,14 @@ def kcalls():
 def texts(pad):
     return [jn(l) for _, l in pad.lines if l.startswith("n text ")]
 rows(("0xa1", 11, "kitty", "one", 4242), ("0xa2", 13, "firefox", "two", 4243), ("0xa3", 12, "kitty", "three", 4244),
-     ("0xa4", 12, "kitty", "evil", 4245), ("0xa5", 12, "kitty", "dead", 4246), ("0xb1", 3, "kitty", "mine", 4247))
+     ("0xa4", 12, "kitty", "evil", 4245), ("0xa5", 12, "kitty", "dead", 4246), ("0xb1", 3, "kitty", "mine", 4247), ("0xa6", 14, "kitty", "link", 4248))
 put("monitors.json", [{"name": "HDMI-A-1", "activeWorkspace": {"id": 3}}, {"name": "VIVAC-PHONE", "activeWorkspace": {"id": 13}}])
 socks = [sock("kitty-4242"), sock("kitty-4244"), sock("kitty-4246"), sock("kitty-4247")]
 os.makedirs(sb + "/outside", exist_ok=True)
 socks.append(socket.socket(socket.AF_UNIX)); socks[-1].bind(sb + "/outside/evil.sock")
 os.symlink(sb + "/outside/evil.sock", sb + "/run/kitty-4245")
+socks.append(sock("real.sock"))
+os.symlink(sb + "/run/real.sock", sb + "/run/kitty-4248")  # a symlink that stays inside the run dir
 body = "".join("\x1b[31mline %02d\x1b[0m %s\n\n" % (i, "x" * 90 if i == 20 else "") for i in range(30))
 text(4242, body)
 text(4244, "$ make\nbuilt ok\n")
@@ -716,8 +718,9 @@ tx = texts(t) or [jn(t.wait(lambda l: l.startswith("n text ")))]
 w = {x["a"]: x["l"] for x in tx[0]["t"]}
 if set(w) != {"0xa1"}: fail("text windows: %r" % list(w))
 if len(w["0xa1"]) != 14 or w["0xa1"][-1] != "line 29" or w["0xa1"][0] != "line 16": fail("last 14 non-empty lines: %r" % w["0xa1"])
-if any(len(x) > 60 or "\x1b" in x for x in w["0xa1"]): fail("a line too long or with ANSI: %r" % w["0xa1"])
-if len([l for _, l in t.lines if l.startswith("n text ")][0]) > 1600: fail("text line over the cap")
+if any(len(x) > 120 or "\x1b" in x or x != x.rstrip() for x in w["0xa1"]): fail("a line too long, with ANSI or trailing spaces: %r" % w["0xa1"])
+if [len(x) for x in w["0xa1"]].count(98) != 1: fail("a 98-column line must reach the phone whole (it wraps there): %r" % [len(x) for x in w["0xa1"]])
+if len([l for _, l in t.lines if l.startswith("n text ")][0]) > 2600: fail("text line over the cap")
 if kcalls()[0] != "kitty @ --to unix:%s/run/kitty-4242 get-text --extent screen" % sb: fail("kitty call: %r" % kcalls()[0])
 # Unchanged: not sent again, though it is read again.
 t.pump(1.2)
@@ -740,6 +743,23 @@ t.pump(0.6)
 mark = len(t.n("text"))
 text(4244, "$ make\nbuilt ok\nagain\n")
 t.wait(lambda l: l.startswith("n text ") and "again" in l)
+# Typing fires no Hyprland event: the next poll alone must carry the typed prompt line, whole up to 120
+# columns, within about one poll period (the sweep waits one period, not two).
+typed = "lorty@arch ~/m2/hipurbia $ " + "z" * 150 + "   "
+t0 = time.time()
+text(4244, "$ make\nbuilt ok\nagain\n" + typed + "\n\n\n")
+d = jn(t.wait(lambda l: l.startswith("n text ") and "lorty@arch" in l))
+took = time.time() - t0
+last = d["t"][0]["l"][-1]
+if last != typed.rstrip()[:120]: fail("the typed line must be the last one, cut at 120, no trailing blanks: %r" % last)
+if took > 0.5: fail("typing took %.2f s to reach the phone (poll is 0.3 s)" % took)
+# The socket that is checked is the socket that is called: a symlink inside the run dir is followed once, by us.
+open(sb + "/calls", "w").close()
+open(sb + "/kitty-text/real.sock", "w").write("through the link\n")
+t.send("n ws 14")
+t.wait(lambda l: l.startswith("n text ") and "through the link" in l)
+if not any(c == "kitty @ --to unix:%s get-text --extent screen" % os.path.realpath(sb + "/run/real.sock") for c in kcalls()): fail("the checked real path is not what is called: %r" % kcalls())
+if any("kitty-4248" in c for c in kcalls()): fail("the unresolved path was called: %r" % kcalls())
 # Off: nothing more is read.
 t.send("n off"); time.sleep(0.8)
 open(sb + "/calls", "w").close(); time.sleep(0.9)
