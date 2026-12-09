@@ -39,6 +39,7 @@ import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.SpanStyle
@@ -175,6 +176,7 @@ fun NativePage(
             }
             Column(Modifier.weight(1f).fillMaxWidth().padding(top = 14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 for (w in windows) androidx.compose.runtime.key(w.addr) {
+                    val chosen = w.addr == model.focus
                     var handleAt by remember(w.addr) { mutableStateOf(Offset.Zero) }
                     Column(
                         Modifier
@@ -182,13 +184,13 @@ fun NativePage(
                             .fillMaxWidth()
                             .alpha(if (carry?.addr == w.addr) 0.3f else 1f)
                             .background(Ink.surface, RoundedCornerShape(28.dp))
-                            .border(1.dp, Ink.field, RoundedCornerShape(28.dp))
+                            .border(if (chosen) 2.dp else 1.dp, if (chosen) Ink.primary else Ink.field, RoundedCornerShape(28.dp))
                             .padding(8.dp),
                         verticalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
                         Row(Modifier.heightIn(min = 52.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                             Row(
-                                Modifier.weight(1f).clickable(enabled = online) { onFocus(w.addr) }.semantics { contentDescription = "Ir a ${w.title.ifEmpty { w.cls }}" },
+                                Modifier.weight(1f).clickable(enabled = online) { onFocus(w.addr) }.semantics { contentDescription = "Ir a ${w.title.ifEmpty { w.cls }}"; selected = chosen },
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(10.dp),
                             ) {
@@ -197,7 +199,17 @@ fun NativePage(
                                 }
                                 Column(Modifier.weight(1f)) {
                                     Text(w.title.ifEmpty { w.cls }, style = Type.body.copy(fontSize = androidx.compose.ui.unit.TextUnit(14f, androidx.compose.ui.unit.TextUnitType.Sp)), maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                    Text(w.cls, style = Type.mono, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                        if (chosen) {
+                                            Text(
+                                                "Seleccionada",
+                                                style = Type.label.copy(color = Ink.onPrimary),
+                                                maxLines = 1,
+                                                modifier = Modifier.background(Ink.primary, RoundedCornerShape(8.dp)).padding(horizontal = 6.dp, vertical = 1.dp),
+                                            )
+                                        }
+                                        Text(w.cls, style = Type.mono, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                    }
                                 }
                             }
                             Box(

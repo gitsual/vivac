@@ -3,6 +3,8 @@ package dev.vivac.launcher.pc
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.assertIsSelected
+import androidx.compose.ui.test.assertIsNotSelected
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
@@ -93,6 +95,17 @@ class NativePageTest {
         compose.onNodeWithContentDescription("Escritorio 12").performClick()
         compose.onNodeWithText("Escritorio 12 vacío").assertIsDisplayed()
         assertEquals("looking is not doing: nothing was sent", emptyList<String>(), calls)
+    }
+
+    @Test
+    fun `the window with the computer's focus is marked, the others are not, and the mark follows the focus`() {
+        show()
+        compose.onNodeWithContentDescription("Ir a claude").assertIsSelected()
+        compose.onNodeWithContentDescription("Ir a shell").assertIsNotSelected()
+        compose.onNodeWithText("Seleccionada").assertIsDisplayed()
+        live = live.after("meta", """{"shown":11,"focus":"0xb2"}""")
+        compose.onNodeWithContentDescription("Ir a shell").assertIsSelected()
+        compose.onNodeWithContentDescription("Ir a claude").assertIsNotSelected()
     }
 
     @Test
