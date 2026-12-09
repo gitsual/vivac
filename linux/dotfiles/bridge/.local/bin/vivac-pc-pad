@@ -56,7 +56,10 @@ monitor shows). While subscribed, for the kitty windows of that workspace that h
 socket ($XDG_RUNTIME_DIR/kitty-<window pid>; kitty runs with allow_remote_control socket-only and
 listen_on unix:${XDG_RUNTIME_DIR}/kitty-{kitty_pid}) the visible text is read with
 "kitty @ --to unix:SOCKET get-text --extent screen" (no shell; pid and socket path validated), at most
-every VIVAC_PAD_TEXT_EVERY seconds (1) and woken by Hyprland events, and sent only when changed as ONE line:
+every VIVAC_PAD_TEXT_FAST seconds (0.15) while it changed in the last 3 s or the phone sends t/k lines, else every
+VIVAC_PAD_TEXT_EVERY seconds (1); the windows are read in parallel (0.8 s each at most) and each result goes out as it
+arrives, merged with any older text still waiting for that client (only the latest per window is ever written, the
+snapshot rate limit does not apply), and sent only when changed as a line:
 "n text {"t":[{"a":"0x..","l":["last","lines"]}]}" - only the changed windows, each at most 14 non-empty
 lines of at most 120 characters (the phone wraps them; the last line is the prompt and what is typed), no ANSI, about 2 KiB. Windows without a socket send nothing (the phone
 shows app and title). Nothing while the link is off.
@@ -71,6 +74,7 @@ but 127.0.0.1; "VIVAC-SCREEN 1 <token>" then OK (and wayvnc's bytes both ways),
 NOSCREEN (wayvnc not there) or NO.
 """
 import fcntl
+import concurrent.futures
 import hmac
 import ipaddress
 import json
@@ -120,7 +124,10 @@ IMAGE_MAX = 2 * 1024 * 1024
 PHONE_FLAG = os.environ.get("VIVAC_PAD_PHONE_FLAG") or "/sdcard/Android/data/dev.vivac.launcher/files/pc-link"
 LINK_TICK = 2.0
 KITTY = os.environ.get("VIVAC_KITTY") or "kitty"
-TEXT_EVERY = float(os.environ.get("VIVAC_PAD_TEXT_EVERY", "1"))
+TEXT_EVERY = float(os.environ.get("VIVAC_PAD_TEXT_EVERY", "1"))  # idle poll period
+TEXT_FAST = min(float(os.environ.get("VIVAC_PAD_TEXT_FAST", "0.15")), TEXT_EVERY)  # hot poll period
+TEXT_HOT = 3.0  # seconds the fast period lasts after a change or a key from the pad
+TEXT_READ_TIMEOUT = 0.8  # one kitty read; a window slower than this is skipped until it answers
 TEXT_LINES, TEXT_COLS, TEXT_BYTES, TEXT_WINDOWS = 14, 120, 2400, 6
 ANSI_RE = re.compile(r"\x1b\[[0-?]*[ -/]*[@-~]|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)|\x1b[@-Z\\-_]")
 # A write that makes no progress for this long drops the client (a half-open phone).
@@ -292,6 +299,8 @@ class Client(threading.Thread):
         self.text_ws = None  # the workspace the phone shows ("n ws N"); None: the set's shown one
         self.text_sent = {}  # addr -> the lines last sent for it
         self.feedq = queue.Queue(maxsize=64)  # feed lines waiting for the writer thread
+        self.text_lock = threading.Lock()
+        self.text_pending = {}  # addr -> the latest lines not written yet: text never queues, it merges
         self.feed_thread = None
         self.actq = queue.Queue(maxsize=16)  # "a" actions, run in order off the reader thread
         self.act_thread = None
@@ -336,7 +345,22 @@ class Client(threading.Thread):
             return False
         return True
 
+    def text_put(self, items):
+        """items: {addr: lines}. Merged into what waits, so only the latest text per window is ever written,
+        however long the socket takes; the writer thread is woken with an empty batch."""
+        with self.text_lock:
+            self.text_pending.update(items)
+        self.feed_put([])  # full queue: the writer is busy and flushes the text after every batch
+
+    def text_flush(self):
+        with self.text_lock:
+            items, self.text_pending = self.text_pending, {}
+        if items and self.feed_on:
+            self.send(encode_n("text", {"t": [{"a": a, "l": l} for a, l in items.items()]}))
+
     def feed_clear(self):
+        with self.text_lock:
+            self.text_pending = {}
         while True:
             try:
                 self.feedq.get_nowait()
@@ -349,16 +373,17 @@ class Client(threading.Thread):
                 lines = self.feedq.get(timeout=0.5)
             except queue.Empty:
                 continue
-            for line in lines:
-                if not self.feed_on:
-                    break
-                try:
+            try:
+                for line in lines:
+                    if not self.feed_on:
+                        break
                     self.send(line)
-                except OSError:
-                    self.kill()
-                    if self.feed:
-                        self.feed.unsubscribe(self)
-                    return
+                self.text_flush()
+            except OSError:
+                self.kill()
+                if self.feed:
+                    self.feed.unsubscribe(self)
+                return
 
     def act_writer(self):
         while True:
@@ -395,6 +420,8 @@ class Client(threading.Thread):
             self.conn.sendall(("OK %s\n" % socket.gethostname()).encode())
             self.conn.settimeout(None)
             self.conn.setsockopt(socket.SOL_SOCKET, socket.SO_KEEPALIVE, 1)
+            # Small lines (a typed key, a text update) go out at once, not held back for an ACK (Nagle + delayed ACK = 40 ms).
+            self.conn.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
             with CLIENTS_LOCK:
                 CLIENTS.add(self)
             while True:
@@ -461,8 +488,10 @@ class Client(threading.Thread):
         elif cmd == "t":
             if rest:
                 self.type_text(rest)
+                FEED.touch()
         elif cmd == "k":
             self.combo(rest, line)
+            FEED.touch()
         elif cmd == "s":
             self.screen(rest, line)
         elif cmd == "n":
@@ -750,7 +779,7 @@ def kitty_text(path):
     """What kitty shows on that window's screen, no shell involved; None when it does not answer."""
     try:
         r = subprocess.run([KITTY, "@", "--to", "unix:" + path, "get-text", "--extent", "screen"],
-                           stdin=subprocess.DEVNULL, capture_output=True, timeout=1.5)
+                           stdin=subprocess.DEVNULL, capture_output=True, timeout=TEXT_READ_TIMEOUT)
     except (OSError, subprocess.SubprocessError):
         return None
     return r.stdout.decode("utf-8", "replace") if r.returncode == 0 else None
@@ -768,6 +797,18 @@ class HyprFeed:
         self.model = None
         self.stop = None
         self.poked = threading.Event()
+        self.wake = threading.Event()  # keys from the pad, a stop: the text loop need not wait out its period
+        self.hot_until = 0.0  # monotonic: the fast text period lasts until then
+        self.inflight = set()  # addrs whose kitty read has not come back yet (guarded by self.lock)
+        self.pids = {}  # addr -> pid, refreshed when a wanted window is missing
+        self.pids_at = 0.0
+        self.pool = None
+
+    def touch(self):
+        """The phone is typing (a t or k line): the text is about to change, so read it at the fast period."""
+        if self.subs:
+            self.hot_until = time.monotonic() + TEXT_HOT
+            self.wake.set()
 
     def poke(self):
         """Something changed (an event, the phone's workspace): the text is worth reading soon."""
@@ -798,6 +839,7 @@ class HyprFeed:
             client.feed_on = False
             if not self.subs:
                 self.stop.set()
+                self.wake.set()
                 self.model = None
 
     def unsubscribe_all(self):
@@ -813,6 +855,7 @@ class HyprFeed:
                 self.subs.remove(client)
                 if not self.subs:
                     self.stop.set()
+                    self.wake.set()
                     self.model = None
 
     def run(self, stop):
@@ -854,12 +897,16 @@ class HyprFeed:
             sock.close()
 
     def text_loop(self, stop):
-        """While anyone is subscribed: read the kitty windows' text at most every TEXT_EVERY seconds."""
+        """While anyone is subscribed: read the kitty windows' text every TEXT_FAST seconds while it is changing or
+        the phone is typing (TEXT_HOT seconds after the last of either), else every TEXT_EVERY. Typing fires no
+        Hyprland event, so the poll alone carries it."""
         last = 0.0
         while not stop.is_set():
-            left = last + TEXT_EVERY - time.monotonic()
+            period = TEXT_FAST if time.monotonic() < self.hot_until else TEXT_EVERY
+            left = last + period - time.monotonic()
             if left > 0:
-                stop.wait(left)  # typing fires no Hyprland event: the poll alone, one period, keeps the card fresh
+                self.wake.wait(left)
+                self.wake.clear()
                 continue
             self.poked.clear()
             if stop.is_set():
@@ -871,8 +918,9 @@ class HyprFeed:
                 log("text sweep failed: %s" % e)
 
     def sweep_text(self, stop):
-        """One "n text {"t":[{"a":ADDR,"l":[...]}]}" line per client: the windows whose text changed. Only kitty
-        windows with a socket, only the workspace that client's phone shows; link off, nothing."""
+        """Starts one read per kitty window the subscribers look at (only windows with a socket, only the
+        workspace each phone shows; link off, nothing) and returns at once: the reads run in parallel, so a
+        window that does not answer holds nobody back, and each result is delivered the moment it is in."""
         if link_is_off():
             return
         with self.lock:
@@ -880,32 +928,49 @@ class HyprFeed:
             wanted = [(c, c.text_ws or (model or {}).get("shown")) for c in self.subs]
         if model is None or not wanted:
             return
-        pids = {}
-        for c in hypr_json("clients") or []:
-            if isinstance(c, dict) and isinstance(c.get("address"), str):
-                pids[c["address"]] = c.get("pid")
-        cache = {}  # addr -> lines or None, read once per sweep for every client
+        by_addr = {}  # addr -> the clients that show it, in window order
         for client, ws in wanted:
-            changed = []
             windows = next((w["windows"] for w in model["ws"] if w["id"] == ws), [])
             for win in windows[:TEXT_WINDOWS]:
-                addr = win["a"]
-                if addr not in cache:
-                    path = kitty_socket(pids.get(addr))
-                    raw = kitty_text(path) if path and not stop.is_set() else None
-                    cache[addr] = None if raw is None else clean_text(raw)
-                lines = cache[addr]
-                if lines is not None and client.text_sent.get(addr) != lines:
-                    changed.append({"a": addr, "l": lines})
-            if not changed:
-                continue
-            line = encode_n("text", {"t": changed})
+                by_addr.setdefault(win["a"], []).append(client)
+        now = time.monotonic()
+        if any(a not in self.pids for a in by_addr) or now - self.pids_at > 5:
+            self.pids = {c["address"]: c.get("pid") for c in hypr_json("clients") or []
+                         if isinstance(c, dict) and isinstance(c.get("address"), str)}
+            self.pids_at = now
+        if self.pool is None:
+            self.pool = concurrent.futures.ThreadPoolExecutor(max_workers=2 * TEXT_WINDOWS, thread_name_prefix="pad-text")
+        for addr, clients in by_addr.items():
             with self.lock:
-                if stop.is_set() or client not in self.subs or link_is_off():
+                if addr in self.inflight:
                     continue
-                for item in changed:
-                    client.text_sent[item["a"]] = item["l"]
-                self.write(client, [line])
+                self.inflight.add(addr)
+            try:
+                self.pool.submit(self.read_text, stop, addr, self.pids.get(addr), clients)
+            except RuntimeError:
+                with self.lock:
+                    self.inflight.discard(addr)
+
+    def read_text(self, stop, addr, pid, clients):
+        try:
+            path = kitty_socket(pid)
+            raw = kitty_text(path) if path and not stop.is_set() else None
+            if raw is None:
+                return
+            lines = clean_text(raw)
+            with self.lock:
+                if stop.is_set() or link_is_off():
+                    return
+                for client in clients:
+                    if client in self.subs and client.text_sent.get(addr) != lines:
+                        client.text_sent[addr] = lines
+                        client.text_put({addr: lines})
+                        self.hot_until = time.monotonic() + TEXT_HOT
+        except Exception as e:
+            log("text read failed: %s" % e)
+        finally:
+            with self.lock:
+                self.inflight.discard(addr)
 
     def refresh(self, stop, sent):
         """Send what changed since the last time. None when done, else seconds to wait (rate limit)."""

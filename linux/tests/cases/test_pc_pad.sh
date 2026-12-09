@@ -769,6 +769,143 @@ for s in socks: s.close()
 print("native feed ok")
 PY
 
+# L1: typed text reaches the phone fast. Against a fake kitty (a script, so every read costs a real process):
+# keys from the pad (t/k) and a change in the last seconds poll at the fast rate, idle backs off to the slow
+# one, a window that hangs does not stall the others, and text never waits behind older text: only the latest
+# per window is written.
+cat >"$sandbox/bin/kitty-lat" <<'FAKE'
+#!/usr/bin/env bash
+sock="${3#unix:}"
+name="$(basename "$sock")"
+printf '%s\n' "$name" >>"$KITTY_TEXT/../lat-calls"
+[[ "$name" == *slow* ]] && sleep 3
+[[ -f "$KITTY_TEXT/$name" ]] || exit 1
+cat "$KITTY_TEXT/$name"
+FAKE
+chmod +x "$sandbox/bin/kitty-lat"
+VIVAC_KITTY="$sandbox/bin/kitty-lat" VIVAC_PAD_TEXT_EVERY=1 python3 - "$tool" "$sandbox" <<'PY' || fail "typed text latency scenario failed (see above)"
+import importlib.machinery, importlib.util, json, os, socket, sys, threading, time
+loader = importlib.machinery.SourceFileLoader("pad", sys.argv[1])
+spec = importlib.util.spec_from_loader("pad", loader)
+pad = importlib.util.module_from_spec(spec); loader.exec_module(pad)
+sb = sys.argv[2]
+def fail(m): print("FAIL: " + m); sys.exit(1)
+texts = sb + "/kitty-text"
+calls = sb + "/lat-calls"
+open(calls, "w").close()
+def put(name, body): open(texts + "/" + name, "w").write(body)
+WIN = [{"address": "0x%x" % (0xe1 + i), "mapped": True, "workspace": {"id": 11, "name": "11"}, "class": "kitty", "title": t, "pid": 9100 + i}
+       for i, t in enumerate(["slow", "one", "two"])]
+pad.hypr_json = lambda *a: WIN if a == ("clients",) else ([{"name": "VIVAC-PHONE", "activeWorkspace": {"id": 11}}] if a == ("monitors",) else {})
+pad.kitty_socket = lambda pid: sb + "/kitty-%s" % ("slow" if pid == 9100 else pid)
+for n in ("kitty-slow", "kitty-9101", "kitty-9102"): put(n, "$ start\n")
+class Fake:
+    """A subscribed client that only records what the writer would send, and when."""
+    def __init__(self): self.got = []
+    def mk(self):
+        a, b = socket.socketpair()
+        self.c = pad.Client(a, ("x", 0), "t", None); self.peer = b; b.settimeout(0.01)
+        self.t0 = time.monotonic()
+        threading.Thread(target=self.drain, daemon=True).start()
+        return self.c
+    def drain(self):
+        buf = b""
+        while True:
+            try: d = self.peer.recv(65536)
+            except socket.timeout: continue
+            except OSError: return
+            if not d: return
+            buf += d
+            while b"\n" in buf:
+                l, _, buf = buf.partition(b"\n")
+                self.got.append((time.monotonic(), l.decode()))
+    def wait(self, needle, since, limit=3.0):
+        end = time.monotonic() + limit
+        while time.monotonic() < end:
+            for t, l in list(self.got):
+                if t >= since and l.startswith("n text ") and needle in l: return t - since
+            time.sleep(0.002)
+        fail("%r never reached the phone within %.1f s" % (needle, limit))
+pad.current_model = lambda: {"set": 11, "shown": 11, "focus": "", "ws": [{"id": 11, "windows": [{"a": w["address"], "c": "kitty", "t": w["title"]} for w in WIN]}]}
+feed = pad.HyprFeed(); feed.run = lambda stop: None
+f = Fake(); c = f.mk(); feed.subscribe(c)
+# Subscribing starts the feed writer lazily: the first lines go through it too.
+time.sleep(3.4)  # the first text was a change (hot for 3 s); then it is idle: the slow rate
+n0 = len(open(calls).read().split())
+time.sleep(2.0)
+idle = len(open(calls).read().split()) - n0
+if idle > 9: fail("idle polling is not slow: %d reads of 3 windows in 2 s" % idle)
+# 1. Keys from the pad: the change shows within the bound although the idle period is 1 s.
+lat = []
+for i in range(4):
+    time.sleep(1.1)
+    mark = "key%d" % i
+    t0 = time.monotonic(); put("kitty-9101", "$ start\n$ " + mark + "\n"); feed.touch()
+    lat.append(f.wait(mark, t0))
+if max(lat) > 0.30: fail("typed text took up to %.3f s with the pad's keys (bound 0.30): %r" % (max(lat), lat))
+# 2. Hot: right after a change, the next one (no keys) comes at the fast rate.
+time.sleep(1.2)
+put("kitty-9101", "$ start\nfirst\n"); t0 = time.monotonic(); f.wait("first", t0, 2.0)
+lat2 = []
+for i in range(5):
+    time.sleep(0.4)
+    mark = "hot%d" % i; t0 = time.monotonic(); put("kitty-9101", "$ start\n" + mark + "\n"); lat2.append(f.wait(mark, t0))
+if max(lat2) > 0.30: fail("hot polling too slow: %r" % lat2)
+# 3. A window that hangs (3 s) does not hold the others back.
+time.sleep(0.5)
+t0 = time.monotonic(); put("kitty-9102", "$ start\nunblocked\n"); feed.touch()
+took = f.wait("unblocked", t0)
+if took > 0.30: fail("a hanging window delayed the others: %.3f s" % took)
+# 4. Back to the slow rate once nothing changes for a while.
+time.sleep(3.6)
+n0 = len(open(calls).read().split()); time.sleep(2.0)
+idle = len(open(calls).read().split()) - n0
+if idle > 9: fail("did not back off after the quiet: %d reads in 2 s" % idle)
+feed.unsubscribe(c); time.sleep(0.5)
+n0 = len(open(calls).read().split()); time.sleep(1.5)
+if len(open(calls).read().split()) != n0: fail("kitty still read after the last unsubscribe")
+# 5. Text never queues behind older text: a client whose socket is full gets only the latest per window.
+pad.SEND_TIMEOUT = 10
+a, b = socket.socketpair()
+a.setsockopt(socket.SOL_SOCKET, socket.SO_SNDBUF, 4096); b.setsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF, 4096)
+slow = pad.Client(a, ("x", 0), "t", None); slow.feed_on = True
+slow.feed_put([b"n ws " + b"x" * 300000 + b"\n"])  # the writer is now stuck in send
+time.sleep(0.3)
+for i in range(6): slow.text_put({"0xe2": ["old %d" % i]})
+slow.text_put({"0xe2": ["latest"], "0xe3": ["other"]})
+got = b""
+b.settimeout(0.5)
+end = time.monotonic() + 4
+while time.monotonic() < end and b"latest" not in got:
+    try: d = b.recv(65536)
+    except socket.timeout: continue
+    if not d: break
+    got += d
+if b"latest" not in got: fail("the latest text never arrived")
+if b"old" in got: fail("stale text was written: %r" % got[-200:])
+if got.count(b"n text ") != 1 or b"other" not in got: fail("expected ONE merged text line: %d" % got.count(b"n text "))
+slow.closed.set()
+print("typed text latency ok: keys max %.3f, hot max %.3f, hanging window %.3f" % (max(lat), max(lat2), took))
+PY
+
+# L2: the pad's side of the link has TCP_NODELAY (a small line is not held back by Nagle + delayed ACK).
+python3 - "$tool" <<'PY' || fail "TCP_NODELAY scenario failed (see above)"
+import importlib.machinery, importlib.util, socket, sys, threading
+loader = importlib.machinery.SourceFileLoader("pad", sys.argv[1])
+spec = importlib.util.spec_from_loader("pad", loader)
+pad = importlib.util.module_from_spec(spec); loader.exec_module(pad)
+srv = socket.socket(); srv.bind(("127.0.0.1", 0)); srv.listen(1)
+cli = socket.create_connection(srv.getsockname()); conn, addr = srv.accept()
+c = pad.Client(conn, addr, "tok", None)
+threading.Thread(target=c.run, daemon=True).start()
+cli.sendall(b"VIVAC-PAD 1 tok\n")
+cli.settimeout(3)
+if not cli.recv(100).startswith(b"OK"): print("FAIL: no OK"); sys.exit(1)
+import time; time.sleep(0.2)
+if not conn.getsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY): print("FAIL: TCP_NODELAY is off on the pad's socket"); sys.exit(1)
+cli.close(); print("nodelay ok")
+PY
+
 # S-gate and W2: with the link off no a / i? / n on is served, and going off closes the
 # pad sockets that were open (a hand "link off" is seen by the next watch tick).
 python3 - "$port" "$tok" "$tool" "$sandbox" <<'PY' || fail "link-off gate scenario failed (see above)"
