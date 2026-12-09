@@ -22,6 +22,9 @@ data class PagerPages(val pad: Boolean, val shown: Int, val native: Boolean = fa
     private val camp = before.size
     val count: Int = shown + camp
 
+    /** The pager index of the camp: how many of the computer's pages sit left of it. */
+    val campIndex: Int get() = camp
+
     /** The pager index for the launcher's [page]; a page not shown falls on the camp, one past the end on the last. */
     fun indexOf(page: Int): Int = when {
         page == Launcher.NATIVE_PAGE -> before.indexOf(PageView.Native).takeIf { it >= 0 } ?: camp

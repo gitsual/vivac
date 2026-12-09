@@ -205,7 +205,7 @@ class Launcher(
         store.put(mapOf(KEY_TS_CELL to if (on) "1" else "0"))
     }
 
-    /** Switches the whole computer link; off, both of its pages go and the camp shows. */
+    /** Switches the whole computer link; off, the touchpad goes and the camp shows (the workspaces page stays, disabled, to switch it on). */
     fun setPcLinkEnabled(on: Boolean) {
         // The file first: with no network the computer reads it over the cable, and the sockets come after it.
         leaveFlag(on)
@@ -215,10 +215,11 @@ class Launcher(
         if (!on) pcAvailable(false)
     }
 
-    /** The computer came or went; gone, its page goes too and the camp shows. */
+    /** The computer came or went; gone, its touchpad goes too and the camp shows. */
     fun pcAvailable(on: Boolean) {
         pcPage = on && pcLinkEnabled
-        if (!on && (page == -1 || page == NATIVE_PAGE)) page = 0
+        // Only the touchpad needs the computer; the workspaces page stays, with its switches, so the link can be turned on again.
+        if (!on && page == -1) page = 0
     }
 
     /** The widget whose card is open (after a long press on it). */
@@ -1193,7 +1194,7 @@ class Launcher(
     /** Shows [page]: the camp, a ladera, or the empty one past the last, where a new ladera starts. */
     fun showPage(page: Int) {
         this.page = when (page) {
-            NATIVE_PAGE -> if (pcPage) NATIVE_PAGE else 0
+            NATIVE_PAGE -> NATIVE_PAGE
             else -> page.coerceIn(if (pcPage) -1 else 0, board.pages)
         }
     }

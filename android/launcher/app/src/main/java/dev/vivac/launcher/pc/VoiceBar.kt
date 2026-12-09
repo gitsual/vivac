@@ -34,6 +34,7 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.Role
 import androidx.compose.foundation.selection.toggleable
@@ -133,11 +134,12 @@ fun LinkToggle(on: Boolean, onChange: (Boolean) -> Unit, modifier: Modifier = Mo
  * small switch in VIVAC's colours (not Material's). The whole cell is the toggle, 40 dp tall like the bar.
  */
 @Composable
-fun BarToggle(label: String, description: String, on: Boolean, onChange: (Boolean) -> Unit, modifier: Modifier = Modifier) {
+fun BarToggle(label: String, description: String, on: Boolean, onChange: (Boolean) -> Unit, modifier: Modifier = Modifier, enabled: Boolean = true) {
     Row(
         modifier
             .height(40.dp)
-            .toggleable(on, role = Role.Switch, onValueChange = onChange)
+            .alpha(if (enabled) 1f else 0.4f)
+            .toggleable(on, enabled = enabled, role = Role.Switch, onValueChange = onChange)
             .semantics { contentDescription = description }
             .padding(horizontal = 8.dp),
         verticalAlignment = Alignment.CenterVertically,

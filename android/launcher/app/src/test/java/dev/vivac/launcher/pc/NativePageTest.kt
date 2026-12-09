@@ -18,6 +18,8 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.test.assertTextContains
+import androidx.compose.ui.test.assertIsEnabled
+import androidx.compose.ui.test.assertIsNotEnabled
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Rule
@@ -31,6 +33,8 @@ class NativePageTest {
     private val viewed = mutableListOf<Int>()
     private val asked = mutableListOf<String>()
     private var live by mutableStateOf(snap())
+    private var link by mutableStateOf(true)
+    private var online by mutableStateOf(true)
 
     /** The computer answers a swap with a fresh snapshot of the other set, as the real one does. */
     private fun swapped() { live = snap(shown = if (live.set == 11) 1 else 11, set = if (live.set == 11) 1 else 11) }
@@ -62,7 +66,9 @@ class NativePageTest {
             route = "USB",
             screenOn = false,
             setScreen = { asked += "screen $it" },
-            setLink = { asked += "link $it" },
+            setLink = { asked += "link $it"; link = it },
+            online = online,
+            link = link,
         )
     }
 
@@ -243,5 +249,40 @@ class NativePageTest {
         val pill = compose.onNodeWithContentDescription("Escritorio 5").fetchSemanticsNode().boundsInRoot.center
         handle.performTouchInput { repeat(10) { moveBy(Offset((pill.x - swap.x) / 10, (pill.y - swap.y) / 10)) }; up() }
         assertEquals(listOf("swap", "move 0xa1 5"), calls)
+    }
+
+    @Test
+    fun `with the link off the page stays, says so, disables everything but the switches, and Ordenador turns it back on`() {
+        link = false
+        online = false
+        show()
+        compose.onNodeWithText("Apagado").assertIsDisplayed()
+        compose.onNodeWithText("Conexión con el ordenador apagada").assertIsDisplayed()
+        compose.onNodeWithText("claude").assertDoesNotExist()
+        compose.onNodeWithContentDescription("Escritorio 11", substring = true).assertIsNotEnabled()
+        compose.onNodeWithContentDescription("Ver los escritorios 1–10").assertIsNotEnabled()
+        compose.onNodeWithContentDescription("Pantalla del móvil").assertIsNotEnabled()
+        compose.onNodeWithContentDescription("Conexión con el ordenador").assertIsEnabled()
+        compose.onNodeWithContentDescription("Escritorio 13").performClick()
+        compose.onNodeWithContentDescription("Ver los escritorios 1–10").performClick()
+        compose.onNodeWithContentDescription("Pantalla del móvil").performClick()
+        assertEquals("disabled: nothing was sent", emptyList<String>(), calls + asked)
+        compose.onNodeWithContentDescription("Conexión con el ordenador").performClick()
+        assertEquals(listOf("link true"), asked)
+    }
+
+    @Test
+    fun `with the link on but the computer away it looks for it, controls disabled, switches live`() {
+        online = false
+        show()
+        compose.onNodeWithText("Buscando el ordenador…").assertIsDisplayed()
+        compose.onNodeWithText("Apagado").assertDoesNotExist()
+        compose.onNodeWithContentDescription("Escritorio 12").assertIsNotEnabled()
+        compose.onNodeWithContentDescription("Conexión con el ordenador").assertIsEnabled()
+        online = true
+        compose.waitForIdle()
+        compose.onNodeWithText("claude").assertIsDisplayed()
+        compose.onNodeWithContentDescription("Escritorio 12").assertIsEnabled()
+        compose.onNodeWithContentDescription("Pantalla del móvil").assertIsEnabled()
     }
 }

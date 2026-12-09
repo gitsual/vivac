@@ -82,6 +82,10 @@ fun NativePage(
     setScreen: ((Boolean) -> Unit)? = null,
     /** Switches the whole computer link off; null hides that switch. */
     setLink: ((Boolean) -> Unit)? = null,
+    /** Whether the computer answers; if not, the page is there but disabled, apart from its switches. */
+    online: Boolean = true,
+    /** Whether the computer link is switched on (the "Ordenador" switch); off, the route chip says so and nothing is looked for. */
+    link: Boolean = true,
 ) {
     val base = model.set
     var picked by remember(base) { mutableStateOf<Int?>(null) }
@@ -94,7 +98,7 @@ fun NativePage(
     var swap by remember { mutableStateOf<Rect?>(null) }
     var carry by remember { mutableStateOf<Carry?>(null) }
     // The window being carried stays in the list when the desktop in view changes under it, or the finger would lose it.
-    val windows = model.windows(viewing).let { here -> carry?.win?.takeIf { c -> here.none { it.addr == c.addr } }?.let { here + it } ?: here }
+    val windows = if (!online) emptyList() else model.windows(viewing).let { here -> carry?.win?.takeIf { c -> here.none { it.addr == c.addr } }?.let { here + it } ?: here }
     var hover by remember { mutableStateOf<Int?>(null) }
     var overSwap by remember { mutableStateOf(false) }
 
@@ -102,30 +106,33 @@ fun NativePage(
 
     fun hit(at: Offset) {
         val onButton = swap?.contains(at) == true
-        if (onButton && !overSwap) { onSwap(); pills.clear() } // the new pills report their places as they come
+        if (online && onButton && !overSwap) { onSwap(); pills.clear() } // the new pills report their places as they come
         overSwap = onButton
         hover = pills.entries.firstOrNull { it.value.contains(at) }?.key
     }
 
     Box(modifier.onGloballyPositioned { origin = it.positionInRoot() }) {
         Column(Modifier.fillMaxSize()) {
-            if (route != null || setScreen != null || setLink != null) Row(
+            if (route != null || !link || setScreen != null || setLink != null) Row(
                 Modifier.fillMaxWidth().height(40.dp).background(Ink.deep.copy(alpha = 0.7f), RoundedCornerShape(14.dp))
                     .padding(start = 8.dp, end = 2.dp).testTag("pc:switches"),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(2.dp),
             ) {
-                if (route != null) Text(
-                    route,
-                    style = Type.cota.copy(color = Ink.okText),
-                    modifier = Modifier.border(1.dp, Ink.ok, RoundedCornerShape(8.dp)).padding(horizontal = 7.dp, vertical = 1.dp),
+                val chip = if (!link) "Apagado" else route
+                if (chip != null) Text(
+                    chip,
+                    style = Type.cota.copy(color = if (link) Ink.okText else Ink.textMuted),
+                    modifier = Modifier.border(1.dp, if (link) Ink.ok else Ink.borderControl, RoundedCornerShape(8.dp)).padding(horizontal = 7.dp, vertical = 1.dp),
                 )
-                if (setScreen != null) BarToggle("Pantalla", "Pantalla del móvil", screenOn, setScreen, Modifier.weight(1f))
+                // The screen mode is the computer's to switch, so it waits for it.
+                if (setScreen != null) BarToggle("Pantalla", "Pantalla del móvil", screenOn, setScreen, Modifier.weight(1f), enabled = online)
                 if (setLink != null) {
                     Box(Modifier.width(1.dp).height(20.dp).background(Ink.field))
-                    BarToggle("Ordenador", "Conexión con el ordenador", true, setLink, Modifier.weight(1f))
+                    BarToggle("Ordenador", "Conexión con el ordenador", link, setLink, Modifier.weight(1f))
                 }
             }
+            Column(Modifier.weight(1f).fillMaxWidth().alpha(if (online) 1f else 0.4f)) {
             Row(Modifier.fillMaxWidth().heightIn(min = 44.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
                 val label = if (carry != null) "Suelta en un escritorio" else "Ordenador · ${base}–${base + 9}"
                 Text(label.uppercase(), style = Type.cota.copy(color = if (carry != null) Ink.accentText else Ink.textMuted))
@@ -139,7 +146,7 @@ fun NativePage(
                         .semantics { contentDescription = "Ver los escritorios $rangeLabel" }
                         .background(Ink.field, RoundedCornerShape(14.dp))
                         .border(1.dp, if (overSwap) Ink.primary else Ink.borderControl, RoundedCornerShape(14.dp))
-                        .clickable { onSwap(); pills.clear() }
+                        .clickable(enabled = online) { onSwap(); pills.clear() }
                         .padding(horizontal = 14.dp, vertical = 12.dp),
                 )
             }
@@ -157,7 +164,7 @@ fun NativePage(
                             .semantics { contentDescription = "Escritorio $id" + if (active) ", abierto" else "" }
                             .background(if (target) Ink.raised else if (active) Ink.primary else Ink.field, RoundedCornerShape(12.dp))
                             .border(if (target) 2.dp else 1.dp, if (target) Ink.primary else if (active) Ink.primary else Ink.field, RoundedCornerShape(12.dp))
-                            .clickable { picked = id },
+                            .clickable(enabled = online) { picked = id },
                         horizontalAlignment = Alignment.CenterHorizontally,
                         verticalArrangement = Arrangement.spacedBy(3.dp, Alignment.CenterVertically),
                     ) {
@@ -181,7 +188,7 @@ fun NativePage(
                     ) {
                         Row(Modifier.heightIn(min = 52.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                             Row(
-                                Modifier.weight(1f).clickable { onFocus(w.addr) }.semantics { contentDescription = "Ir a ${w.title.ifEmpty { w.cls }}" },
+                                Modifier.weight(1f).clickable(enabled = online) { onFocus(w.addr) }.semantics { contentDescription = "Ir a ${w.title.ifEmpty { w.cls }}" },
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(10.dp),
                             ) {
@@ -200,7 +207,8 @@ fun NativePage(
                                     .semantics { contentDescription = "Llevar ${w.title.ifEmpty { w.cls }} a otro escritorio" }
                                     .background(Ink.field, RoundedCornerShape(14.dp))
                                     .border(1.dp, Ink.borderControl, RoundedCornerShape(14.dp))
-                                    .pointerInput(w.addr) {
+                                    .pointerInput(w.addr, online) {
+                                        if (!online) return@pointerInput
                                         detectDragGestures(
                                             onDragStart = { at -> val root = handleAt + at; carry = Carry(w, w.title.ifEmpty { w.cls }, root); hit(root) },
                                             onDrag = { change, delta ->
@@ -225,7 +233,7 @@ fun NativePage(
                                     .width(44.dp)
                                     .height(52.dp)
                                     .semantics { contentDescription = "Cerrar ${w.title.ifEmpty { w.cls }}" }
-                                    .clickable { onClose(w.addr) },
+                                    .clickable(enabled = online) { onClose(w.addr) },
                                 contentAlignment = Alignment.Center,
                             ) { Text("✕", style = Type.body.copy(color = Ink.textMuted)) }
                         }
@@ -269,9 +277,15 @@ fun NativePage(
                     }
                 }
                 if (windows.isEmpty()) Column(Modifier.weight(1f).fillMaxWidth().padding(24.dp), verticalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterVertically), horizontalAlignment = Alignment.CenterHorizontally) {
-                    Text("Escritorio $viewing vacío", style = Type.section, textAlign = TextAlign.Center)
-                    Text("Lo que abras en él en el ordenador sale aquí.", style = Type.small, textAlign = TextAlign.Center)
+                    if (!online) {
+                        Text(if (link) "Buscando el ordenador…" else "Conexión con el ordenador apagada", style = Type.section, textAlign = TextAlign.Center)
+                        if (!link) Text("Enciende «Ordenador» arriba para volver a conectar.", style = Type.small, textAlign = TextAlign.Center)
+                    } else {
+                        Text("Escritorio $viewing vacío", style = Type.section, textAlign = TextAlign.Center)
+                        Text("Lo que abras en él en el ordenador sale aquí.", style = Type.small, textAlign = TextAlign.Center)
+                    }
                 }
+            }
             }
         }
         carry?.let { c ->

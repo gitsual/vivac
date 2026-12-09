@@ -364,7 +364,7 @@ fun CampamentoScreen(
                         }
                         Column(Modifier.weight(1f).fillMaxHeight().padding(bottom = 8.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                             pages(Modifier.weight(1f))
-                            PageDots(layout.count, layout.indexOf(page))
+                            PageDots(layout.count, layout.indexOf(page), layout.campIndex)
                         }
                         // Names do not fit a rail: icons only (TalkBack still reads the names).
                         androidx.compose.runtime.CompositionLocalProvider(dev.vivac.launcher.theme.LocalLabels provides false) {
@@ -376,7 +376,7 @@ fun CampamentoScreen(
                 Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(14.dp)) {
                     header()
                     pages(Modifier.weight(1f))
-                    PageDots(layout.count, layout.indexOf(page))
+                    PageDots(layout.count, layout.indexOf(page), layout.campIndex)
                     DockCard(apps, home, onOpenApp, onAppMenu, drag, drop)
                 }
             }
@@ -721,11 +721,15 @@ private fun FolderTile(
 
 /** Where you are: the Campamento's mark and one per ladera; the current one is a coral bar. */
 @Composable
-private fun PageDots(pages: Int, current: Int) {
+private fun PageDots(pages: Int, current: Int, camp: Int = 0) {
     Row(
         Modifier
             .fillMaxWidth()
-            .semantics { contentDescription = if (current == 0) "Campamento, página 1 de $pages" else "Ladera $current, página ${current + 1} de $pages" },
+            .semantics { contentDescription = when {
+                current == camp -> "Campamento, página ${current + 1} de $pages"
+                current < camp -> "Ordenador, página ${current + 1} de $pages"
+                else -> "Ladera ${current - camp}, página ${current + 1} de $pages"
+            } },
         horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally),
     ) {
         repeat(pages) { p ->

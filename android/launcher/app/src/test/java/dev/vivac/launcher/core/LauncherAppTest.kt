@@ -1959,4 +1959,55 @@ class LauncherAppTest {
         compose.waitForIdle()
         compose.waitUntil(5000) { "n off" in conn.written }
     }
+
+    @Test
+    fun `switching Ordenador off on the workspaces page keeps the page, disabled and silent, and switching it on makes it live again`() {
+        val snap = """n snap {"set":11,"shown":11,"focus":"0xa1","ws":[""" + (11..20).joinToString(",") { id ->
+            """{"id":$id,"windows":[""" + (if (id == 11) """{"a":"0xa1","c":"kitty","t":"claude"}""" else "") + "]}"
+        } + "]}"
+        val dials = java.util.concurrent.atomic.AtomicInteger()
+        // Each dial is a new line, as with the real computer: a closed one answers nothing.
+        val conns = java.util.concurrent.CopyOnWriteArrayList<dev.vivac.launcher.pc.FakeConn>()
+        fun conn() = conns.last()
+        val link = dev.vivac.launcher.pc.PcLink(
+            object : dev.vivac.launcher.pc.PairingStore {
+                override fun load() = dev.vivac.launcher.pc.Pairing("t0k", "arch", null, 8223)
+                override fun save(p: dev.vivac.launcher.pc.Pairing) = Unit
+            },
+            { _, _, _ -> dials.incrementAndGet(); dev.vivac.launcher.pc.FakeConn("OK arch").apply { onNativeOn = listOf(snap) }.also { conns += it } },
+            backoff = dev.vivac.launcher.pc.Backoff(unitMs = 1), keepAliveMs = 50,
+        )
+        launcher = Launcher(FakeSource(listOf(termux, maps, settings)), store, actions, widgets).also { it.refresh() }
+        compose.setContent { LauncherApp(launcher, "mar 17 nov · 15:48", facts, actions, views, pc = link) }
+        compose.waitUntil(5000) { launcher.pcPage }
+        compose.runOnUiThread { launcher.showPage(Launcher.NATIVE_PAGE) }
+        compose.mainClock.advanceTimeBy(2_000)
+        compose.waitForIdle()
+        compose.waitUntil(5000) { compose.onAllNodesWithText("claude").fetchSemanticsNodes().isNotEmpty() }
+        compose.onNodeWithContentDescription("Conexión con el ordenador").performClick()
+        val first = conn()
+        compose.waitUntil(5000) { first.closed }
+        compose.waitUntil(5000) { link.state.value is dev.vivac.launcher.pc.PcState.Offline }
+        compose.mainClock.advanceTimeBy(2_000)
+        compose.waitForIdle()
+        assertFalse(launcher.pcLinkEnabled)
+        assertEquals("the page stays", Launcher.NATIVE_PAGE, launcher.page)
+        compose.onNodeWithText("Conexión con el ordenador apagada").assertIsDisplayed()
+        compose.onNodeWithText("Apagado").assertIsDisplayed()
+        compose.onNodeWithContentDescription("Escritorio 12").assertIsNotEnabled()
+        compose.onNodeWithContentDescription("Conexión con el ordenador").assertIsEnabled()
+        val dialsOff = dials.get()
+        val writtenOff = first.written.toList()
+        Thread.sleep(300)
+        compose.waitForIdle()
+        assertEquals("no dialing while off", dialsOff, dials.get())
+        assertEquals("nothing sent while off", writtenOff, first.written.toList())
+        assertEquals(1, conns.size)
+        // On again from the same page: it reconnects and goes live without leaving.
+        compose.onNodeWithContentDescription("Conexión con el ordenador").performClick()
+        compose.waitUntil(5000) { dials.get() > dialsOff }
+        compose.waitUntil(5000) { compose.onAllNodesWithText("claude").fetchSemanticsNodes().isNotEmpty() }
+        assertEquals(Launcher.NATIVE_PAGE, launcher.page)
+        compose.onNodeWithContentDescription("Escritorio 12").assertIsEnabled()
+    }
 }

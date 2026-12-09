@@ -117,6 +117,8 @@ fun LauncherApp(
             screenOn = screenAsked,
             setScreen = setScreen,
             setLink = launcher::setPcLinkEnabled,
+            online = pcOnline != null,
+            link = launcher.pcLinkEnabled,
         )
     }) else null
     BackHandler(enabled = launcher.canGoBack) { launcher.back() }
@@ -190,7 +192,7 @@ fun LauncherApp(
             onTwoFinger = launcher::onTwoFinger,
             stackOf = launcher::stackOf,
             pad = pcOnline?.let { online -> { m -> dev.vivac.launcher.pc.PadScreen(online, { line -> pc?.send(line) }, { launcher.showPage(0) }, m, voicePort, screenAsked, setScreen, launcher::setPcLinkEnabled) } },
-            native = nativePage?.takeIf { pcOnline != null },
+            native = nativePage,
             onStack = launcher::stackOn,
             onUnstack = launcher::unstack,
             onRemoveWidget = launcher::removeWidget,
