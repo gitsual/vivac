@@ -100,3 +100,17 @@ private val PROMPT = Regex("""^(.{0,60}?[$#%>❯»] )(.*)$""")
 /** A terminal line apart into its prompt (`lorty@arch ~ $ `, `> `) and what follows; no prompt: all of it is the rest. */
 fun promptSplit(line: String): Pair<String, String> =
     PROMPT.find(line)?.let { it.groupValues[1] to it.groupValues[2] } ?: ("" to line)
+
+/**
+ * The rows a card of [cols] by [rows] shows for a terminal's [lines]: each line soft-wrapped to [cols] (trailing spaces dropped,
+ * a blank line kept as one row), then the LAST [rows] of them, so the newest output and the prompt with what is typed stay in view.
+ */
+fun tailRows(lines: List<String>, cols: Int, rows: Int): List<String> {
+    if (rows <= 0) return emptyList()
+    val width = cols.coerceAtLeast(1)
+    val wrapped = lines.flatMap { line ->
+        val text = line.trimEnd()
+        if (text.isEmpty()) listOf("") else text.chunked(width)
+    }
+    return wrapped.takeLast(rows)
+}

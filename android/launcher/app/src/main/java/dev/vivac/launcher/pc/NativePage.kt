@@ -36,6 +36,7 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInRoot
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -236,24 +237,30 @@ fun NativePage(
                                 .padding(12.dp)
                                 .semantics(mergeDescendants = true) {}
                                 .testTag("native:body:${w.addr}"),
-                            contentAlignment = Alignment.Center,
+                            contentAlignment = if (model.text[w.addr] != null) Alignment.BottomStart else Alignment.Center,
                         ) {
                             val lines = model.text[w.addr]
                             if (lines != null) {
-                                // The tail of the screen is what matters: as many of the last lines as the card holds.
-                                val fit = (maxHeight / 16.dp).toInt().coerceAtLeast(1)
+                                // The tail of the screen is what matters: every line wrapped to the card's width (a mono glyph is
+                                // 0.6 em wide), then as many of the last rows as fit inside the padding; the bottom is the prompt.
+                                val density = LocalDensity.current
+                                val style = Type.mono
+                                val glyph = with(density) { style.fontSize.toPx() * 0.6f }
+                                val rowPx = with(density) { style.lineHeight.toPx() }
+                                val cols = (with(density) { (maxWidth - 24.dp).toPx() } / glyph).toInt().coerceAtLeast(1)
+                                val fit = (with(density) { (maxHeight - 24.dp).toPx() } / rowPx).toInt().coerceAtLeast(1)
                                 val tone = toneOf(w)
                                 Text(
                                     buildAnnotatedString {
-                                        lines.takeLast(fit).forEachIndexed { i, line ->
+                                        tailRows(lines, cols, fit).forEachIndexed { i, line ->
                                             if (i > 0) append("\n")
                                             val (prompt, rest) = promptSplit(line)
                                             withStyle(SpanStyle(color = tone)) { append(prompt) }
                                             append(rest)
                                         }
                                     },
-                                    Modifier.fillMaxSize(),
-                                    style = Type.mono.copy(color = Ink.text),
+                                    Modifier.fillMaxWidth(),
+                                    style = style.copy(color = Ink.text),
                                     softWrap = false,
                                     overflow = TextOverflow.Clip,
                                 )

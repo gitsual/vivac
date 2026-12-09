@@ -146,6 +146,29 @@ class NativePageTest {
     }
 
     @Test
+    fun `a long terminal line wraps inside the card and its end, the typed text, stays in view`() {
+        val typed = "lorty@arch ~ ${'$'} " + "x".repeat(90) + "END"
+        show(snap().after("text", """{"t":[{"a":"0xa1","l":["old output","$typed"]}]}"""))
+        val shown = compose.onNodeWithTag("native:body:0xa1").fetchSemanticsNode().config[androidx.compose.ui.semantics.SemanticsProperties.Text]
+            .joinToString("") { it.text }.split("\n")
+        assertTrue("the end of the typed line is visible: $shown", shown.last().endsWith("END"))
+        assertTrue("it wrapped: $shown", shown.size > 2)
+        assertTrue("no row is wider than the longest wrap: $shown", shown.all { it.length <= 60 })
+    }
+
+    @Test
+    fun `tailRows wraps each line to the width and keeps the last rows that fit`() {
+        assertEquals(listOf("abcd", "efgh", "ij"), tailRows(listOf("abcdefghij"), 4, 10))
+        assertEquals(listOf("efgh", "ij"), tailRows(listOf("abcdefghij"), 4, 2))
+        assertEquals(listOf("two", "xyz"), tailRows(listOf("one", "two", "xyz"), 3, 2))
+        assertEquals("trailing spaces never take a row", listOf("ab"), tailRows(listOf("ab   "), 4, 3))
+        assertEquals("a blank line stays a row", listOf("a", "", "b"), tailRows(listOf("a", "", "b"), 4, 3))
+        assertEquals(emptyList<String>(), tailRows(listOf("abc"), 4, 0))
+        assertEquals("a width below one is one", listOf("b"), tailRows(listOf("ab"), 0, 1))
+        assertEquals("box drawing is cut like any other char", listOf("┌──┐", "│  │"), tailRows(listOf("┌──┐│  │"), 4, 2))
+    }
+
+    @Test
     fun `promptSplit takes the shell or Claude prompt apart from the rest`() {
         assertEquals("lorty@arch ~ ${'$'} " to "make", promptSplit("lorty@arch ~ ${'$'} make"))
         assertEquals("> " to "hello", promptSplit("> hello"))

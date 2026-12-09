@@ -28,3 +28,32 @@ Result: KEYED=1 is the default in vivac-pc-windows (VIVAC_WINDOWS_KEYED=0 select
 
 ## Pre-existing failures at HEAD (not caused here)
 test_phone_screen (phone bar config assertion, custom/wsswap), test_gpu_base_unchanged, test_theme_drift; test_panel_server is flaky.
+
+## Follow-up: n swap (uncommitted until commit below, main)
+| Task | RED | GREEN |
+|---|---|---|
+| `n swap` in vivac-pc-pad runs `vivac-phone-screen swap` in background; ignored with link-off; feed's socket2 sends the new set's snapshot | test_pc_pad.sh: n swap scenario (failed: no phone-screen swap call) | pass |
+
+## Fix batch from review (commit b3c3f8a, hipurbia main)
+| Finding | RED | GREEN |
+|---|---|---|
+| W1 stale phone-file read undoes `L off` | test_pc_pad.sh: fake adb `cat` returns an old `on` a second late (failed: reverse re-pushed) | `_link_seq` bumped on each L line; watch drops a read that began before a bump |
+| W2 manual `link off` overridden | test_pc_pad.sh: phone file `on` and `L on` after hand `link off` (failed) | `link-manual-off` file: only hand `link on` clears; going off cuts all pad sockets (CLIENTS registry) |
+| W3 FEED.lock held across blocking sendall | python unit scenario with a never-reading peer + `a` with a hanging helper (failed: no feed_put / no pong) | bounded `send` (select + MSG_DONTWAIT, VIVAC_PAD_SEND_TIMEOUT stall limit), per-client feed queue + writer thread, `a` run in a per-client action thread |
+| W6 publish stale metadata / pair | test_pc_pad.sh second publish without metadata (failed) | stage in `.publish-*` temp dir; stale meta removed first, APK renamed, meta last |
+| S-gate | link-off scenario: `a`, `i?`, `n on` with link off | refused; `i?` answers `i ADDR none`; `n on` also refused (not asked, consistent with "no feed flows") |
+Pre-existing failures unchanged: test_phone_screen, test_gpu_base_unchanged, test_theme_drift; test_panel_server flaky.
+
+## Batch 09-12: terminal text (commit 5d4266c, hipurbia main)
+| Task | RED | GREEN |
+|---|---|---|
+| `n ws N` + `n text {"t":[{"a","l"}]}` (kitty get-text, last 14 non-empty lines of at most 60 chars, ~1.5 KiB, changed windows only, one line per sweep, every VIVAC_PAD_TEXT_EVERY=2 s, woken by hypr events, only the workspace the phone shows) | test_pc_pad.sh scenario 11 (fake kitty; timed out waiting for n text) | pass; symlink out of XDG_RUNTIME_DIR, non-numeric pid, no socket, link off, n off: no kitty call |
+Full suite: only the known failures (test_phone_screen, test_gpu_base_unchanged, test_theme_drift, flaky test_panel_server).
+
+## Batch 09-12b: typed text did not show (bugs 1 and 3)
+Root cause (verified against a real kitty 208 cols, `get-text --extent screen`: no trailing blank lines, the typed prompt line is the last line, 1 line per row): (a) `clean_text` cut every line to 60 columns, so on a long prompt the typed words after column 60 were thrown away on the PC; (b) `text_loop` waited TEXT_EVERY twice per cycle (`stop.wait(left)` then `poked.wait(TEXT_EVERY)`), so the real cadence was ~4 s, not 2 s; typing fires no Hyprland event, so only the poll refreshes it. Phone-side causes in apply-progress-phone.md.
+| Task | RED | GREEN |
+|---|---|---|
+| Text per line up to 120 cols, no trailing spaces, 2400 B cap; poll the shown workspace every 1 s (one wait per cycle), sent only if changed | test_pc_pad.sh: 98-col line arrives whole, typed line (176 cols) is last and cut at 120, arrives within 0.5 s with poll 0.3 s, no event (failed: line cut to 60) | pass |
+| `kitty_socket` returns the checked real path | test: symlink inside the run dir, the call must use the resolved path (failed: unresolved path called) | pass |
+Full suite: only the known failures.
