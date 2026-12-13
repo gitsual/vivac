@@ -113,6 +113,32 @@ settle
 [[ ! -s "$sandbox/starts" ]] || fail "the phone's bar was started without the phone's monitor"
 rm "$sandbox/phone.pid"
 
+# pgrep that cannot answer (missing or broken while pacman replaces procps-ng)
+# is not "no bar": nothing is started. On 2026-12-13 that started five bars.
+echo "$main_bar" >"$sandbox/running"
+mv "$sandbox/bin/pgrep" "$sandbox/pgrep.ok"
+printf '#!/usr/bin/env bash\nexit 3\n' >"$sandbox/bin/pgrep"
+chmod +x "$sandbox/bin/pgrep"
+: >"$sandbox/starts"
+KEEP_ROUNDS=6 "$tool"
+settle
+[[ ! -s "$sandbox/starts" ]] || fail "a bar was started while pgrep could not answer: $(wc -l <"$sandbox/starts")"
+mv "$sandbox/pgrep.ok" "$sandbox/bin/pgrep"
+
+# More than one main bar: the first one stays, the others are stopped; the
+# phone's bar is never touched.
+cat >"$sandbox/bin/fakekill" <<'FAKE'
+#!/usr/bin/env bash
+echo "$*" >>"$SANDBOX/kills"
+FAKE
+chmod +x "$sandbox/bin/fakekill"
+printf '%s\n%s\n%s\n%s\n' "$main_bar" "$phone_bar" '300 waybar' '301 waybar' >"$sandbox/running"
+: >"$sandbox/starts"
+KEEP_ROUNDS=1 KEEP_KILL="$sandbox/bin/fakekill" "$tool"
+settle
+[[ ! -s "$sandbox/starts" ]] || fail "a bar was started while several ran"
+[[ "$(cat "$sandbox/kills" 2>/dev/null)" == $'300\n301' ]] || fail "extra main bars not stopped as expected: $(cat "$sandbox/kills" 2>/dev/null)"
+
 exec 9>"$sandbox/lock"
 flock -n 9
 : >"$sandbox/starts"

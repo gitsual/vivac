@@ -15,11 +15,12 @@
 # before the bar is stopped, so turning the mode off never races with this) and
 # Hyprland has the VIVAC-PHONE monitor.
 #
-# For tests: WAYBAR_BIN, KEEP_ROUNDS (stop after that many checks), KEEP_LOCK,
+# For tests: WAYBAR_BIN, KEEP_KILL, KEEP_ROUNDS (stop after that many checks), KEEP_LOCK,
 # PHONE_STATE, PHONE_BAR_CONFIG, PHONE_BAR_STYLE.
 set -Eeuo pipefail
 
 bin="${WAYBAR_BIN:-waybar}"
+kill_bin="${KEEP_KILL:-kill}"
 interval="${KEEP_INTERVAL:-3}"
 max="${KEEP_MAX_RESTARTS:-5}"
 backoff="${KEEP_BACKOFF:-100}"
@@ -38,23 +39,41 @@ language="${VIVAC_LANG:-${LANG:-en}}"
 language="${language%%[._@]*}"
 i18n_load "$language" "${I18N_DIR:-$repo/i18n}" 2>/dev/null || i18n_load en "${I18N_DIR:-$repo/i18n}" 2>/dev/null || true
 
-# The main bar is any waybar of this user that is not the phone's.
+# bars: this user's waybars, one "pid args" per line, in BARS. Returns 0 when
+# pgrep answered (with bars or none) and 1 when it could not: missing or broken,
+# as while pacman replaces procps-ng. "Could not ask" is never "no bar": on
+# 2026-12-13 that started a bar every round, five in all.
+bars() {
+	local status=0
+	BARS="$(pgrep -u "$(id -u)" -a -x waybar 2>/dev/null)" || status=$?
+	((status <= 1))
+}
+
+# The main bar is any waybar of this user that is not the phone's. When there
+# is more than one, the first stays and the others are stopped. Unknown counts
+# as running, so nothing is started.
 main_bar_runs() {
-	local line
+	local line found=0
+	bars || return 0
 	while IFS= read -r line; do
-		[[ "$line" == */waybar/phone/* ]] || return 0
-	done < <(pgrep -u "$(id -u)" -a -x waybar 2>/dev/null)
-	return 1
+		[[ -n "$line" && "$line" != */waybar/phone/* && "$line" != *"-c $phone_config"* ]] || continue
+		if ((found)); then
+			"$kill_bin" "${line%% *}" 2>/dev/null || true
+		fi
+		found=1
+	done <<<"$BARS"
+	((found))
 }
 
 phone_bar_runs() {
-	pgrep -u "$(id -u)" -a -x waybar 2>/dev/null | grep -qF -- "-c $phone_config"
+	bars || return 0
+	grep -qF -- "-c $phone_config" <<<"$BARS"
 }
 
 # The phone is a screen: its mode is on and the compositor has its monitor.
 phone_wanted() {
 	[[ -s "$phone_state" ]] || return 1
-	hyprctl monitors 2>/dev/null | grep -qF -- "Monitor $phone_output "
+	grep -qF -- "Monitor $phone_output " <<<"$(hyprctl monitors 2>/dev/null)"
 }
 
 # keep NAME RUNS [ARGS...]: one check of one bar. NAME_restarts, NAME_quiet and
