@@ -40,7 +40,7 @@ backup="$(find "$HOME/.local/state/vivac/backups" -type f -name vivac-facts)"
 boot="$HOME/.termux/boot/vivac"
 [[ -x "$boot" ]] || fail "boot script missing or not executable"
 if grep -q 'termux-wake-lock' "$boot"; then fail "boot script takes a wake lock: the phone never sleeps"; fi
-grep -q 'sshd' "$boot" || fail "boot script does not start sshd"
+grep -qx 'exec sshd -D' "$boot" || fail "boot script does not keep sshd in the foreground: Android freezes Termux once nothing holds its service"
 
 conf="$PREFIX/etc/ssh/sshd_config"
 grep -qx 'PasswordAuthentication no' "$conf" || fail "sshd still accepts passwords"
