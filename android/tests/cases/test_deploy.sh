@@ -4,8 +4,8 @@ set -Eeuo pipefail
 # android/scripts/deploy.sh in a fake Termux ($PREFIX and $HOME in a
 # sandbox): every android/bin tool is linked into $PREFIX/bin; a file the
 # user already had there is moved to a timestamped backup, never deleted; the
-# Termux:Boot script is written and executable and starts sshd with a wake
-# lock; sshd_config ends up refusing passwords; a second run changes nothing;
+# Termux:Boot script is written and executable and starts sshd and takes no wake
+# lock (one kept the phone awake all day); sshd_config ends up refusing passwords; a second run changes nothing;
 # --dry-run writes nothing at all.
 
 repo_root="${REPO_ROOT:-$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../.." && pwd -P)}"
@@ -39,7 +39,7 @@ backup="$(find "$HOME/.local/state/vivac/backups" -type f -name vivac-facts)"
 
 boot="$HOME/.termux/boot/vivac"
 [[ -x "$boot" ]] || fail "boot script missing or not executable"
-grep -q 'termux-wake-lock' "$boot" || fail "boot script takes no wake lock"
+if grep -q 'termux-wake-lock' "$boot"; then fail "boot script takes a wake lock: the phone never sleeps"; fi
 grep -q 'sshd' "$boot" || fail "boot script does not start sshd"
 
 conf="$PREFIX/etc/ssh/sshd_config"
