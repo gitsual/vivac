@@ -120,6 +120,20 @@ class LauncherAirPodsTest {
     }
 
     @Test
+    fun `when vivac leaves the screen (another app, or the phone locks) it lets go and their screen closes`() {
+        actions.bluetoothLit = true
+        val l = launcher()
+        l.restAirPods()
+        assertEquals(Screen.CAMPAMENTO, l.screen)
+        l.runQuick(airPods)
+        link.on!!(AirPodsEvent.Linked)
+        l.restAirPods()
+        assertEquals(AirPodsState.Resting, l.airPods)
+        assertEquals(Screen.AVISOS, l.screen)
+        assertEquals("leave", link.calls.last())
+    }
+
+    @Test
     fun `Home lets go of them too`() {
         actions.bluetoothLit = true
         val l = launcher()

@@ -182,6 +182,8 @@ class MainActivity : ComponentActivity() {
     }
 
     override fun onStop() {
+        // Out of sight, vivac holds nothing open to the AirPods.
+        launcher.restAirPods()
         status.stop()
         unregisterReceiver(clock)
         unregisterReceiver(radios)

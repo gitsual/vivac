@@ -554,6 +554,12 @@ class Launcher(
         if (airPods is dev.vivac.launcher.airpods.AirPodsState.Linked) airPodsLink?.setMode(mode)
     }
 
+    /** vivac is no longer in front (another app, or the phone locked): the AirPods are let go of, and their screen closes. */
+    fun restAirPods() {
+        leaveAirPods()
+        if (screen == Screen.AIRPODS) screen = Screen.AVISOS
+    }
+
     /** Closes the AirPods' channel, if vivac had asked for it. */
     private fun leaveAirPods() {
         if (airPods == dev.vivac.launcher.airpods.AirPodsState.Resting) return
