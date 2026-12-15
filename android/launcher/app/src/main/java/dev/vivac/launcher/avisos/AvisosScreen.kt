@@ -126,7 +126,7 @@ fun AvisosScreen(
     battery: Int = 0,
     charging: Boolean = false,
     /** Switches that cannot be used now (the AirPods' one with Bluetooth off): shown faint. */
-    isDim: (Quick) -> Boolean = { false },
+    isDim: (Quick) -> Boolean,
 ) {
     val split = Avisos.split(avisos, hidden)
     val byPackage = apps.associateBy { it.packageName }

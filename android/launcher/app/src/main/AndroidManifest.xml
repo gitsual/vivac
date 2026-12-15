@@ -10,6 +10,8 @@
     <uses-permission android:name="android.permission.PACKAGE_USAGE_STATS" tools:ignore="ProtectedPermissions" />
     <!-- Seeing (not using) the network: the camp shows Wi-Fi and Tailscale like a status bar. Granted on install. -->
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+    <!-- The AirPods' switch: asked only when you first tap it, to talk to the pair already connected. -->
+    <uses-permission android:name="android.permission.BLUETOOTH_CONNECT" />
     <!-- Whether Wi-Fi is on, for its quick switch. -->
     <uses-permission android:name="android.permission.ACCESS_WIFI_STATE" />
     <!-- The computer's touchpad: a TCP line to it, over adb reverse (127.0.0.1) or Tailscale. -->

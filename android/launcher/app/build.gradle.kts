@@ -89,6 +89,8 @@ dependencies {
     // Shizuku: Wi-Fi and Bluetooth in one tap, as the shell; Android lets no ordinary app switch them.
     implementation("dev.rikka.shizuku:api:13.1.5")
     implementation("dev.rikka.shizuku:provider:13.1.5")
+    // The AirPods' channel is classic L2CAP, which Android hides from apps; this opens Bluetooth's hidden calls. Apache-2.0.
+    implementation("org.lsposed.hiddenapibypass:hiddenapibypass:6.1")
     debugImplementation("androidx.compose.ui:ui-tooling")
     implementation("androidx.compose.ui:ui-tooling-preview")
 

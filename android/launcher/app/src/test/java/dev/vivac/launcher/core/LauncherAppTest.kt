@@ -1028,6 +1028,31 @@ class LauncherAppTest {
         assertTrue(bitmap.width > 0)
     }
 
+    @Test
+    fun `the AirPods switch opens their screen, which fills in as they report and closes back to the shade`() {
+        actions.dotsOn = true
+        actions.bluetoothLit = true
+        val link = FakeAirPodsLink()
+        launcher = Launcher(FakeSource(listOf(termux)), store, actions, widgets, notices = FakeNotices(emptyList()), airPodsLink = link).also { it.refresh() }
+        compose.setContent { LauncherApp(launcher, "mar 17 nov · 15:48", facts, actions, views) }
+        compose.runOnUiThread { launcher.onSwipeDown() }
+        compose.waitForIdle()
+        compose.onNodeWithContentDescription("AirPods").performClick()
+        compose.waitForIdle()
+        compose.onNodeWithText("Conectando…").assertIsDisplayed()
+        compose.runOnUiThread {
+            link.on!!(dev.vivac.launcher.airpods.AirPodsEvent.Linked)
+            link.on!!(dev.vivac.launcher.airpods.AirPodsEvent.Heard(dev.vivac.launcher.airpods.Said.Mode(dev.vivac.launcher.airpods.ListeningMode.OFF)))
+        }
+        compose.waitForIdle()
+        compose.onNodeWithText("Transparencia").performClick()
+        assertEquals("mode:TRANSPARENCY", link.calls.last())
+        compose.onNodeWithText("Cerrar").performClick()
+        compose.waitForIdle()
+        assertEquals(Screen.AVISOS, launcher.screen)
+        assertEquals("leave", link.calls.last())
+    }
+
     private fun withNotices(vararg avisos: dev.vivac.launcher.avisos.Aviso): FakeNotices {
         val notices = FakeNotices(avisos.toList())
         actions.dotsOn = true
