@@ -92,18 +92,28 @@ class LauncherAirPodsFindTest {
     }
 
     @Test
-    fun `leaving their screen, by Cerrar or because vivac left the front, stops listening`() {
+    fun `from the search, Cerrar or Back goes back to their screen, and from there out to the shade`() {
         val l = onTheirScreen()
         l.seekAirPods()
-        l.back()
+        assertTrue(l.back())
         assertEquals("hush", finder.calls.last())
         assertNull(l.airPodsSearch)
+        assertEquals(Screen.AIRPODS, l.screen)
+        // The channel to them is still the one that was open: only the search ended.
+        assertEquals(listOf("reach"), link.calls)
+        assertTrue(l.back())
+        assertEquals(Screen.AVISOS, l.screen)
+        assertEquals("leave", link.calls.last())
+    }
 
-        l.runQuick(airPods)
+    @Test
+    fun `vivac leaving the front stops listening and closes their screen`() {
+        val l = onTheirScreen()
         l.seekAirPods()
         l.restAirPods()
         assertEquals("hush", finder.calls.last())
         assertNull(l.airPodsSearch)
+        assertEquals(Screen.AVISOS, l.screen)
     }
 
     @Test

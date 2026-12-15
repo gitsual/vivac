@@ -995,7 +995,9 @@ class Launcher(
         if (screen == Screen.CAMPAMENTO && page < 0) { page = 0; return true }
         if (screen == Screen.CAMPAMENTO) return false
         // The AirPods' screen sits over the shade, and leaving it lets go of them.
-        if (screen == Screen.AIRPODS) { leaveAirPods(); stopSeekingAirPods(); quietAirPods(); screen = Screen.AVISOS; return true }
+        // From the search, back is one step: to their screen, still linked.
+        if (screen == Screen.AIRPODS && airPodsSearch != null) { stopSeekingAirPods(); return true }
+        if (screen == Screen.AIRPODS) { leaveAirPods(); quietAirPods(); screen = Screen.AVISOS; return true }
         screen = Screen.CAMPAMENTO
         return true
     }
