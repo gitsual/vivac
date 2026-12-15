@@ -307,9 +307,12 @@ fun LauncherApp(
             }
             Screen.AIRPODS -> dev.vivac.launcher.airpods.AirPodsScreen(
                 state = launcher.airPods,
-                onMode = launcher::pickListeningMode,
-                onRetry = launcher::reachAirPods,
-                onClose = { launcher.back() },
+                act = dev.vivac.launcher.airpods.AirPodsActions(
+                    mode = launcher::pickListeningMode, set = launcher::setAirPods, rename = launcher::renameAirPods,
+                    retry = launcher::reachAirPods, close = { launcher.back() },
+                ),
+                remembered = launcher.airPodsRemembered,
+                now = launcher.now(),
             )
             Screen.SISTEMA -> dev.vivac.launcher.ajustes.SystemScreen(
                 facts = "BATERÍA ${facts.batteryPercent} %${if (facts.charging) " · CARGANDO" else ""} · LIBRE ${facts.freeGb} DE ${facts.totalGb} GB",

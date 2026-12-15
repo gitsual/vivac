@@ -6,6 +6,8 @@ import dev.vivac.launcher.airpods.AirPodsState
 import dev.vivac.launcher.airpods.Charge
 import dev.vivac.launcher.airpods.ListeningMode
 import dev.vivac.launcher.airpods.Part
+import dev.vivac.launcher.airpods.Remembered
+import dev.vivac.launcher.airpods.Setting
 import dev.vivac.launcher.airpods.Said
 import dev.vivac.launcher.avisos.Control
 import dev.vivac.launcher.avisos.Quick
@@ -18,16 +20,18 @@ class FakeAirPodsLink : AirPodsLink {
     val calls = mutableListOf<String>()
     var on: ((AirPodsEvent) -> Unit)? = null
     override fun reach(on: (AirPodsEvent) -> Unit) { calls += "reach"; this.on = on }
-    override fun setMode(mode: ListeningMode) { calls += "mode:$mode" }
+    override fun send(packet: ByteArray) { calls += "send:" + packet.joinToString(" ") { "%02X".format(it) } }
     override fun leave() { calls += "leave"; on = null }
 }
 
 class LauncherAirPodsTest {
     private val actions = FakeActions()
+    private val store = FakeStore()
+    private var now = 1_000_000L
     private val link = FakeAirPodsLink()
     private val airPods = Quick.Of(Control.AIRPODS)
     private fun launcher(link: AirPodsLink? = this.link) =
-        Launcher(FakeSource(emptyList()), FakeStore(), actions, FakeWidgets(), airPodsLink = link).also { it.refresh() }
+        Launcher(FakeSource(emptyList()), store, actions, FakeWidgets(), airPodsLink = link, clock = { now }).also { it.refresh() }
 
     @Test
     fun `vivac asks nothing of the AirPods until you tap their switch`() {
@@ -88,7 +92,7 @@ class LauncherAirPodsTest {
         l.runQuick(airPods)
         link.on!!(AirPodsEvent.Linked)
         l.pickListeningMode(ListeningMode.NOISE)
-        assertEquals("mode:NOISE", link.calls.last())
+        assertEquals("send:04 00 04 00 09 00 0D 02 00 00 00", link.calls.last())
         assertEquals(AirPodsState.Linked(), l.airPods)
         link.on!!(AirPodsEvent.Heard(Said.Mode(ListeningMode.NOISE)))
         assertEquals(ListeningMode.NOISE, (l.airPods as AirPodsState.Linked).mode)
@@ -171,5 +175,54 @@ class LauncherAirPodsTest {
         l.pickListeningMode(ListeningMode.OFF)
         l.reachAirPods()
         assertEquals(AirPodsState.Resting, l.airPods)
+    }
+
+    private fun linked(): Launcher = launcher().also {
+        actions.bluetoothLit = true
+        it.runQuick(airPods)
+        link.on!!(AirPodsEvent.Linked)
+    }
+
+    @Test
+    fun `changing a setting sends it and shows it at once, without waiting for an answer`() {
+        val l = linked()
+        l.setAirPods(Setting.CONVERSATION, Setting.ON)
+        assertEquals("send:04 00 04 00 09 00 28 01 00 00 00", link.calls.last())
+        assertEquals(mapOf(Setting.CONVERSATION to Setting.ON), (l.airPods as AirPodsState.Linked).settings)
+        // A level outside 0..100 is brought back in.
+        l.setAirPods(Setting.CHIME, 130)
+        assertEquals("send:04 00 04 00 09 00 1F 64 64 00 00", link.calls.last())
+    }
+
+    @Test
+    fun `a new name is sent trimmed and shown, and an empty one changes nothing`() {
+        val l = linked()
+        val before = link.calls.size
+        l.renameAirPods("   ")
+        assertEquals(before, link.calls.size)
+        l.renameAirPods("  Cascos de Álvaro ")
+        assertTrue(link.calls.last().startsWith("send:04 00 04 00 1A 00 01"))
+        assertEquals("Cascos de Álvaro", (l.airPods as AirPodsState.Linked).name)
+    }
+
+    @Test
+    fun `settings and names are not sent while not linked`() {
+        actions.bluetoothLit = true
+        val l = launcher()
+        l.setAirPods(Setting.CONVERSATION, Setting.ON)
+        l.renameAirPods("Otro")
+        assertEquals(emptyList<String>(), link.calls)
+    }
+
+    @Test
+    fun `each charge heard is remembered with its hour, and still there the next time vivac starts`() {
+        val l = linked()
+        link.on!!(AirPodsEvent.Heard(Said.Battery(mapOf(Part.LEFT to Charge(82, false), Part.CASE to Charge(40, true)))))
+        now += 60_000
+        link.on!!(AirPodsEvent.Heard(Said.Battery(mapOf(Part.LEFT to Charge(81, false)))))
+        val expected = mapOf(Part.LEFT to Remembered(Charge(81, false), 1_060_000), Part.CASE to Remembered(Charge(40, true), 1_000_000))
+        assertEquals(expected, l.airPodsRemembered)
+        assertEquals(1_060_000L, l.now())
+        assertEquals(expected, launcher().airPodsRemembered)
     }
 }

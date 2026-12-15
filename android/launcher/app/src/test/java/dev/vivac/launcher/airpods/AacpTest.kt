@@ -63,13 +63,13 @@ class AacpTest {
     @Test
     fun `a mode vivac does not know, another setting, or a short packet says nothing`() {
         assertNull(Aacp.read(bytes("04 00 04 00 09 00 0D 09 00 00 00")))
-        assertNull(Aacp.read(bytes("04 00 04 00 09 00 28 01 00 00 00")))
+        assertNull(Aacp.read(bytes("04 00 04 00 09 00 7F 01 00 00 00")))
         assertNull(Aacp.read(bytes("04 00 04 00 09 00 0D")))
     }
 
     @Test
     fun `anything else on the channel says nothing`() {
-        assertNull(Aacp.read(bytes("04 00 04 00 06 00 00 01")))
+        assertNull(Aacp.read(bytes("04 00 04 00 0C 00 FC 9D 7A 60 45 94 01 01")))
         assertNull(Aacp.read(bytes("01 00 04 00 85 00 01 00 03")))
         assertNull(Aacp.read(bytes("04 00 04")))
         assertNull(Aacp.read(ByteArray(0)))
@@ -84,8 +84,48 @@ class AacpTest {
         assertEquals(Said.Mode(ListeningMode.TRANSPARENCY), Aacp.read(bytes("04 00 04 00 09 00 0D 03 00 00 00")))
         // Their answer to the greeting, the name and model, the other settings: nothing vivac shows.
         assertNull(Aacp.read(bytes("01 00 04 00 00 00 01 00 03 00 00 00 00 00 00 00 00 00")))
-        assertNull(Aacp.read(bytes("04 00 04 00 09 00 1F 50 50 00 00")))
         assertNull(Aacp.read(bytes("04 00 04 00 2B 00 01 00 00 A1 2C 83 11 01 00 00 00")))
+    }
+
+    @Test
+    fun `the settings a pair reports are read with their value, as the Pixel's did`() {
+        assertEquals(Said.Has(Setting.CONVERSATION, Setting.OFF), Aacp.read(bytes("04 00 04 00 09 00 28 02 00 00 00")))
+        assertEquals(Said.Has(Setting.CASE_TONE, Setting.ON), Aacp.read(bytes("04 00 04 00 09 00 31 01 00 00 00")))
+        assertEquals(Said.Has(Setting.ADAPTIVE_STRENGTH, 50), Aacp.read(bytes("04 00 04 00 09 00 2E 32 00 00 00")))
+        assertEquals(Said.Has(Setting.CHIME, 80), Aacp.read(bytes("04 00 04 00 09 00 1F 50 50 00 00")))
+        assertEquals(Said.Has(Setting.HOLD_SPEED, 0), Aacp.read(bytes("04 00 04 00 09 00 18 00 00 00 00")))
+    }
+
+    @Test
+    fun `changing a setting is one packet, and the tones' volume travels twice`() {
+        assertArrayEquals(bytes("04 00 04 00 09 00 28 01 00 00 00"), Aacp.set(Setting.CONVERSATION, Setting.ON))
+        assertArrayEquals(bytes("04 00 04 00 09 00 2E 64 00 00 00"), Aacp.set(Setting.ADAPTIVE_STRENGTH, 100))
+        assertArrayEquals(bytes("04 00 04 00 09 00 1F 3C 3C 00 00"), Aacp.set(Setting.CHIME, 60))
+    }
+
+    @Test
+    fun `where each AirPod is comes as two places, and one vivac cannot place is left out`() {
+        assertEquals(Said.Ears(listOf(Ear.IN, Ear.CASE)), Aacp.read(bytes("04 00 04 00 06 00 00 02")))
+        assertEquals(Said.Ears(listOf(Ear.OUT)), Aacp.read(bytes("04 00 04 00 06 00 01 03")))
+        assertNull(Aacp.read(bytes("04 00 04 00 06 00 01")))
+    }
+
+    @Test
+    fun `their name and model are the first two texts of the packet about them`() {
+        val head = bytes("04 00 04 00 1D 00 02 D5 00 04 00")
+        val packet = head + "AirPods\u0000A3532\u0000Apple Inc.\u0000".toByteArray()
+        assertEquals(Said.Named("AirPods", "A3532"), Aacp.read(packet))
+        assertNull(Aacp.read(head))
+        assertNull(Aacp.read(head + "solo".toByteArray()))
+        assertNull(Aacp.read(head + " \u0000A1\u0000".toByteArray()))
+    }
+
+    @Test
+    fun `a new name is sent with its length, cut at a whole character when too long`() {
+        assertArrayEquals(bytes("04 00 04 00 1A 00 01 04 00") + "Niño".toByteArray().copyOf(4), Aacp.rename("Niñ"))
+        val long = Aacp.rename("á".repeat(40))
+        assertEquals(32, long[7].toInt())
+        assertEquals(9 + 32, long.size)
     }
 
     @Test

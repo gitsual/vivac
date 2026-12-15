@@ -15,7 +15,6 @@ import dev.vivac.launcher.airpods.AirPodsEvent
 import dev.vivac.launcher.airpods.AirPodsLink
 import dev.vivac.launcher.airpods.AirPodsRefused
 import dev.vivac.launcher.airpods.ChannelAirPods
-import dev.vivac.launcher.airpods.ListeningMode
 import org.lsposed.hiddenapibypass.HiddenApiBypass
 
 private const val REQ_NEARBY = 7020
@@ -37,7 +36,7 @@ class AndroidAirPods(
         line.reach(on)
     }
 
-    override fun setMode(mode: ListeningMode) = line.setMode(mode)
+    override fun send(packet: ByteArray) = line.send(packet)
 
     override fun leave() = line.leave()
 

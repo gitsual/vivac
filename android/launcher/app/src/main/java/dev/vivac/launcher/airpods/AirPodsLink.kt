@@ -17,8 +17,8 @@ interface AirPodsLink {
     /** Opens their channel; what happens then arrives on [on], on the main thread. */
     fun reach(on: (AirPodsEvent) -> Unit)
 
-    /** Asks for a listening mode; they answer with the one they took. */
-    fun setMode(mode: ListeningMode)
+    /** Sends them one packet, if the channel is open. */
+    fun send(packet: ByteArray)
 
     /** Closes the channel; nothing more arrives. */
     fun leave()

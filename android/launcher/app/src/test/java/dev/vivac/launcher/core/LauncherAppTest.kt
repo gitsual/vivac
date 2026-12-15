@@ -1046,7 +1046,7 @@ class LauncherAppTest {
         }
         compose.waitForIdle()
         compose.onNodeWithText("Transparencia").performClick()
-        assertEquals("mode:TRANSPARENCY", link.calls.last())
+        assertEquals("send:04 00 04 00 09 00 0D 03 00 00 00", link.calls.last())
         compose.onNodeWithText("Cerrar").performClick()
         compose.waitForIdle()
         assertEquals(Screen.AVISOS, launcher.screen)

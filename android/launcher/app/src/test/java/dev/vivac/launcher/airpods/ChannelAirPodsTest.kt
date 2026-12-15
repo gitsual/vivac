@@ -69,14 +69,14 @@ class ChannelAirPodsTest {
     @Test
     fun `asking for a mode writes its packet on the open channel, and nothing when there is none`() {
         lateinit var l: ChannelAirPods
-        val channel = FakeChannel(emptyList()) { l.setMode(ListeningMode.NOISE); -1 }
+        val channel = FakeChannel(emptyList()) { l.send(Aacp.setMode(ListeningMode.NOISE)); -1 }
         l = link { channel }
-        l.setMode(ListeningMode.NOISE)
+        l.send(Aacp.setMode(ListeningMode.NOISE))
         assertEquals(0, channel.sent.size())
         l.reach { events += it }
         assertArrayEquals(Aacp.hello() + Aacp.tellMe() + Aacp.setMode(ListeningMode.NOISE), channel.sent.toByteArray())
         // The channel ended: asking again writes nothing more.
-        l.setMode(ListeningMode.OFF)
+        l.send(Aacp.setMode(ListeningMode.OFF))
         assertEquals(Aacp.hello().size + Aacp.tellMe().size + Aacp.setMode(ListeningMode.NOISE).size, channel.sent.size())
     }
 
@@ -87,7 +87,7 @@ class ChannelAirPodsTest {
             var asked = false
             override val input = object : InputStream() {
                 override fun read(): Int = throw UnsupportedOperationException()
-                override fun read(buffer: ByteArray): Int { asked = true; l.setMode(ListeningMode.OFF); return -1 }
+                override fun read(buffer: ByteArray): Int { asked = true; l.send(Aacp.setMode(ListeningMode.OFF)); return -1 }
             }
             override val output = object : java.io.OutputStream() {
                 override fun write(b: Int) = throw UnsupportedOperationException()

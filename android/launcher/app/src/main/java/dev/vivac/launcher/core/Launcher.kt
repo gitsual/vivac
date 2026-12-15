@@ -172,6 +172,8 @@ class Launcher(
     private val onFarewell: () -> Unit = {},
     /** The line to the AirPods; none on a phone that cannot have it, or in tests that do not need it. */
     private val airPodsLink: dev.vivac.launcher.airpods.AirPodsLink? = null,
+    /** The hour, in epoch milliseconds. */
+    private val clock: () -> Long = System::currentTimeMillis,
 ) {
     var apps by mutableStateOf(emptyList<InstalledApp>()); private set
     var home by mutableStateOf(Home.decode(store.get(KEY_DOCK), store.get(KEY_PINNED), store.get(KEY_HIDDEN))); private set
@@ -543,15 +545,44 @@ class Launcher(
         link.reach { event ->
             airPods = when (event) {
                 dev.vivac.launcher.airpods.AirPodsEvent.Linked -> dev.vivac.launcher.airpods.AirPodsState.Linked()
-                is dev.vivac.launcher.airpods.AirPodsEvent.Heard -> airPods.heard(event.said)
+                is dev.vivac.launcher.airpods.AirPodsEvent.Heard -> airPods.heard(event.said).also { remember(event.said) }
                 is dev.vivac.launcher.airpods.AirPodsEvent.Lost -> dev.vivac.launcher.airpods.AirPodsState.Lost(event.why)
             }
         }
     }
 
+    /** Each part's charge as last heard, kept between one time you ask and the next: a silent part shows it, faint. */
+    var airPodsRemembered by mutableStateOf(dev.vivac.launcher.airpods.AirPodsMemory.decode(store.get(KEY_AIRPODS))); private set
+
+    /** The hour now, for saying how old a remembered charge is. */
+    fun now(): Long = clock()
+
+    private fun remember(said: dev.vivac.launcher.airpods.Said) {
+        if (said !is dev.vivac.launcher.airpods.Said.Battery) return
+        val at = clock()
+        airPodsRemembered = airPodsRemembered + said.parts.mapValues { dev.vivac.launcher.airpods.Remembered(it.value, at) }
+        store.put(mapOf(KEY_AIRPODS to dev.vivac.launcher.airpods.AirPodsMemory.encode(airPodsRemembered)))
+    }
+
     /** Asks the AirPods for a listening mode; the screen changes when they answer. */
     fun pickListeningMode(mode: dev.vivac.launcher.airpods.ListeningMode) {
-        if (airPods is dev.vivac.launcher.airpods.AirPodsState.Linked) airPodsLink?.setMode(mode)
+        if (airPods is dev.vivac.launcher.airpods.AirPodsState.Linked) airPodsLink?.send(dev.vivac.launcher.airpods.Aacp.setMode(mode))
+    }
+
+    /** Changes one of the AirPods' settings: sent, and shown at once (they do not always answer). */
+    fun setAirPods(setting: dev.vivac.launcher.airpods.Setting, value: Int) {
+        val linked = airPods as? dev.vivac.launcher.airpods.AirPodsState.Linked ?: return
+        val within = if (setting.kind == dev.vivac.launcher.airpods.Kind.LEVEL) value.coerceIn(0, 100) else value
+        airPodsLink?.send(dev.vivac.launcher.airpods.Aacp.set(setting, within))
+        airPods = linked.copy(settings = linked.settings + (setting to within))
+    }
+
+    /** Gives the AirPods a new name. */
+    fun renameAirPods(name: String) {
+        val linked = airPods as? dev.vivac.launcher.airpods.AirPodsState.Linked ?: return
+        val clean = name.trim().ifEmpty { return }
+        airPodsLink?.send(dev.vivac.launcher.airpods.Aacp.rename(clean))
+        airPods = linked.copy(name = clean)
     }
 
     /** vivac is no longer in front (another app, or the phone locked): the AirPods are let go of, and their screen closes. */
@@ -1472,6 +1503,7 @@ class Launcher(
         const val KEY_SWIPE_UP_APP = "swipeUpApp"
         const val KEY_SWIPE_DOWN_APP = "swipeDownApp"
         const val KEY_QUICK = "quick"
+        const val KEY_AIRPODS = "airPodsLast"
         const val KEY_HIDDEN_NOTICES = "hiddenNotices"
         const val KEY_FIXED_FOLDED = "fixedFolded"
         const val KEY_VIVAC_WIDGETS = "vivacWidgets"

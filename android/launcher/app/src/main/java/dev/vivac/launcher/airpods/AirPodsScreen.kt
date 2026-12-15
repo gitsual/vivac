@@ -14,16 +14,26 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
@@ -40,6 +50,7 @@ import dev.vivac.launcher.theme.Type
 private val CELL = RoundedCornerShape(18.dp)
 private val PILL = RoundedCornerShape(999.dp)
 private const val LOW = 20
+private const val STEP = 10
 
 /** The parts in the order the screen shows them, by name. */
 private val PARTS = listOf(Part.LEFT to "Izquierdo", Part.RIGHT to "Derecho", Part.CASE to "Estuche")
@@ -47,12 +58,23 @@ private val PARTS = listOf(Part.LEFT to "Izquierdo", Part.RIGHT to "Derecho", Pa
 /** The modes in the order the screen shows them: two rows of two. */
 private val MODES = listOf(ListeningMode.OFF, ListeningMode.TRANSPARENCY, ListeningMode.ADAPTIVE, ListeningMode.NOISE)
 
+/** What the AirPods' screen can ask for. */
+data class AirPodsActions(
+    val mode: (ListeningMode) -> Unit = {},
+    val set: (Setting, Int) -> Unit = { _, _ -> },
+    val rename: (String) -> Unit = {},
+    /** Reach for them again (or for the first time). */
+    val retry: () -> Unit = {},
+    val close: () -> Unit = {},
+)
+
 /**
- * The AirPods' own screen: each part's charge and the listening mode, once vivac is linked to them; until then,
- * where it stands. Opened only from their switch in the shade.
+ * The AirPods' own screen: each part's charge, the listening mode and the settings they report, once vivac is
+ * linked to them; until then, where it stands. A part that is silent now (in the closed case, say) shows the
+ * charge [remembered] from the last time it spoke, faint, with how long ago that was at [now].
  */
 @Composable
-fun AirPodsScreen(state: AirPodsState, onMode: (ListeningMode) -> Unit, onRetry: () -> Unit, onClose: () -> Unit) {
+fun AirPodsScreen(state: AirPodsState, act: AirPodsActions, remembered: Map<Part, Remembered> = emptyMap(), now: Long = 0) {
     Box(Modifier.fillMaxSize().background(Ink.deep)) {
         Contours(Modifier.fillMaxSize(), color = Ink.surface)
         Column(
@@ -65,14 +87,14 @@ fun AirPodsScreen(state: AirPodsState, onMode: (ListeningMode) -> Unit, onRetry:
         ) {
             Row(Modifier.fillMaxWidth().padding(top = 10.dp), verticalAlignment = Alignment.CenterVertically) {
                 Text("VIVAC · AURICULARES", style = Type.cota.copy(fontSize = 10.sp), modifier = Modifier.weight(1f))
-                Pill("Cerrar", onClose)
+                Pill("Cerrar", act.close)
             }
             Text("AirPods", style = Type.title.copy(fontSize = 44.sp, lineHeight = 46.sp, letterSpacing = (-0.04).em, color = Brand.papel50), modifier = Modifier.semantics { heading() })
             when (state) {
-                AirPodsState.Resting -> Standing("En reposo. vivac no les pide nada hasta que tú lo digas.", "Conectar", onRetry)
+                AirPodsState.Resting -> Standing("En reposo. vivac no les pide nada hasta que tú lo digas.", "Conectar", act.retry)
                 AirPodsState.Reaching -> Text("Conectando…", style = Type.body)
-                is AirPodsState.Lost -> Standing(state.why, "Reintentar", onRetry)
-                is AirPodsState.Linked -> Linked(state, onMode)
+                is AirPodsState.Lost -> Standing(state.why, "Reintentar", act.retry)
+                is AirPodsState.Linked -> Linked(state, remembered, now, act)
             }
         }
     }
@@ -87,23 +109,46 @@ private fun Standing(line: String, button: String, onClick: () -> Unit) {
 }
 
 @Composable
-private fun Linked(state: AirPodsState.Linked, onMode: (ListeningMode) -> Unit) {
+private fun Linked(state: AirPodsState.Linked, remembered: Map<Part, Remembered>, now: Long, act: AirPodsActions) {
     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-        PARTS.forEach { (part, name) -> Cell(name, state.battery[part], Modifier.weight(1f)) }
+        PARTS.forEach { (part, name) ->
+            val live = state.battery[part]
+            Cell(name, live ?: remembered[part]?.charge, old = if (live == null) remembered[part]?.let { AirPodsMemory.ago(now, it.at) } else null, Modifier.weight(1f))
+        }
     }
-    Text("MODO DE ESCUCHA", style = Type.cota.copy(fontSize = 10.sp, color = Ink.measure), modifier = Modifier.padding(top = 8.dp).semantics { heading() })
+    if (state.ears.isNotEmpty()) Text("Ahora: " + state.ears.joinToString(" · ") { it.title }, style = Type.small)
+    Heading("MODO DE ESCUCHA")
     MODES.chunked(2).forEach { row ->
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            row.forEach { mode -> ModeButton(mode, chosen = state.mode == mode, Modifier.weight(1f)) { onMode(mode) } }
+            row.forEach { mode -> ModeButton(mode, chosen = state.mode == mode, Modifier.weight(1f)) { act.mode(mode) } }
         }
+    }
+    // Only what this pair reported: not every model has every setting.
+    val shown = Setting.entries.filter { it in state.settings }
+    if (shown.isNotEmpty()) {
+        Heading("AJUSTES")
+        shown.forEach { setting -> SettingRow(setting, state.settings.getValue(setting)) { act.set(setting, it) } }
+    }
+    if (state.name != null) {
+        Heading("NOMBRE")
+        Name(state.name, state.model.orEmpty(), act.rename)
     }
 }
 
-/** One part's charge: its name, the figure, and a bar that turns coral when low. Away, a dash. */
 @Composable
-private fun Cell(name: String, charge: Charge?, modifier: Modifier) {
+private fun Heading(text: String) {
+    Text(text, style = Type.cota.copy(fontSize = 10.sp, color = Ink.measure), modifier = Modifier.padding(top = 8.dp).semantics { heading() })
+}
+
+/**
+ * One part's charge: its name, the figure, and a bar that turns coral when low. With nothing known, a dash;
+ * with only an [old] reading, that reading faint and how long ago it was.
+ */
+@Composable
+private fun Cell(name: String, charge: Charge?, old: String?, modifier: Modifier) {
     val spoken = when {
         charge == null -> "$name, sin datos"
+        old != null -> "$name, ${charge.level} %, $old"
         charge.charging -> "$name, ${charge.level} %, cargando"
         else -> "$name, ${charge.level} %"
     }
@@ -118,16 +163,16 @@ private fun Cell(name: String, charge: Charge?, modifier: Modifier) {
     ) {
         Text(name.uppercase(), style = Type.cota.copy(fontSize = 10.sp), maxLines = 1, softWrap = false)
         // One size for every figure, small enough that "100" and its sign fit a third of the screen on one line.
-        Row(verticalAlignment = Alignment.Bottom) {
+        Row(Modifier.alpha(if (old != null) 0.5f else 1f), verticalAlignment = Alignment.Bottom) {
             Text(charge?.level?.toString() ?: "—", style = Type.figure.copy(fontSize = 20.sp, lineHeight = 26.sp), maxLines = 1, softWrap = false)
             if (charge != null) Text(" %", style = Type.small.copy(fontSize = 12.sp, lineHeight = 22.sp), maxLines = 1, softWrap = false)
         }
         Box(Modifier.fillMaxWidth().height(6.dp).clip(PILL).background(Ink.field)) {
             if (charge != null) {
-                Box(Modifier.fillMaxWidth(charge.level / 100f).height(6.dp).clip(PILL).background(if (charge.level < LOW) Ink.primary else Ink.ok))
+                Box(Modifier.fillMaxWidth(charge.level / 100f).height(6.dp).clip(PILL).alpha(if (old != null) 0.5f else 1f).background(if (charge.level < LOW) Ink.primary else Ink.ok))
             }
         }
-        Text(if (charge?.charging == true) "Cargando" else " ", style = Type.small)
+        Text(old ?: if (charge?.charging == true) "Cargando" else " ", style = Type.small.copy(fontSize = 11.sp, lineHeight = 16.sp), maxLines = 1, softWrap = false)
     }
 }
 
@@ -145,6 +190,75 @@ private fun ModeButton(mode: ListeningMode, chosen: Boolean, modifier: Modifier,
         contentAlignment = Alignment.CenterStart,
     ) {
         Text(mode.title, style = Type.body.copy(fontSize = 15.sp, lineHeight = 20.sp, color = if (chosen) Ink.deep else Ink.text))
+    }
+}
+
+/** One setting, changed the way its kind calls for: a switch, a level with less and more, or a speed that a tap turns. */
+@Composable
+private fun SettingRow(setting: Setting, value: Int, onChange: (Int) -> Unit) {
+    val row = Modifier.fillMaxWidth().heightIn(min = 56.dp).clip(CELL).background(Ink.surface).border(1.dp, Ink.field, CELL)
+    val title: @Composable (Modifier) -> Unit = { Text(setting.title, style = Type.body.copy(fontSize = 15.sp, lineHeight = 20.sp), modifier = it) }
+    when (setting.kind) {
+        Kind.TOGGLE -> {
+            val on = value == Setting.ON
+            Row(
+                row.toggleable(value = on, role = Role.Switch) { onChange(if (it) Setting.ON else Setting.OFF) }.padding(horizontal = 14.dp, vertical = 10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                title(Modifier.weight(1f))
+                Text(if (on) "Sí" else "No", style = Type.body.copy(fontSize = 15.sp, color = if (on) Ink.measure else Ink.textMuted))
+            }
+        }
+        Kind.LEVEL -> Row(row.padding(start = 14.dp, end = 6.dp, top = 6.dp, bottom = 6.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            title(Modifier.weight(1f))
+            Step("−", "Menos: ${setting.title}") { onChange(value - STEP) }
+            Text("$value", style = Type.body.copy(fontSize = 15.sp), modifier = Modifier.widthIn(min = 28.dp).testTag("level:${setting.name}"))
+            Step("+", "Más: ${setting.title}") { onChange(value + STEP) }
+        }
+        Kind.SPEED -> Row(
+            row.clickable(role = Role.Button) { onChange((value + 1) % Setting.SPEEDS.size) }.padding(horizontal = 14.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            title(Modifier.weight(1f))
+            Text(Setting.SPEEDS.getOrElse(value) { "$value" }, style = Type.body.copy(fontSize = 15.sp, color = Ink.measure))
+        }
+    }
+}
+
+@Composable
+private fun Step(sign: String, spoken: String, onClick: () -> Unit) {
+    Box(
+        Modifier.heightIn(min = 44.dp).widthIn(min = 44.dp).clip(PILL).border(1.dp, Ink.borderControl, PILL)
+            .clickable(role = Role.Button, onClick = onClick).clearAndSetSemantics { contentDescription = spoken },
+        contentAlignment = Alignment.Center,
+    ) { Text(sign, style = Type.body) }
+}
+
+/** What they are called and their model; "Cambiar" opens a field to type another name. */
+@Composable
+private fun Name(name: String, model: String, onRename: (String) -> Unit) {
+    var typing by remember { mutableStateOf<String?>(null) }
+    val draft = typing
+    Row(
+        Modifier.fillMaxWidth().heightIn(min = 56.dp).clip(CELL).background(Ink.surface).border(1.dp, Ink.field, CELL).padding(start = 14.dp, end = 6.dp, top = 6.dp, bottom = 6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        if (draft == null) {
+            Column(Modifier.weight(1f)) {
+                Text(name, style = Type.body.copy(fontSize = 15.sp, lineHeight = 20.sp))
+                if (model.isNotBlank()) Text("Modelo $model", style = Type.small.copy(fontSize = 11.sp, lineHeight = 16.sp))
+            }
+            Pill("Cambiar") { typing = name }
+        } else {
+            BasicTextField(
+                draft, { typing = it }, singleLine = true, textStyle = Type.body.copy(fontSize = 15.sp), cursorBrush = SolidColor(Ink.measure),
+                modifier = Modifier.weight(1f).testTag("airpods:name").semantics { contentDescription = "Nombre nuevo" },
+            )
+            Pill("Guardar") { onRename(draft); typing = null }
+        }
     }
 }
 

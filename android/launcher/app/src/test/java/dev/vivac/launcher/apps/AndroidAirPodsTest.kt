@@ -8,7 +8,6 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import dev.vivac.launcher.airpods.AirPodsEvent
 import dev.vivac.launcher.airpods.AirPodsLink
 import dev.vivac.launcher.airpods.AirPodsRefused
-import dev.vivac.launcher.airpods.ListeningMode
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertThrows
@@ -26,7 +25,7 @@ class AndroidAirPodsTest {
     private class FakeLine : AirPodsLink {
         val calls = mutableListOf<String>()
         override fun reach(on: (AirPodsEvent) -> Unit) { calls += "reach" }
-        override fun setMode(mode: ListeningMode) { calls += "mode:$mode" }
+        override fun send(packet: ByteArray) { calls += "send:${packet.size}" }
         override fun leave() { calls += "leave" }
     }
 
@@ -53,9 +52,9 @@ class AndroidAirPodsTest {
         val line = FakeLine()
         val airPods = AndroidAirPods(activity, line)
         airPods.reach { }
-        airPods.setMode(ListeningMode.ADAPTIVE)
+        airPods.send(byteArrayOf(1, 2, 3))
         airPods.leave()
-        assertEquals(listOf("reach", "mode:ADAPTIVE", "leave"), line.calls)
+        assertEquals(listOf("reach", "send:3", "leave"), line.calls)
     }
 
     @Test

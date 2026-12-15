@@ -61,11 +61,11 @@ class ChannelAirPods(
         }
     }
 
-    override fun setMode(mode: ListeningMode) = spawn {
+    override fun send(packet: ByteArray) = spawn {
         val open = synchronized(lock) { channel }
         // A write that fails means the channel is going; the reader reports that.
         runCatching {
-            open?.output?.write(Aacp.setMode(mode))
+            open?.output?.write(packet)
             open?.output?.flush()
         }
     }
