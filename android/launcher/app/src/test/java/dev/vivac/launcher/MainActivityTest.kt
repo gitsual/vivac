@@ -279,6 +279,42 @@ class MainActivityTest {
         scenario.moveToState(androidx.lifecycle.Lifecycle.State.DESTROYED)
     }
 
+    @Test
+    fun `locked half way through the recents gesture, unlocking brings back the app you were in`() {
+        shadowOf(app.packageManager).addActivityIfNotPresent(ComponentName("com.termux", "com.termux.Main"))
+        shadowOf(app.packageManager).addIntentFilterForActivity(
+            ComponentName("com.termux", "com.termux.Main"),
+            android.content.IntentFilter(Intent.ACTION_MAIN).apply { addCategory(Intent.CATEGORY_LAUNCHER) },
+        )
+        shadowOf(app.getSystemService(android.app.AppOpsManager::class.java))
+            .setMode(android.app.AppOpsManager.OPSTR_GET_USAGE_STATS, Process.myUid(), app.packageName, android.app.AppOpsManager.MODE_ALLOWED)
+        val usage = shadowOf(app.getSystemService(android.app.usage.UsageStatsManager::class.java))
+        val power = shadowOf(app.getSystemService(android.os.PowerManager::class.java))
+        val keyguard = shadowOf(app.getSystemService(android.app.KeyguardManager::class.java))
+        start()
+        scenario.moveToState(androidx.lifecycle.Lifecycle.State.STARTED)
+        val now = System.currentTimeMillis()
+        usage.addEvent("com.termux", now - 3_000, android.app.usage.UsageEvents.Event.ACTIVITY_RESUMED)
+        usage.addEvent(
+            org.robolectric.shadows.ShadowUsageStatsManager.EventBuilder.buildEvent().setPackage("com.android.launcher3")
+                .setClass(dev.vivac.launcher.core.LockReturn.RECENTS).setTimeStamp(now - 1_500).setEventType(android.app.usage.UsageEvents.Event.ACTIVITY_RESUMED).build(),
+        )
+        // The power button, mid gesture: Android closes recents towards vivac as the screen goes off.
+        power.setIsInteractive(false)
+        keyguard.setKeyguardLocked(true)
+        scenario.moveToState(androidx.lifecycle.Lifecycle.State.RESUMED)
+        shadowOf(app).clearNextStartedActivities()
+        power.setIsInteractive(true)
+        keyguard.setKeyguardLocked(false)
+        app.sendBroadcast(Intent(Intent.ACTION_USER_PRESENT))
+        shadowOf(android.os.Looper.getMainLooper()).idle()
+        assertEquals(ComponentName("com.termux", "com.termux.Main"), shadowOf(app).nextStartedActivity?.component)
+        // Once: leaving vivac and coming back opens nothing.
+        scenario.moveToState(androidx.lifecycle.Lifecycle.State.STARTED)
+        scenario.moveToState(androidx.lifecycle.Lifecycle.State.RESUMED)
+        assertEquals(null, shadowOf(app).nextStartedActivity)
+    }
+
     private fun allowNotices(on: Boolean) {
         val app = androidx.test.core.app.ApplicationProvider.getApplicationContext<android.app.Application>()
         val me = android.content.ComponentName(app, dev.vivac.launcher.apps.DotsListener::class.java).flattenToString()

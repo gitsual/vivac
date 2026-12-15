@@ -59,8 +59,17 @@ class MainActivity : ComponentActivity() {
     /** One voice note for the computer, recorded on the phone and sent as a WAV over the link. */
     private val voice by lazy { dev.vivac.launcher.pc.VoiceNote(dev.vivac.launcher.pc.AudioRecorder(), send = { pc.voice(it) }) }
 
+    /** Locked half way through the recents gesture, Android leaves you on vivac: this hands the app back at the unlock. */
+    private val lockReturn by lazy { dev.vivac.launcher.core.LockReturn(packageName) }
+    private val fronts by lazy { dev.vivac.launcher.apps.AndroidFronts(this) }
+    private val unlocked = object : BroadcastReceiver() {
+        override fun onReceive(context: Context, intent: Intent) { lockReturn.unlocked(android.os.SystemClock.elapsedRealtime())?.let(actions::open) }
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        // For the activity's whole life, not just while it shows: it is stopped while the phone is locked.
+        registerReceiver(unlocked, IntentFilter(Intent.ACTION_USER_PRESENT))
         val bars = SystemBarStyle.dark(Ink.surface.toArgb())
         enableEdgeToEdge(statusBarStyle = bars, navigationBarStyle = bars)
         source = AndroidAppSource(this)
@@ -183,6 +192,14 @@ class MainActivity : ComponentActivity() {
     override fun onResume() {
         super.onResume()
         refresh()
+        val interactive = getSystemService(android.os.PowerManager::class.java).isInteractive
+        val locked = getSystemService(android.app.KeyguardManager::class.java).isKeyguardLocked
+        lockReturn.resumed(interactive, locked, android.os.SystemClock.elapsedRealtime()) { fronts.upTo(System.currentTimeMillis()) }?.let(actions::open)
+    }
+
+    override fun onPause() {
+        lockReturn.paused()
+        super.onPause()
     }
 
     /** Pressing Home while vivac is in front brings you back to the Campamento. */
@@ -200,6 +217,7 @@ class MainActivity : ComponentActivity() {
     }
 
     override fun onDestroy() {
+        unregisterReceiver(unlocked)
         watcher?.let { source.unwatch(it) }
         super.onDestroy()
     }
