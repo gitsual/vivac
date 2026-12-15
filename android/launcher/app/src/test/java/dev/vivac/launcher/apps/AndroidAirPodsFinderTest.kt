@@ -87,4 +87,51 @@ class AndroidAirPodsFinderTest {
         assertEquals(Intent.ACTION_VIEW, sent.action)
         assertEquals("geo:39.862832,-4.027323?q=39.862832,-4.027323(AirPods)", sent.dataString)
     }
+
+    private val audio = activity.getSystemService(android.media.AudioManager::class.java)
+
+    private fun outputs(vararg types: Int) =
+        shadowOf(audio).setOutputDevices(types.map { org.robolectric.shadows.AudioDeviceInfoBuilder.newBuilder().setType(it).build() })
+
+    @Test
+    fun `with the AirPods not connected for sound, it says they cannot sound and touches nothing`() {
+        outputs(android.media.AudioDeviceInfo.TYPE_BUILTIN_SPEAKER, android.media.AudioDeviceInfo.TYPE_BLUETOOTH_A2DP)
+        audio.setStreamVolume(android.media.AudioManager.STREAM_MUSIC, 3, 0)
+        // Some other Bluetooth speaker is not them.
+        val finder = AndroidAirPodsFinder(activity, isAirPods = { false })
+        assertEquals("Los AirPods no están conectados al teléfono: solo pueden sonar fuera del estuche.", finder.ring())
+        assertEquals(3, audio.getStreamVolume(android.media.AudioManager.STREAM_MUSIC))
+        finder.quiet()
+    }
+
+    @Test
+    fun `the phone tells the AirPods from other outputs by their name`() {
+        outputs(android.media.AudioDeviceInfo.TYPE_BLUETOOTH_A2DP)
+        // The test phone's output has no name at all: not AirPods.
+        assertEquals("Los AirPods no están conectados al teléfono: solo pueden sonar fuera del estuche.", AndroidAirPodsFinder(activity).ring())
+    }
+
+    @Test
+    fun `connected, the call sounds with the media volume full, and stopping it puts the volume back`() {
+        outputs(android.media.AudioDeviceInfo.TYPE_BLUETOOTH_A2DP)
+        audio.setStreamVolume(android.media.AudioManager.STREAM_MUSIC, 3, 0)
+        val finder = AndroidAirPodsFinder(activity, isAirPods = { true })
+        assertNull(finder.ring())
+        assertEquals(audio.getStreamMaxVolume(android.media.AudioManager.STREAM_MUSIC), audio.getStreamVolume(android.media.AudioManager.STREAM_MUSIC))
+        // The loudness climbs for a few seconds and then nothing more is scheduled.
+        shadowOf(android.os.Looper.getMainLooper()).idleFor(6, java.util.concurrent.TimeUnit.SECONDS)
+        finder.quiet()
+        assertEquals(3, audio.getStreamVolume(android.media.AudioManager.STREAM_MUSIC))
+        finder.quiet()
+    }
+
+    @Test
+    fun `stopping while the loudness is still climbing stops the climb too`() {
+        outputs(android.media.AudioDeviceInfo.TYPE_BLUETOOTH_A2DP)
+        val finder = AndroidAirPodsFinder(activity, isAirPods = { true })
+        finder.ring()
+        shadowOf(android.os.Looper.getMainLooper()).idleFor(1, java.util.concurrent.TimeUnit.SECONDS)
+        finder.quiet()
+        shadowOf(android.os.Looper.getMainLooper()).idleFor(6, java.util.concurrent.TimeUnit.SECONDS)
+    }
 }

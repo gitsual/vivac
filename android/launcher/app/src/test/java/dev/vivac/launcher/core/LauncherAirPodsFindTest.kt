@@ -22,6 +22,9 @@ class FakeAirPodsFinder(var refuses: String? = null) : AirPodsFinder {
     }
     override fun hush() { calls += "hush"; on = null }
     override fun show(place: Place) { calls += "show:${place.coordinates}" }
+    var mute: String? = null
+    override fun ring(): String? { calls += "ring"; return mute }
+    override fun quiet() { calls += "quiet" }
 }
 
 class LauncherAirPodsFindTest {
@@ -146,5 +149,69 @@ class LauncherAirPodsFindTest {
         l.showAirPodsPlace()
         l.stopSeekingAirPods()
         assertNull(l.airPodsSearch)
+    }
+
+    @Test
+    fun `asking them to sound plays the call once, and stopping it stops it`() {
+        val l = onTheirScreen()
+        l.ringAirPods()
+        l.ringAirPods()
+        assertEquals(listOf("ring"), finder.calls)
+        assertTrue(l.airPodsRinging)
+        l.quietAirPods()
+        l.quietAirPods()
+        assertEquals(listOf("ring", "quiet"), finder.calls)
+        assertFalse(l.airPodsRinging)
+    }
+
+    @Test
+    fun `when they cannot sound it says why`() {
+        finder.mute = "Los AirPods no están conectados al teléfono."
+        val l = onTheirScreen()
+        l.ringAirPods()
+        assertFalse(l.airPodsRinging)
+        assertEquals("say:Los AirPods no están conectados al teléfono.", actions.calls.last())
+    }
+
+    @Test
+    fun `the call is never played into an ear`() {
+        val l = onTheirScreen()
+        link.on!!(dev.vivac.launcher.airpods.AirPodsEvent.Linked)
+        link.on!!(dev.vivac.launcher.airpods.AirPodsEvent.Heard(dev.vivac.launcher.airpods.Said.Ears(listOf(dev.vivac.launcher.airpods.Ear.IN, dev.vivac.launcher.airpods.Ear.OUT))))
+        l.ringAirPods()
+        assertEquals(emptyList<String>(), finder.calls)
+        assertEquals("say:Tienes un auricular puesto: quítatelo antes de hacerlos sonar.", actions.calls.last())
+        // Out of the ear, it sounds.
+        link.on!!(dev.vivac.launcher.airpods.AirPodsEvent.Heard(dev.vivac.launcher.airpods.Said.Ears(listOf(dev.vivac.launcher.airpods.Ear.OUT, dev.vivac.launcher.airpods.Ear.CASE))))
+        l.ringAirPods()
+        assertEquals(listOf("ring"), finder.calls)
+    }
+
+    @Test
+    fun `leaving their screen, vivac leaving the front or Bluetooth going off all stop the call`() {
+        val l = onTheirScreen()
+        l.ringAirPods()
+        l.back()
+        assertEquals("quiet", finder.calls.last())
+
+        l.runQuick(airPods)
+        l.ringAirPods()
+        l.restAirPods()
+        assertEquals(2, finder.calls.count { it == "quiet" })
+
+        l.runQuick(airPods)
+        l.ringAirPods()
+        actions.bluetoothLit = false
+        l.syncSwitches()
+        assertEquals(3, finder.calls.count { it == "quiet" })
+        assertFalse(l.airPodsRinging)
+    }
+
+    @Test
+    fun `on a phone that cannot, asking them to sound does nothing`() {
+        val l = onTheirScreen(finder = null)
+        l.ringAirPods()
+        l.quietAirPods()
+        assertFalse(l.airPodsRinging)
     }
 }

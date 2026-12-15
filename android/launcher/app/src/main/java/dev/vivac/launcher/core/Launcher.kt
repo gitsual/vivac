@@ -531,6 +531,7 @@ class Launcher(
         if (!bluetooth && (airPods != dev.vivac.launcher.airpods.AirPodsState.Resting || screen == Screen.AIRPODS)) {
             leaveAirPods()
             stopSeekingAirPods()
+            quietAirPods()
             screen = Screen.AVISOS
         }
         rotation = actions.autoRotate()
@@ -592,6 +593,7 @@ class Launcher(
     fun restAirPods() {
         leaveAirPods()
         stopSeekingAirPods()
+        quietAirPods()
         if (screen == Screen.AIRPODS) screen = Screen.AVISOS
     }
 
@@ -617,6 +619,25 @@ class Launcher(
         if (airPodsSearch == null) return
         airPodsFinder?.hush()
         airPodsSearch = null
+    }
+
+    /** Whether vivac is playing its call through the AirPods. */
+    var airPodsRinging by mutableStateOf(false); private set
+
+    /** Plays the call through the AirPods so you can hear where they are; never into an ear vivac knows of. */
+    fun ringAirPods() {
+        val finder = airPodsFinder ?: return
+        if (airPodsRinging) return
+        val worn = (airPods as? dev.vivac.launcher.airpods.AirPodsState.Linked)?.ears.orEmpty().contains(dev.vivac.launcher.airpods.Ear.IN)
+        val why = if (worn) "Tienes un auricular puesto: quítatelo antes de hacerlos sonar." else finder.ring()
+        if (why != null) actions.say(why) else airPodsRinging = true
+    }
+
+    /** Stops the call, if it was sounding. */
+    fun quietAirPods() {
+        if (!airPodsRinging) return
+        airPodsFinder?.quiet()
+        airPodsRinging = false
     }
 
     /** Shows the AirPods' last place on the phone's map, when there is one. */
@@ -974,7 +995,7 @@ class Launcher(
         if (screen == Screen.CAMPAMENTO && page < 0) { page = 0; return true }
         if (screen == Screen.CAMPAMENTO) return false
         // The AirPods' screen sits over the shade, and leaving it lets go of them.
-        if (screen == Screen.AIRPODS) { leaveAirPods(); stopSeekingAirPods(); screen = Screen.AVISOS; return true }
+        if (screen == Screen.AIRPODS) { leaveAirPods(); stopSeekingAirPods(); quietAirPods(); screen = Screen.AVISOS; return true }
         screen = Screen.CAMPAMENTO
         return true
     }

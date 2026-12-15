@@ -28,10 +28,26 @@ class AirPodsScreenTest {
             state,
             AirPodsActions(
                 mode = { calls += "mode:$it" }, set = { s, v -> calls += "set:$s:$v" }, rename = { calls += "rename:$it" }, retry = { calls += "retry" }, close = { calls += "close" },
-                seek = { calls += "seek" }, stopSeeking = { calls += "stop" }, showPlace = { calls += "place" },
+                seek = { calls += "seek" }, stopSeeking = { calls += "stop" }, showPlace = { calls += "place" }, ring = { calls += "ring" }, quiet = { calls += "quiet" },
             ),
             remembered, now, find,
         )
+    }
+
+    @Test
+    fun `Hacer sonar starts the call and says what can sound, and while it sounds the button stops it`() {
+        show(AirPodsState.Linked(), find = Finding(offered = true))
+        compose.onNodeWithText("Hacer sonar").performScrollTo().performClick()
+        compose.onNodeWithText("El estuche no puede sonar desde vivac.", substring = true).performScrollTo().assertIsDisplayed()
+        assertEquals(listOf("ring"), calls)
+    }
+
+    @Test
+    fun `while the call sounds, the button stops it, in the search too`() {
+        show(AirPodsState.Linked(), find = Finding(offered = true, search = Search(), ringing = true))
+        compose.onAllNodesWithText("Hacer sonar").assertCountEquals(0)
+        compose.onNodeWithText("Parar el sonido").performScrollTo().performClick()
+        assertEquals(listOf("quiet"), calls)
     }
 
     @Test

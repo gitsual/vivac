@@ -13,4 +13,14 @@ interface AirPodsFinder {
 
     /** Shows [place] on the phone's map. */
     fun show(place: Place)
+
+    /**
+     * Plays a call through the AirPods' own speakers, round and round until [quiet]. They have no order of
+     * their own for this, so it goes over the sound link: only AirPods connected to the phone can sound.
+     * Returns why it cannot, to say on screen, or null when it is sounding.
+     */
+    fun ring(): String?
+
+    /** Stops the call. */
+    fun quiet()
 }

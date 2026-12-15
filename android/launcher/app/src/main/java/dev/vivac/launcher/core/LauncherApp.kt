@@ -314,11 +314,11 @@ fun LauncherApp(
                 act = dev.vivac.launcher.airpods.AirPodsActions(
                     mode = launcher::pickListeningMode, set = launcher::setAirPods, rename = launcher::renameAirPods,
                     retry = launcher::reachAirPods, close = { launcher.back() },
-                    seek = launcher::seekAirPods, stopSeeking = launcher::stopSeekingAirPods, showPlace = launcher::showAirPodsPlace,
+                    seek = launcher::seekAirPods, stopSeeking = launcher::stopSeekingAirPods, showPlace = launcher::showAirPodsPlace, ring = launcher::ringAirPods, quiet = launcher::quietAirPods,
                 ),
                 remembered = launcher.airPodsRemembered,
                 now = tick.let { launcher.now() },
-                find = dev.vivac.launcher.airpods.Finding(launcher.canSeekAirPods, launcher.airPodsSearch, launcher.airPodsPlace),
+                find = dev.vivac.launcher.airpods.Finding(launcher.canSeekAirPods, launcher.airPodsSearch, launcher.airPodsPlace, launcher.airPodsRinging),
             )
             }
             Screen.SISTEMA -> dev.vivac.launcher.ajustes.SystemScreen(
