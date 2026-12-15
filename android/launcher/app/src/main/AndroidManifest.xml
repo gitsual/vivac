@@ -19,6 +19,9 @@
     <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />
     <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />
     <uses-permission android:name="android.permission.ACCESS_BACKGROUND_LOCATION" />
+    <!-- Placing an AirPod in the room: the camera tells the phone where it is as you walk. Asked for when you
+         first place one; nothing is recorded or kept. -->
+    <uses-permission android:name="android.permission.CAMERA" />
     <!-- Whether Wi-Fi is on, for its quick switch. -->
     <uses-permission android:name="android.permission.ACCESS_WIFI_STATE" />
     <!-- The computer's touchpad: a TCP line to it, over adb reverse (127.0.0.1) or Tailscale. -->
@@ -158,6 +161,8 @@
                 <action android:name="dev.vivac.launcher.PC_PAIR" />
             </intent-filter>
         </receiver>
+        <!-- Google's AR runtime, used if the phone has it; vivac works without. -->
+        <meta-data android:name="com.google.ar.core" android:value="optional" />
         <!-- The AirPods dropping off the phone, to note their last place. Only Android can send this action, and
              the receiver ignores any other. -->
         <receiver

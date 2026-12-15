@@ -1,17 +1,23 @@
 package dev.vivac.launcher.airpods
 
+/** One AirPod heard on the air: its [model], and which of the two was speaking. */
+data class Sighted(val model: Int, val part: Part)
+
 /** What AirPods broadcast over Bluetooth LE, as far as finding them needs it. */
 object Beacon {
     private const val NEARBY = 0x07
     private const val LENGTH = 0x19
+    private const val LEFT_SPEAKS = 0x20
 
     /**
-     * The model in Apple's manufacturer [data] when it is a pair of AirPods saying it is near; null for any
-     * other broadcast of Apple's.
+     * Reads Apple's manufacturer [data] when it is an AirPod saying it is near; null for any other broadcast of
+     * Apple's. Each AirPod speaks for itself (the case has no voice of its own: it is heard through the one
+     * inside it), and one bit of its status says whether it is the left one.
      */
-    fun model(data: ByteArray): Int? {
+    fun read(data: ByteArray): Sighted? {
         if (data.size < LENGTH + 2 || data[0].toInt() != NEARBY || data[1].toInt() != LENGTH) return null
-        return ((data[3].toInt() and 0xFF) shl 8) or (data[4].toInt() and 0xFF)
+        val model = ((data[3].toInt() and 0xFF) shl 8) or (data[4].toInt() and 0xFF)
+        return Sighted(model, if (data[5].toInt() and LEFT_SPEAKS != 0) Part.LEFT else Part.RIGHT)
     }
 }
 
@@ -35,14 +41,23 @@ enum class Trend(val title: String) {
  * One thing heard on the air, followed over time. The strength jumps about from one reading to the next, so
  * [level] is a running average (in dBm); [recent] keeps that average over the last few seconds, for the trend.
  */
-data class Trail(val level: Double? = null, val at: Long = 0, val recent: List<Pair<Long, Double>> = emptyList()) {
+data class Trail(val level: Double? = null, val at: Long = 0, val recent: List<Pair<Long, Double>> = emptyList(), val near: Near? = null) {
     /** This trail after hearing it once more, at [rssi] dBm. */
     fun heard(rssi: Int, at: Long): Trail {
         val next = level?.let { it + WEIGHT * (rssi - it) } ?: rssi.toDouble()
-        return Trail(next, at, recent.filter { at - it.first <= WINDOW } + (at to next))
+        return Trail(next, at, recent.filter { at - it.first <= WINDOW } + (at to next), band(next))
     }
 
-    val near: Near? get() = level?.let { l -> Near.entries.first { l >= it.floor } }
+    /**
+     * The word for [level]. A reading hovering at the edge between two words would flick from one to the other,
+     * so the word in use is kept until the reading is clearly past the edge.
+     */
+    private fun band(level: Double): Near {
+        val plain = Near.entries.first { level >= it.floor }
+        val held = near ?: return plain
+        val stillHeld = level >= held.floor - HOLD && (held == Near.HERE || level < Near.entries[held.ordinal - 1].floor + HOLD)
+        return if (stillHeld) held else plain
+    }
 
     val trend: Trend
         get() {
@@ -62,20 +77,20 @@ data class Trail(val level: Double? = null, val at: Long = 0, val recent: List<P
         const val WINDOW = 4_000L
         const val STEP = 3.0
         const val SILENCE = 6_000L
+        const val HOLD = 2.0
     }
 }
 
 /**
- * A search by signal. AirPods change the address they broadcast from, and other people's broadcast too, so each
- * address has its own trail and the strongest one still speaking is the one followed.
+ * A search by signal. Each AirPod speaks for itself, so each has its own trail: one reading that followed
+ * whichever was loudest would jump from one to the other.
  */
-data class Search(val trails: Map<String, Trail> = emptyMap()) {
-    /** This search after hearing [from] at [rssi] dBm; trails gone silent are dropped. */
-    fun heard(from: String, rssi: Int, at: Long): Search =
-        Search(trails.filter { it.key == from || !it.value.silent(at) } + (from to (trails[from] ?: Trail()).heard(rssi, at)))
+data class Search(val trails: Map<Part, Trail> = emptyMap()) {
+    /** This search after hearing [part] at [rssi] dBm. */
+    fun heard(part: Part, rssi: Int, at: Long): Search = Search(trails + (part to (trails[part] ?: Trail()).heard(rssi, at)))
 
-    /** The trail to follow at [now]: the strongest still speaking, if any. */
-    fun lead(now: Long): Trail? = trails.values.filter { !it.silent(now) }.maxByOrNull { it.level ?: Double.NEGATIVE_INFINITY }
+    /** [part]'s trail at [now], if it is still speaking. */
+    fun trail(part: Part, now: Long): Trail? = trails[part]?.takeUnless { it.silent(now) }
 }
 
 /** Where the phone was when the AirPods last dropped off it: within [radius] metres, at [at] (epoch milliseconds). */

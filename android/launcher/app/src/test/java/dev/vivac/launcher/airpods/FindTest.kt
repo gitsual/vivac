@@ -14,12 +14,42 @@ class FindTest {
 
     @Test
     fun `an AirPod saying it is near is told from Apple's other broadcasts`() {
-        assertEquals(0x3620, Beacon.model(real))
+        assertEquals(Sighted(0x3620, Part.RIGHT), Beacon.read(real))
         // Find My's broadcast, a handoff, and something too short to be whole.
-        assertNull(Beacon.model(bytes("12 19 10 36 20 00 F9 8F 11 00 04 30 3E 00 00 00 00 00 00 00 00 00 00 00 00 00 00")))
-        assertNull(Beacon.model(bytes("0C 0E 00 36 20 00 F9 8F 11 00 04 30 3E 00 00 00")))
-        assertNull(Beacon.model(bytes("07 19 01 36")))
-        assertNull(Beacon.model(ByteArray(0)))
+        assertNull(Beacon.read(bytes("12 19 10 36 20 00 F9 8F 11 00 04 30 3E 00 00 00 00 00 00 00 00 00 00 00 00 00 00")))
+        assertNull(Beacon.read(bytes("0C 0E 00 36 20 00 F9 8F 11 00 04 30 3E 00 00 00")))
+        assertNull(Beacon.read(bytes("07 19 01 36")))
+        assertNull(Beacon.read(ByteArray(0)))
+    }
+
+    @Test
+    fun `each AirPod says which of the two it is`() {
+        // The capture of 15-12 was the right one, out of the case, with the left one shut inside.
+        assertEquals(Part.RIGHT, Beacon.read(real)!!.part)
+        val left = real.copyOf().also { it[5] = 0x20 }
+        assertEquals(Part.LEFT, Beacon.read(left)!!.part)
+        // The other bits of the status do not change who speaks.
+        assertEquals(Part.LEFT, Beacon.read(real.copyOf().also { it[5] = 0x2B })!!.part)
+        assertEquals(Part.RIGHT, Beacon.read(real.copyOf().also { it[5] = 0x0B })!!.part)
+    }
+
+    @Test
+    fun `a reading hovering at the edge of two words keeps the word it had`() {
+        // Settled just above the edge between "muy cerca" and "cerca" (-62).
+        var trail = Trail().heard(-61, at = 0)
+        assertEquals(Near.CLOSE, trail.near)
+        // A dip just under the edge does not change the word...
+        trail = trail.heard(-66, at = 500)
+        assertTrue(trail.level!! < -62)
+        assertEquals(Near.CLOSE, trail.near)
+        // ...a clear move past it does, and coming back needs to be as clear.
+        repeat(6) { trail = trail.heard(-72, at = 1_000 + it * 500L) }
+        assertEquals(Near.ROOM, trail.near)
+        trail = trail.heard(-52, at = 5_000)
+        assertTrue(trail.level!! > -66)
+        assertEquals(Near.ROOM, trail.near)
+        repeat(6) { trail = trail.heard(-52, at = 5_500 + it * 500L) }
+        assertEquals(Near.CLOSE, trail.near)
     }
 
     @Test
@@ -87,22 +117,24 @@ class FindTest {
     }
 
     @Test
-    fun `of several things on the air, the strongest still speaking leads`() {
+    fun `each AirPod has its own reading, and one going silent does not disturb the other`() {
         val search = Search()
-            .heard("AA", -80, at = 0)
-            .heard("BB", -55, at = 100)
-            .heard("AA", -79, at = 400)
-        assertEquals(-55.0, search.lead(now = 500)!!.level!!, 0.001)
-        // BB stops; AA keeps speaking and takes the lead.
-        val later = search.heard("AA", -78, at = 8_000)
-        assertEquals("AA", later.trails.keys.single())
-        assertTrue(later.lead(now = 8_100)!!.level!! < -70)
+            .heard(Part.LEFT, -80, at = 0)
+            .heard(Part.RIGHT, -55, at = 100)
+            .heard(Part.LEFT, -79, at = 400)
+        assertEquals(-55.0, search.trail(Part.RIGHT, now = 500)!!.level!!, 0.001)
+        assertTrue(search.trail(Part.LEFT, now = 500)!!.level!! < -75)
+        // The right one stops; the left one keeps speaking.
+        val later = search.heard(Part.LEFT, -78, at = 8_000)
+        assertNull(later.trail(Part.RIGHT, now = 8_100))
+        assertTrue(later.trail(Part.LEFT, now = 8_100)!!.level!! < -70)
     }
 
     @Test
-    fun `with nobody speaking there is no lead`() {
-        assertNull(Search().lead(now = 0))
-        assertNull(Search().heard("AA", -60, at = 0).lead(now = 60_000))
+    fun `with nobody speaking there is no reading`() {
+        assertNull(Search().trail(Part.LEFT, now = 0))
+        assertNull(Search().heard(Part.LEFT, -60, at = 0).trail(Part.LEFT, now = 60_000))
+        assertNull(Search().heard(Part.LEFT, -60, at = 0).trail(Part.RIGHT, now = 100))
     }
 
     @Test

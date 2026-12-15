@@ -3,6 +3,9 @@ package dev.vivac.launcher.core
 import dev.vivac.launcher.airpods.AirPodsFinder
 import dev.vivac.launcher.airpods.AirPodsState
 import dev.vivac.launcher.airpods.Near
+import dev.vivac.launcher.airpods.Part
+import dev.vivac.launcher.airpods.Pose
+import dev.vivac.launcher.airpods.Spot
 import dev.vivac.launcher.airpods.Place
 import dev.vivac.launcher.avisos.Control
 import dev.vivac.launcher.avisos.Quick
@@ -14,8 +17,12 @@ import org.junit.Test
 
 class FakeAirPodsFinder(var refuses: String? = null) : AirPodsFinder {
     val calls = mutableListOf<String>()
-    var on: ((String, Int) -> Unit)? = null
-    override fun listen(on: (String, Int) -> Unit): String? {
+    var on: ((Part, Int) -> Unit)? = null
+    var blind: String? = null
+    var onPose: ((dev.vivac.launcher.airpods.Pose) -> Unit)? = null
+    override fun watch(on: (dev.vivac.launcher.airpods.Pose) -> Unit): String? { calls += "watch"; if (blind == null) onPose = on; return blind }
+    override fun rest() { calls += "rest"; onPose = null }
+    override fun listen(on: (Part, Int) -> Unit): String? {
         calls += "listen"
         if (refuses == null) this.on = on
         return refuses
@@ -52,11 +59,12 @@ class LauncherAirPodsFindTest {
         val l = onTheirScreen()
         l.seekAirPods()
         assertEquals(listOf("listen"), finder.calls)
-        assertNull(l.airPodsSearch!!.lead(l.now()))
-        finder.on!!("AA", -58)
+        assertNull(l.airPodsSearch!!.trail(Part.LEFT, l.now()))
+        finder.on!!(Part.LEFT, -58)
         now += 400
-        finder.on!!("AA", -57)
-        assertEquals(Near.CLOSE, l.airPodsSearch!!.lead(l.now())!!.near)
+        finder.on!!(Part.LEFT, -57)
+        assertEquals(Near.CLOSE, l.airPodsSearch!!.trail(Part.LEFT, l.now())!!.near)
+        assertNull(l.airPodsSearch!!.trail(Part.RIGHT, l.now()))
     }
 
     @Test
@@ -84,7 +92,7 @@ class LauncherAirPodsFindTest {
         l.stopSeekingAirPods()
         assertEquals(listOf("listen", "hush"), finder.calls)
         assertNull(l.airPodsSearch)
-        late("AA", -50)
+        late(Part.LEFT, -50)
         assertNull(l.airPodsSearch)
         // Stopping what is not running asks nothing.
         l.stopSeekingAirPods()
@@ -223,5 +231,101 @@ class LauncherAirPodsFindTest {
         l.ringAirPods()
         l.quietAirPods()
         assertFalse(l.airPodsRinging)
+    }
+
+    private fun pose(x: Double, y: Double = 1.2, z: Double = 0.0) = Pose(Spot(x, y, z), fx = 1.0, fz = 0.0)
+
+    @Test
+    fun `placing one of them needs a search under way, and starts following the phone`() {
+        val l = onTheirScreen()
+        l.locateAirPod(Part.LEFT)
+        assertEquals(emptyList<String>(), finder.calls)
+        l.seekAirPods()
+        l.locateAirPod(Part.LEFT)
+        assertEquals(listOf("listen", "watch"), finder.calls)
+        assertEquals(Part.LEFT, l.airPodsLocating!!.part)
+        assertNull(l.airPodsLocating!!.pose)
+    }
+
+    @Test
+    fun `while placing, each time that AirPod is heard the reading is noted where the phone is`() {
+        val l = onTheirScreen()
+        l.seekAirPods()
+        l.locateAirPod(Part.LEFT)
+        // Heard before the phone knows where it is: not noted.
+        finder.on!!(Part.LEFT, -60)
+        assertEquals(0, l.airPodsLocating!!.survey.readings)
+        finder.onPose!!(pose(0.0))
+        finder.on!!(Part.LEFT, -60)
+        // The other one speaking is not this one's reading.
+        finder.on!!(Part.RIGHT, -40)
+        finder.onPose!!(pose(1.0))
+        finder.on!!(Part.LEFT, -55)
+        assertEquals(2, l.airPodsLocating!!.survey.readings)
+        assertEquals(2, l.airPodsLocating!!.survey.places)
+        assertEquals(pose(1.0), l.airPodsLocating!!.pose)
+    }
+
+    @Test
+    fun `a long enough walk gives a fix, and it is kept`() {
+        val l = onTheirScreen()
+        l.seekAirPods()
+        l.locateAirPod(Part.RIGHT)
+        val source = Spot(2.0, 0.3, 1.0)
+        for (i in 0 until 240) {
+            val t = i / 240.0
+            val at = Spot(4 * t, 1.2 + 0.5 * kotlin.math.sin(t * 30), 3 * kotlin.math.sin(t * 6))
+            finder.onPose!!(Pose(at, 1.0, 0.0))
+            finder.on!!(Part.RIGHT, (-55 - 22 * kotlin.math.log10(at.distance(source).coerceAtLeast(0.2))).toInt())
+        }
+        val fix = l.airPodsLocating!!.fix!!
+        assertTrue("missed by ${fix.spot.distance(source)}", fix.spot.distance(source) < 1.0)
+    }
+
+    @Test
+    fun `when the phone cannot follow itself it says why and nothing is placed`() {
+        finder.blind = "Permite a vivac la cámara y vuelve a pulsar Situar."
+        val l = onTheirScreen()
+        l.seekAirPods()
+        l.locateAirPod(Part.LEFT)
+        assertNull(l.airPodsLocating)
+        assertEquals("say:Permite a vivac la cámara y vuelve a pulsar Situar.", actions.calls.last())
+    }
+
+    @Test
+    fun `back steps out of placing, then out of the search, then out of their screen`() {
+        val l = onTheirScreen()
+        l.seekAirPods()
+        l.locateAirPod(Part.LEFT)
+        assertTrue(l.back())
+        assertEquals("rest", finder.calls.last())
+        assertNull(l.airPodsLocating)
+        assertTrue(l.airPodsSearch != null)
+        assertTrue(l.back())
+        assertNull(l.airPodsSearch)
+        assertEquals(Screen.AIRPODS, l.screen)
+    }
+
+    @Test
+    fun `stopping the search stops placing too, and placing another one lets go of the first`() {
+        val l = onTheirScreen()
+        l.seekAirPods()
+        l.locateAirPod(Part.LEFT)
+        l.locateAirPod(Part.RIGHT)
+        assertEquals(listOf("listen", "watch", "rest", "watch"), finder.calls)
+        assertEquals(Part.RIGHT, l.airPodsLocating!!.part)
+        l.stopSeekingAirPods()
+        assertEquals(listOf("rest", "hush"), finder.calls.takeLast(2))
+        assertNull(l.airPodsLocating)
+        // A pose arriving late changes nothing.
+        l.stopLocatingAirPod()
+        assertNull(l.airPodsLocating)
+    }
+
+    @Test
+    fun `on a phone that cannot, placing does nothing`() {
+        val l = onTheirScreen(finder = null)
+        l.locateAirPod(Part.LEFT)
+        assertNull(l.airPodsLocating)
     }
 }

@@ -610,15 +610,45 @@ class Launcher(
     fun seekAirPods() {
         val finder = airPodsFinder ?: return
         if (airPodsSearch != null) return
-        val why = finder.listen { from, rssi -> airPodsSearch = airPodsSearch?.heard(from, rssi, clock()) }
+        val why = finder.listen { part, rssi ->
+            airPodsSearch = airPodsSearch?.heard(part, rssi, clock())
+            val placing = airPodsLocating
+            val pose = placing?.pose
+            if (placing != null && pose != null && placing.part == part) {
+                val survey = placing.survey.heard(pose.at, rssi.toDouble())
+                // Fitting is the costly part: done every few readings, and a fix once had is kept until bettered.
+                val fix = if (survey.readings % FIX_EVERY == 0) dev.vivac.launcher.airpods.Locate.fix(survey) ?: placing.fix else placing.fix
+                airPodsLocating = placing.copy(survey = survey, fix = fix)
+            }
+        }
         if (why != null) actions.say(why) else airPodsSearch = dev.vivac.launcher.airpods.Search()
     }
 
-    /** Stops listening to the air, if vivac was. */
+    /** Stops listening to the air, if vivac was, and placing with it. */
     fun stopSeekingAirPods() {
         if (airPodsSearch == null) return
+        stopLocatingAirPod()
         airPodsFinder?.hush()
         airPodsSearch = null
+    }
+
+    /** The AirPod being placed in the room, with the walk so far; null while none is. */
+    var airPodsLocating by mutableStateOf<dev.vivac.launcher.airpods.Locating?>(null); private set
+
+    /** Starts placing [part] in the room: the phone follows its own position while the search hears that AirPod. */
+    fun locateAirPod(part: dev.vivac.launcher.airpods.Part) {
+        val finder = airPodsFinder ?: return
+        if (airPodsSearch == null) return
+        stopLocatingAirPod()
+        val why = finder.watch { pose -> airPodsLocating = airPodsLocating?.copy(pose = pose) }
+        if (why != null) actions.say(why) else airPodsLocating = dev.vivac.launcher.airpods.Locating(part)
+    }
+
+    /** Stops placing, if vivac was; the search by signal goes on. */
+    fun stopLocatingAirPod() {
+        if (airPodsLocating == null) return
+        airPodsFinder?.rest()
+        airPodsLocating = null
     }
 
     /** Whether vivac is playing its call through the AirPods. */
@@ -996,6 +1026,7 @@ class Launcher(
         if (screen == Screen.CAMPAMENTO) return false
         // The AirPods' screen sits over the shade, and leaving it lets go of them.
         // From the search, back is one step: to their screen, still linked.
+        if (screen == Screen.AIRPODS && airPodsLocating != null) { stopLocatingAirPod(); return true }
         if (screen == Screen.AIRPODS && airPodsSearch != null) { stopSeekingAirPods(); return true }
         if (screen == Screen.AIRPODS) { leaveAirPods(); quietAirPods(); screen = Screen.AVISOS; return true }
         screen = Screen.CAMPAMENTO
@@ -1562,6 +1593,7 @@ class Launcher(
         const val KEY_QUICK = "quick"
         const val KEY_AIRPODS = "airPodsLast"
         const val KEY_AIRPODS_PLACE = "airPodsPlace"
+        private const val FIX_EVERY = 8
         const val KEY_HIDDEN_NOTICES = "hiddenNotices"
         const val KEY_FIXED_FOLDED = "fixedFolded"
         const val KEY_VIVAC_WIDGETS = "vivacWidgets"

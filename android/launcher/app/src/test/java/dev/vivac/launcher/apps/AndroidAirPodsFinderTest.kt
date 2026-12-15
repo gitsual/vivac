@@ -27,6 +27,19 @@ class AndroidAirPodsFinderTest {
     private val scanner = adapter.bluetoothLeScanner
     private val heard = mutableListOf<String>()
 
+    private class FakeEyes(var blind: String? = null) : Eyes {
+        val calls = mutableListOf<String>()
+        var on: ((dev.vivac.launcher.airpods.Pose) -> Unit)? = null
+        override fun open(on: (dev.vivac.launcher.airpods.Pose) -> Unit): String? { calls += "open"; this.on = on; return blind }
+        override fun close() { calls += "close" }
+    }
+
+    private val eyes = FakeEyes()
+    private val journal = java.io.File(activity.cacheDir, "search.csv")
+    private fun finder(scanner: (() -> android.bluetooth.le.BluetoothLeScanner?)? = null, isAirPods: (android.media.AudioDeviceInfo) -> Boolean = { false }) =
+        if (scanner == null) AndroidAirPodsFinder(activity, isAirPods = isAirPods, eyes = eyes, journal = journal)
+        else AndroidAirPodsFinder(activity, scanner, isAirPods, eyes, journal)
+
     private fun allow() = shadowOf(activity).grantPermissions(Manifest.permission.BLUETOOTH_SCAN, Manifest.permission.ACCESS_FINE_LOCATION)
 
     /** A broadcast as the radio hands it over: Apple's manufacturer data [apple] (hex), or none at all. */
@@ -41,7 +54,7 @@ class AndroidAirPodsFinderTest {
 
     @Test
     fun `without the permissions, listening asks for them, says why, and scans nothing`() {
-        val why = AndroidAirPodsFinder(activity).listen { from, rssi -> heard += "$from:$rssi" }
+        val why = finder().listen { part, rssi -> heard += "$part:$rssi" }
         assertEquals("Permite a vivac «Dispositivos cercanos» y la ubicación, y vuelve a pulsar Buscar.", why)
         assertArrayEquals(arrayOf(Manifest.permission.BLUETOOTH_SCAN, Manifest.permission.ACCESS_FINE_LOCATION), shadowOf(activity).lastRequestedPermission.requestedPermissions)
         assertTrue(shadowOf(scanner).scanCallbacks.isEmpty())
@@ -50,7 +63,7 @@ class AndroidAirPodsFinderTest {
     @Test
     fun `with them, it scans fast for Apple's near broadcasts and passes on only AirPods`() {
         allow()
-        assertNull(AndroidAirPodsFinder(activity).listen { from, rssi -> heard += "$from:$rssi" })
+        assertNull(finder().listen { part, rssi -> heard += "$part:$rssi" })
         val scan = shadowOf(scanner).activeScans.single()
         assertEquals(ScanSettings.SCAN_MODE_LOW_LATENCY, scan.scanSettings()!!.scanMode)
         assertEquals(0x004C, scan.scanFilters()!!.single().manufacturerId)
@@ -59,13 +72,15 @@ class AndroidAirPodsFinderTest {
         // Apple's, but not AirPods; and something with no manufacturer data at all.
         callback.onScanResult(ScanSettings.CALLBACK_TYPE_ALL_MATCHES, broadcast("00:11:22:33:44:56", -40, "12 02 00 03"))
         callback.onScanResult(ScanSettings.CALLBACK_TYPE_ALL_MATCHES, broadcast("00:11:22:33:44:57", -40, null))
-        assertEquals(listOf("00:11:22:33:44:55:-58"), heard)
+        // The left one speaks too, from another address.
+        callback.onScanResult(ScanSettings.CALLBACK_TYPE_ALL_MATCHES, broadcast("00:11:22:33:44:58", -70, airPod.replace("36 20 00", "36 20 20")))
+        assertEquals(listOf("RIGHT:-58", "LEFT:-70"), heard)
     }
 
     @Test
     fun `hushing stops the scan, and hushing again asks nothing`() {
         allow()
-        val finder = AndroidAirPodsFinder(activity)
+        val finder = finder()
         finder.listen { _, _ -> }
         finder.hush()
         assertTrue(shadowOf(scanner).scanCallbacks.isEmpty())
@@ -75,14 +90,14 @@ class AndroidAirPodsFinderTest {
     @Test
     fun `with the radio not ready it says so`() {
         allow()
-        val finder = AndroidAirPodsFinder(activity, scanner = { null })
+        val finder = finder(scanner = { null })
         assertEquals("El Bluetooth no está listo para buscar.", finder.listen { _, _ -> })
         finder.hush()
     }
 
     @Test
     fun `the last place opens on the phone's map as a pin`() {
-        AndroidAirPodsFinder(activity).show(Place(39.862832, -4.027323, radius = 12, at = 0))
+        finder().show(Place(39.862832, -4.027323, radius = 12, at = 0))
         val sent = shadowOf(activity).nextStartedActivity
         assertEquals(Intent.ACTION_VIEW, sent.action)
         assertEquals("geo:39.862832,-4.027323?q=39.862832,-4.027323(AirPods)", sent.dataString)
@@ -98,7 +113,7 @@ class AndroidAirPodsFinderTest {
         outputs(android.media.AudioDeviceInfo.TYPE_BUILTIN_SPEAKER, android.media.AudioDeviceInfo.TYPE_BLUETOOTH_A2DP)
         audio.setStreamVolume(android.media.AudioManager.STREAM_MUSIC, 3, 0)
         // Some other Bluetooth speaker is not them.
-        val finder = AndroidAirPodsFinder(activity, isAirPods = { false })
+        val finder = finder()
         assertEquals("Los AirPods no están conectados al teléfono: solo pueden sonar fuera del estuche.", finder.ring())
         assertEquals(3, audio.getStreamVolume(android.media.AudioManager.STREAM_MUSIC))
         finder.quiet()
@@ -108,14 +123,14 @@ class AndroidAirPodsFinderTest {
     fun `the phone tells the AirPods from other outputs by their name`() {
         outputs(android.media.AudioDeviceInfo.TYPE_BLUETOOTH_A2DP)
         // The test phone's output has no name at all: not AirPods.
-        assertEquals("Los AirPods no están conectados al teléfono: solo pueden sonar fuera del estuche.", AndroidAirPodsFinder(activity).ring())
+        assertEquals("Los AirPods no están conectados al teléfono: solo pueden sonar fuera del estuche.", AndroidAirPodsFinder(activity, eyes = eyes, journal = null).ring())
     }
 
     @Test
     fun `connected, the call sounds with the media volume full, and stopping it puts the volume back`() {
         outputs(android.media.AudioDeviceInfo.TYPE_BLUETOOTH_A2DP)
         audio.setStreamVolume(android.media.AudioManager.STREAM_MUSIC, 3, 0)
-        val finder = AndroidAirPodsFinder(activity, isAirPods = { true })
+        val finder = finder(isAirPods = { true })
         assertNull(finder.ring())
         assertEquals(audio.getStreamMaxVolume(android.media.AudioManager.STREAM_MUSIC), audio.getStreamVolume(android.media.AudioManager.STREAM_MUSIC))
         // The loudness climbs for a few seconds and then nothing more is scheduled.
@@ -128,10 +143,57 @@ class AndroidAirPodsFinderTest {
     @Test
     fun `stopping while the loudness is still climbing stops the climb too`() {
         outputs(android.media.AudioDeviceInfo.TYPE_BLUETOOTH_A2DP)
-        val finder = AndroidAirPodsFinder(activity, isAirPods = { true })
+        val finder = finder(isAirPods = { true })
         finder.ring()
         shadowOf(android.os.Looper.getMainLooper()).idleFor(1, java.util.concurrent.TimeUnit.SECONDS)
         finder.quiet()
         shadowOf(android.os.Looper.getMainLooper()).idleFor(6, java.util.concurrent.TimeUnit.SECONDS)
+    }
+
+    @Test
+    fun `without the camera permission, placing asks for it, says why, and opens nothing`() {
+        val why = finder().watch { }
+        assertEquals("Permite a vivac la cámara y vuelve a pulsar Situar: con ella el móvil sabe dónde está.", why)
+        assertArrayEquals(arrayOf(Manifest.permission.CAMERA), shadowOf(activity).lastRequestedPermission.requestedPermissions)
+        assertEquals(emptyList<String>(), eyes.calls)
+    }
+
+    @Test
+    fun `with it, the phone's poses are passed on, and resting closes the eyes`() {
+        shadowOf(activity).grantPermissions(Manifest.permission.CAMERA)
+        val finder = finder()
+        val poses = mutableListOf<dev.vivac.launcher.airpods.Pose>()
+        assertNull(finder.watch { poses += it })
+        val pose = dev.vivac.launcher.airpods.Pose(dev.vivac.launcher.airpods.Spot(1.0, 1.2, -0.5), 1.0, 0.0)
+        eyes.on!!(pose)
+        assertEquals(listOf(pose), poses)
+        finder.rest()
+        assertEquals(listOf("open", "close"), eyes.calls)
+    }
+
+    @Test
+    fun `when the eyes cannot open, their reason is the answer`() {
+        shadowOf(activity).grantPermissions(Manifest.permission.CAMERA)
+        eyes.blind = "Este teléfono no puede."
+        assertEquals("Este teléfono no puede.", finder().watch { })
+    }
+
+    @Test
+    fun `a search is written down, what was heard and the walk, for the computer to read`() {
+        allow()
+        shadowOf(activity).grantPermissions(Manifest.permission.CAMERA)
+        val finder = finder()
+        finder.listen { _, _ -> }
+        finder.watch { }
+        shadowOf(scanner).scanCallbacks.single().onScanResult(ScanSettings.CALLBACK_TYPE_ALL_MATCHES, broadcast("00:11:22:33:44:55", -58, airPod))
+        eyes.on!!(dev.vivac.launcher.airpods.Pose(dev.vivac.launcher.airpods.Spot(1.0, 1.25, -0.5), 1.0, 0.0))
+        finder.hush()
+        val lines = journal.readLines().map { it.substringAfter(',') }
+        assertEquals(listOf("A,44:55,-58,$airPod", "P,1.000,1.250,-0.500,1.000,0.000"), lines)
+        // The next search starts the journal afresh; a pose with no search under way is not written.
+        finder.listen { _, _ -> }
+        finder.hush()
+        eyes.on!!(dev.vivac.launcher.airpods.Pose(dev.vivac.launcher.airpods.Spot(0.0, 0.0, 0.0), 1.0, 0.0))
+        assertEquals(emptyList<String>(), journal.readLines())
     }
 }

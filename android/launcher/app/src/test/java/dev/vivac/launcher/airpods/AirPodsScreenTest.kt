@@ -28,7 +28,7 @@ class AirPodsScreenTest {
             state,
             AirPodsActions(
                 mode = { calls += "mode:$it" }, set = { s, v -> calls += "set:$s:$v" }, rename = { calls += "rename:$it" }, retry = { calls += "retry" }, close = { calls += "close" },
-                seek = { calls += "seek" }, stopSeeking = { calls += "stop" }, showPlace = { calls += "place" }, ring = { calls += "ring" }, quiet = { calls += "quiet" },
+                seek = { calls += "seek" }, stopSeeking = { calls += "stop" }, showPlace = { calls += "place" }, ring = { calls += "ring" }, quiet = { calls += "quiet" }, locate = { calls += "locate:$it" }, stopLocating = { calls += "unlocate" },
             ),
             remembered, now, find,
         )
@@ -77,12 +77,12 @@ class AirPodsScreenTest {
     }
 
     @Test
-    fun `while searching, the screen is the reading alone, with how near, which way it is going and how strong`() {
+    fun `while searching, each AirPod has its own reading, and a silent one says so`() {
         var trail = Trail()
         listOf(-80, -76, -72, -66, -60, -54, -50, -48, -47, -46).forEachIndexed { i, rssi -> trail = trail.heard(rssi, at = i * 400L) }
-        show(AirPodsState.Linked(mode = ListeningMode.NOISE), now = 4_000, find = Finding(offered = true, search = Search(mapOf("AA" to trail))))
-        compose.onNodeWithContentDescription("${trail.near!!.title}. Te acercas.").assertIsDisplayed()
-        compose.onNodeWithText("Te acercas · ${Math.round(trail.level!!)} dBm").assertIsDisplayed()
+        show(AirPodsState.Linked(mode = ListeningMode.NOISE), now = 4_000, find = Finding(offered = true, search = Search(mapOf(Part.LEFT to trail))))
+        compose.onNodeWithContentDescription("Izquierdo: ${trail.near!!.title}. Te acercas.").assertIsDisplayed()
+        compose.onNodeWithContentDescription("Derecho: sin señal.").assertIsDisplayed()
         compose.onAllNodesWithText("Transparencia").assertCountEquals(0)
         compose.onAllNodesWithText("Buscar por señal").assertCountEquals(0)
         compose.onNodeWithText("Dejar de buscar").performClick()
@@ -90,11 +90,57 @@ class AirPodsScreenTest {
     }
 
     @Test
-    fun `while searching with nothing heard, it says there is no signal and what to do`() {
-        show(AirPodsState.Lost("Los AirPods no contestan."), now = 60_000, find = Finding(offered = true, search = Search(mapOf("AA" to Trail().heard(-60, at = 0)))))
-        compose.onNodeWithContentDescription("Sin señal.").assertIsDisplayed()
-        compose.onNodeWithText("Muévete despacio por donde puedan estar.", substring = true).assertIsDisplayed()
+    fun `a reading gone silent shows no signal, and the state behind is not shown`() {
+        show(AirPodsState.Lost("Los AirPods no contestan."), now = 60_000, find = Finding(offered = true, search = Search(mapOf(Part.LEFT to Trail().heard(-60, at = 0)))))
+        compose.onNodeWithContentDescription("Izquierdo: sin señal.").assertIsDisplayed()
+        compose.onNodeWithText("El estuche no tiene voz propia", substring = true).assertIsDisplayed()
         compose.onAllNodesWithText("Los AirPods no contestan.").assertCountEquals(0)
+    }
+
+    @Test
+    fun `from the search, either one can be placed in the room`() {
+        show(AirPodsState.Linked(), find = Finding(offered = true, search = Search()))
+        compose.onNodeWithText("Situar izquierdo").performScrollTo().performClick()
+        compose.onNodeWithText("Situar derecho").performScrollTo().performClick()
+        assertEquals(listOf("locate:LEFT", "locate:RIGHT"), calls)
+    }
+
+    @Test
+    fun `placing first waits for the phone to find itself, then asks for a walk`() {
+        show(AirPodsState.Linked(), find = Finding(offered = true, search = Search(), locating = Locating(Part.RIGHT)))
+        compose.onNodeWithText("SITUAR · DERECHO").performScrollTo().assertIsDisplayed()
+        compose.onNodeWithText("Buscando dónde está el móvil…").assertIsDisplayed()
+        compose.onAllNodesWithText("Situar izquierdo").assertCountEquals(0)
+        compose.onNodeWithText("Dejar de situar").performScrollTo().performClick()
+        assertEquals(listOf("unlocate"), calls)
+    }
+
+    @Test
+    fun `placing with the phone found but no fix yet counts the readings`() {
+        val survey = Survey().heard(Spot(0.0, 1.0, 0.0), -60.0).heard(Spot(1.0, 1.0, 0.0), -58.0)
+        show(AirPodsState.Linked(), find = Finding(offered = true, search = Search(), locating = Locating(Part.LEFT, survey, Pose(Spot(1.0, 1.0, 0.0), 1.0, 0.0))))
+        compose.onNodeWithText("Camina despacio por la habitación").performScrollTo().assertIsDisplayed()
+        compose.onNodeWithText("Lecturas: 2.", substring = true).assertIsDisplayed()
+    }
+
+    @Test
+    fun `with a fix, placing says how far, which side and how much lower, with its margin`() {
+        var survey = Survey()
+        repeat(70) { survey = survey.heard(Spot(it * 0.1, 1.0, 0.0), -60.0) }
+        val locating = Locating(Part.LEFT, survey, Pose(Spot(0.0, 1.2, 0.0), 1.0, 0.0), Fix(Spot(2.0, 0.2, 0.0), margin = 0.84))
+        show(AirPodsState.Linked(), find = Finding(offered = true, search = Search(), locating = locating))
+        compose.onNodeWithText("A 2,0 m, delante").performScrollTo().assertIsDisplayed()
+        compose.onNodeWithText("1,0 m más abajo que el móvil").assertIsDisplayed()
+        compose.onNodeWithText("Margen de unos 0,8 m · 70 lecturas").assertIsDisplayed()
+    }
+
+    @Test
+    fun `a fix from a short walk asks to keep walking`() {
+        val survey = Survey().heard(Spot(0.0, 1.0, 0.0), -60.0)
+        val locating = Locating(Part.LEFT, survey, Pose(Spot(0.0, 1.2, 0.0), 1.0, 0.0), Fix(Spot(2.0, 1.2, 0.0), margin = 1.5))
+        show(AirPodsState.Linked(), find = Finding(offered = true, search = Search(), locating = locating))
+        compose.onNodeWithText("sigue caminando", substring = true).performScrollTo().assertIsDisplayed()
+        compose.onNodeWithText("A la altura del móvil").assertIsDisplayed()
     }
 
     @Test

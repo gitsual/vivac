@@ -74,13 +74,16 @@ data class AirPodsActions(
     /** Play the call through them, and stop it. */
     val ring: () -> Unit = {},
     val quiet: () -> Unit = {},
+    /** Place one of the two in the room, and stop placing. */
+    val locate: (Part) -> Unit = {},
+    val stopLocating: () -> Unit = {},
 )
 
 /**
  * What the screen has for finding them: whether this phone [offered] it at all, the [search] by signal while
  * one is under way, the [place] the phone was at when they last dropped off it, and whether the call is [ringing].
  */
-data class Finding(val offered: Boolean = false, val search: Search? = null, val place: Place? = null, val ringing: Boolean = false)
+data class Finding(val offered: Boolean = false, val search: Search? = null, val place: Place? = null, val ringing: Boolean = false, val locating: Locating? = null)
 
 /**
  * The AirPods' own screen: each part's charge, the listening mode and the settings they report, once vivac is
@@ -106,7 +109,7 @@ fun AirPodsScreen(state: AirPodsState, act: AirPodsActions, remembered: Map<Part
             }
             Text("AirPods", style = Type.title.copy(fontSize = 44.sp, lineHeight = 46.sp, letterSpacing = (-0.04).em, color = Brand.papel50), modifier = Modifier.semantics { heading() })
             if (find.search != null) {
-                Seeking(find.search.lead(now), find.ringing, act)
+                Seeking(find.search, find.locating, now, find.ringing, act)
             } else {
                 when (state) {
                     AirPodsState.Resting -> Standing("En reposo. vivac no les pide nada hasta que tú lo digas.", "Conectar", act.retry)
@@ -194,38 +197,101 @@ private fun Ring(ringing: Boolean, act: AirPodsActions) {
 private const val FAINT = -100f
 private const val FULL = -40f
 
+/** The two that speak for themselves, in the order the screen shows them. */
+private val SPEAKERS = listOf(Part.LEFT to "Izquierdo", Part.RIGHT to "Derecho")
+
 /**
- * The search by signal: how near they seem, whether that is growing, and the strength itself. Signal tells
- * near from far and nothing about which way, so the screen claims no more than that.
+ * The search by signal: each AirPod's own reading side by side (how near it seems, whether that is growing,
+ * the strength itself), and, on request, one of them placed in the room. Signal alone tells near from far and
+ * nothing about which way; placing needs a walk with the phone.
  */
 @Composable
-private fun Seeking(lead: Trail?, ringing: Boolean, act: AirPodsActions) {
-    val near = lead?.near
-    val level = lead?.level
+private fun Seeking(search: Search, locating: Locating?, now: Long, ringing: Boolean, act: AirPodsActions) {
     Heading("BUSCAR POR SEÑAL")
-    Column(
-        Modifier.fillMaxWidth().clip(CELL).background(Ink.surface).border(1.dp, Ink.field, CELL).padding(horizontal = 16.dp, vertical = 16.dp),
-        verticalArrangement = Arrangement.spacedBy(16.dp),
-    ) {
-        Text(
-            near?.title ?: "Sin señal",
-            style = Type.title.copy(fontSize = 32.sp, lineHeight = 40.sp, color = if (near == null) Ink.textMuted else Brand.papel50),
-            modifier = Modifier.clearAndSetSemantics { contentDescription = if (near == null) "Sin señal." else "${near.title}. ${lead.trend.title}." },
-        )
-        Box(Modifier.fillMaxWidth().height(8.dp).clip(PILL).background(Ink.field)) {
-            if (level != null) Box(Modifier.fillMaxWidth(((level.toFloat() - FAINT) / (FULL - FAINT)).coerceIn(0.02f, 1f)).height(8.dp).clip(PILL).background(Ink.measure))
-        }
-        Text(
-            if (lead == null || level == null) "Muévete despacio por donde puedan estar. Solo se les oye de cerca, a unos metros."
-            else "${lead.trend.title} · ${Math.round(level)} dBm",
-            style = Type.body.copy(fontSize = 15.sp, lineHeight = 20.sp),
-        )
+    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        SPEAKERS.forEach { (part, name) -> Reading(name, search.trail(part, now), Modifier.weight(1f)) }
     }
-    Text("La señal dice si están cerca o lejos, no hacia dónde: ve hacia donde crezca.", style = Type.small)
+    if (locating == null) {
+        Text("Ve hacia donde la señal crezca. El estuche no tiene voz propia: se le oye por el auricular que lleve dentro.", style = Type.small)
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            SPEAKERS.forEach { (part, name) -> Pill("Situar ${name.lowercase()}") { act.locate(part) } }
+        }
+    } else {
+        Placing(locating, SPEAKERS.first { it.first == locating.part }.second, act.stopLocating)
+    }
     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         Pill("Dejar de buscar", act.stopSeeking)
         Ring(ringing, act)
     }
+}
+
+/** One AirPod's reading: its name, how near it seems, a bar for the strength, and which way it is going. */
+@Composable
+private fun Reading(name: String, trail: Trail?, modifier: Modifier) {
+    val near = trail?.near
+    val level = trail?.level
+    val reach by androidx.compose.animation.core.animateFloatAsState(
+        if (level == null) 0f else ((level.toFloat() - FAINT) / (FULL - FAINT)).coerceIn(0.02f, 1f), label = "reach",
+    )
+    Column(
+        modifier
+            .clip(CELL)
+            .background(Ink.surface)
+            .border(1.dp, Ink.field, CELL)
+            .clearAndSetSemantics { contentDescription = if (near == null) "$name: sin señal." else "$name: ${near.title}. ${trail.trend.title}." }
+            .padding(16.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        Text(name.uppercase(), style = Type.cota.copy(fontSize = 10.sp), maxLines = 1, softWrap = false)
+        Text(
+            near?.title ?: "Sin señal",
+            style = Type.title.copy(fontSize = 20.sp, lineHeight = 24.sp, color = if (near == null) Ink.textMuted else Brand.papel50),
+            maxLines = 1, softWrap = false,
+        )
+        Box(Modifier.fillMaxWidth().height(8.dp).clip(PILL).background(Ink.field)) {
+            Box(Modifier.fillMaxWidth(reach).height(8.dp).clip(PILL).background(Ink.measure))
+        }
+        Text(
+            if (trail == null || level == null) " " else "${trail.trend.title} · ${Math.round(level)} dBm",
+            style = Type.small.copy(fontSize = 11.sp, lineHeight = 16.sp), maxLines = 1, softWrap = false,
+        )
+    }
+}
+
+/** How many readings a walk needs before its fix is worth showing a margin for. */
+private const val ENOUGH = 60
+
+/**
+ * One AirPod being placed in the room. Until the walk has covered enough ground it says what to do; then it
+ * gives the way (how far, which side, how much higher or lower), with the margin the readings leave.
+ */
+@Composable
+private fun Placing(locating: Locating, name: String, onStop: () -> Unit) {
+    val fix = locating.fix
+    val pose = locating.pose
+    Heading("SITUAR · ${name.uppercase()}")
+    Column(
+        Modifier.fillMaxWidth().clip(CELL).background(Ink.surface).border(1.dp, Ink.field, CELL).padding(16.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        if (pose == null) {
+            Text("Buscando dónde está el móvil…", style = Type.body.copy(fontSize = 15.sp, lineHeight = 20.sp))
+            Text("Apunta la cámara a la habitación, con luz.", style = Type.small)
+        } else if (fix == null) {
+            Text("Camina despacio por la habitación", style = Type.body.copy(fontSize = 15.sp, lineHeight = 20.sp))
+            Text("Con el móvil en la mano, subiéndolo y bajándolo de vez en cuando. Lecturas: ${locating.survey.readings}.", style = Type.small)
+        } else {
+            val guide = fix.from(pose)
+            Text(guide.line, style = Type.title.copy(fontSize = 24.sp, lineHeight = 32.sp, color = Brand.papel50))
+            Text(guide.height, style = Type.body.copy(fontSize = 15.sp, lineHeight = 20.sp))
+            Text(
+                "Margen de unos ${"%.1f".format(fix.margin).replace('.', ',')} m · ${locating.survey.readings} lecturas" +
+                    if (locating.survey.readings < ENOUGH) " · sigue caminando" else "",
+                style = Type.small,
+            )
+        }
+    }
+    Pill("Dejar de situar", onStop)
 }
 
 @Composable

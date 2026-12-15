@@ -22,9 +22,20 @@ import android.content.pm.PackageManager
 import android.net.Uri
 import dev.vivac.launcher.airpods.AirPodsFinder
 import dev.vivac.launcher.airpods.Beacon
+import dev.vivac.launcher.airpods.Part
 import dev.vivac.launcher.airpods.Place
+import dev.vivac.launcher.airpods.Pose
+import java.io.File
 
 private const val REQ_FIND = 7021
+private const val REQ_EYES = 7022
+
+/** What follows the phone's position in the room. */
+interface Eyes {
+    /** Starts following; each pose arrives on the main thread. Returns why it cannot, or null. */
+    fun open(on: (Pose) -> Unit): String?
+    fun close()
+}
 private const val APPLE = 0x004C
 private const val RATE = 44_100
 private const val CLIMB_STEP_MS = 250L
@@ -38,26 +49,36 @@ class AndroidAirPodsFinder(
     private val scanner: () -> BluetoothLeScanner? = { activity.getSystemService(BluetoothManager::class.java)?.adapter?.bluetoothLeScanner },
     /** Whether a sound output is the AirPods: by the name the phone knows them by. */
     private val isAirPods: (AudioDeviceInfo) -> Boolean = { it.productName?.contains("AirPods") == true },
+    private val eyes: Eyes = ArCoreEyes(activity),
+    /** Where each search is written down for the computer to read over adb (what was heard, and the walk). */
+    private val journal: File? = activity.getExternalFilesDir(null)?.let { File(it, "airpods-search.csv") },
 ) : AirPodsFinder {
+    private var notes: java.io.Writer? = null
+
+    private fun note(line: String) {
+        runCatching { notes?.apply { write("${SystemClock.elapsedRealtime()},$line\n"); flush() } }
+    }
+
     private var scan: ScanCallback? = null
     private var call: AudioTrack? = null
     private var volumeBefore = 0
     private val climb = Handler(Looper.getMainLooper())
 
     @android.annotation.SuppressLint("MissingPermission")
-    override fun listen(on: (from: String, rssi: Int) -> Unit): String? {
+    override fun listen(on: (part: Part, rssi: Int) -> Unit): String? {
         val needed = arrayOf(Manifest.permission.BLUETOOTH_SCAN, Manifest.permission.ACCESS_FINE_LOCATION)
         if (needed.any { activity.checkSelfPermission(it) != PackageManager.PERMISSION_GRANTED }) {
             activity.requestPermissions(needed, REQ_FIND)
             return "Permite a vivac «Dispositivos cercanos» y la ubicación, y vuelve a pulsar Buscar."
         }
         val air = scanner() ?: return "El Bluetooth no está listo para buscar."
+        notes = runCatching { journal?.writer() }.getOrNull()
         val callback = object : ScanCallback() {
             override fun onScanResult(callbackType: Int, result: ScanResult) {
                 val data = result.scanRecord?.getManufacturerSpecificData(APPLE) ?: return
-                // What was heard, for adb's eyes only: how often they speak and what they say is still being learnt.
-                android.util.Log.d("vivac-airpods", "ADV ${result.device.address.takeLast(5)} ${result.rssi} " + data.joinToString(" ") { "%02X".format(it) })
-                if (Beacon.model(data) != null) on(result.device.address, result.rssi)
+                note("A,${result.device.address.takeLast(5)},${result.rssi}," + data.joinToString(" ") { "%02X".format(it) })
+                val sighted = Beacon.read(data) ?: return
+                on(sighted.part, result.rssi)
             }
         }
         // Only Apple's "near" broadcasts, as fast as the radio gives them: this runs while you are looking.
@@ -71,7 +92,22 @@ class AndroidAirPodsFinder(
     override fun hush() {
         scan?.let { scanner()?.stopScan(it) }
         scan = null
+        runCatching { notes?.close() }
+        notes = null
     }
+
+    override fun watch(on: (Pose) -> Unit): String? {
+        if (activity.checkSelfPermission(Manifest.permission.CAMERA) != PackageManager.PERMISSION_GRANTED) {
+            activity.requestPermissions(arrayOf(Manifest.permission.CAMERA), REQ_EYES)
+            return "Permite a vivac la cámara y vuelve a pulsar Situar: con ella el móvil sabe dónde está."
+        }
+        return eyes.open { pose ->
+            note("P,%.3f,%.3f,%.3f,%.3f,%.3f".format(java.util.Locale.ROOT, pose.at.x, pose.at.y, pose.at.z, pose.fx, pose.fz))
+            on(pose)
+        }
+    }
+
+    override fun rest() = eyes.close()
 
     override fun show(place: Place) {
         val pin = Uri.parse("geo:${place.coordinates}?q=${place.coordinates}(AirPods)")
