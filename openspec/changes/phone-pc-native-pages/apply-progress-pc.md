@@ -57,3 +57,13 @@ Root cause (verified against a real kitty 208 cols, `get-text --extent screen`: 
 | Text per line up to 120 cols, no trailing spaces, 2400 B cap; poll the shown workspace every 1 s (one wait per cycle), sent only if changed | test_pc_pad.sh: 98-col line arrives whole, typed line (176 cols) is last and cut at 120, arrives within 0.5 s with poll 0.3 s, no event (failed: line cut to 60) | pass |
 | `kitty_socket` returns the checked real path | test: symlink inside the run dir, the call must use the resolved path (failed: unresolved path called) | pass |
 Full suite: only the known failures.
+
+## Batch 09-12c: typed text "weird delay" (latency)
+Root cause: typing fires no Hyprland event, so text only moved on a 1 s poll; each sweep read the windows serially (1.5 s timeout each, one hung window stalled all) and text shared the n-line rate limiter, so a snapshot could queue it behind older text. Measured on the PC (throwaway kitty on ws 20, separate pad instance, temp state/port, fake sink; send-text -> `n text` line, 16 samples at varied phase): BEFORE (HEAD ad1fec2) p50 476 ms, p95 899, max 901 (uniform 0-1 s). AFTER p50 51 ms, p95 55, max 83 (poll 0.15 s while text changed in last 3 s or `t`/`k` lines arrive; 1 s idle; reads parallel, 0.8 s timeout; text merged per window and never queued behind old text; stops when unsubscribed). Idle-start (no keys, cold) still waits up to the 1 s poll, then hot.
+Also: TCP_NODELAY on the pad's accepted client sockets (was only on the screen relay); phone dialer already sets tcpNoDelay.
+| Task | RED | GREEN |
+|---|---|---|
+| fast/hot poll, parallel reads, text merge | test_pc_pad.sh L1 (fake kitty: keys <=0.30 s, hot, hanging window, back-off, only latest text per window) | pass (keys max 0.100, hot 0.050, hang 0.102) |
+| TCP_NODELAY on client socket | test_pc_pad.sh L2 (getsockopt) | pass |
+Full suite: only the known failures (test_gpu_base_unchanged, test_panel_server, test_phone_screen, test_theme_drift).
+Network context: tailscale ping to pixel-8 (direct LAN 192.168.1.100) 59 ms; phone not on USB now.
