@@ -12,7 +12,7 @@ class QuickTilesTest {
     fun `by default the shade has the phone's own switches, in its order, then Tailscale and vivac's three`() {
         val ids = QuickTiles.DEFAULT.map { (it as? Quick.Of)?.control?.id ?: "app" }
         assertEquals(
-            listOf("wifi", "bt", "cell", "airplane", "dnd", "flashlight", "rotation", "alarm", "screenrecord", "battery", "mictoggle", "cameratoggle", "location", "cast", "hotspot", "app", "volume", "settings", "android"),
+            listOf("wifi", "bt", "airpods", "cell", "airplane", "dnd", "flashlight", "rotation", "alarm", "screenrecord", "battery", "mictoggle", "cameratoggle", "location", "cast", "hotspot", "app", "volume", "settings", "android"),
             ids,
         )
     }

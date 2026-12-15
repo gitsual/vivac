@@ -287,6 +287,7 @@ fun LauncherApp(
                     now = System.currentTimeMillis(),
                     quick = launcher.quick,
                     isOn = launcher::isOn,
+                    isDim = launcher::isDim,
                     editing = launcher.editingQuick,
                     hidden = launcher.hiddenNotices,
                     folded = launcher.fixedFolded,
@@ -304,6 +305,12 @@ fun LauncherApp(
                     ),
                 )
             }
+            Screen.AIRPODS -> dev.vivac.launcher.airpods.AirPodsScreen(
+                state = launcher.airPods,
+                onMode = launcher::pickListeningMode,
+                onRetry = launcher::reachAirPods,
+                onClose = { launcher.back() },
+            )
             Screen.SISTEMA -> dev.vivac.launcher.ajustes.SystemScreen(
                 facts = "BATERÍA ${facts.batteryPercent} %${if (facts.charging) " · CARGANDO" else ""} · LIBRE ${facts.freeGb} DE ${facts.totalGb} GB",
                 onPage = launcher::openSystemPage,

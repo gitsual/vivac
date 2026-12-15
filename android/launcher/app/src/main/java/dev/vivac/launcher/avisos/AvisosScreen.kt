@@ -40,6 +40,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.foundation.systemGestureExclusion
 import androidx.compose.ui.input.nestedscroll.nestedScroll
@@ -124,6 +125,8 @@ fun AvisosScreen(
     status: dev.vivac.launcher.campamento.PhoneStatus = dev.vivac.launcher.campamento.PhoneStatus(),
     battery: Int = 0,
     charging: Boolean = false,
+    /** Switches that cannot be used now (the AirPods' one with Bluetooth off): shown faint. */
+    isDim: (Quick) -> Boolean = { false },
 ) {
     val split = Avisos.split(avisos, hidden)
     val byPackage = apps.associateBy { it.packageName }
@@ -179,7 +182,7 @@ fun AvisosScreen(
                     verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
                     title()
-                    QuickSection(quick, byPackage, isOn, editing, act, tileHeight = 86.dp)
+                    QuickSection(quick, byPackage, isOn, editing, act, isDim, tileHeight = 86.dp)
                     if (!editing) Brightness(brightness, act.brightness)
                 }
                 Column(Modifier.weight(0.58f).fillMaxHeight().padding(top = 4.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -192,7 +195,7 @@ fun AvisosScreen(
                 bar()
                 title()
                 LazyColumn(list.weight(1f), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                    item(key = "quick") { QuickSection(quick, byPackage, isOn, editing, act) }
+                    item(key = "quick") { QuickSection(quick, byPackage, isOn, editing, act, isDim) }
                     if (!editing) item(key = "brightness") { Brightness(brightness, act.brightness) }
                     notices()
                 }
@@ -206,7 +209,7 @@ fun AvisosScreen(
  * four to a row; a tapped switch is chosen to move or take out, and the ones not in the shade (and apps) wait below.
  */
 @Composable
-private fun QuickSection(quick: List<Quick>, byPackage: Map<String, InstalledApp>, isOn: (Quick) -> Boolean, editing: Boolean, act: AvisosActions, tileHeight: Dp = TILE_HEIGHT) {
+private fun QuickSection(quick: List<Quick>, byPackage: Map<String, InstalledApp>, isOn: (Quick) -> Boolean, editing: Boolean, act: AvisosActions, isDim: (Quick) -> Boolean, tileHeight: Dp = TILE_HEIGHT) {
     var chosen by remember { mutableStateOf<Quick?>(null) }
     // A switch whose app is gone is not shown.
     val present = quick.filter { it !is Quick.App || it.packageName in byPackage }
@@ -223,7 +226,7 @@ private fun QuickSection(quick: List<Quick>, byPackage: Map<String, InstalledApp
                 Column {
                     pages[p].chunked(4).forEach { row ->
                         Row(Modifier.fillMaxWidth()) {
-                            row.forEach { q -> QuickTile(q, byPackage, on = isOn(q), chosen = false, Modifier.weight(1f).height(tileHeight), onLongClick = { act.more(q) }) { act.run(q) } }
+                            row.forEach { q -> QuickTile(q, byPackage, on = isOn(q), chosen = false, Modifier.weight(1f).height(tileHeight), dim = isDim(q), onLongClick = { act.more(q) }) { act.run(q) } }
                             repeat(4 - row.size) { Spacer(Modifier.weight(1f)) }
                         }
                     }
@@ -316,7 +319,7 @@ private const val SUN = "M12 8a4 4 0 1 0 0 8a4 4 0 1 0 0-8z M12 2v2 M12 20v2 M4 
 /** A quick switch: a round button, coral when on (or chosen to edit), its name under it. */
 @OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
 @Composable
-private fun QuickTile(q: Quick, byPackage: Map<String, InstalledApp>, on: Boolean, chosen: Boolean, modifier: Modifier, onLongClick: (() -> Unit)? = null, onClick: () -> Unit) {
+private fun QuickTile(q: Quick, byPackage: Map<String, InstalledApp>, on: Boolean, chosen: Boolean, modifier: Modifier, dim: Boolean = false, onLongClick: (() -> Unit)? = null, onClick: () -> Unit) {
     val label = when (q) {
         is Quick.Of -> q.control.title
         is Quick.App -> byPackage[q.packageName]?.label ?: q.packageName
@@ -325,8 +328,9 @@ private fun QuickTile(q: Quick, byPackage: Map<String, InstalledApp>, on: Boolea
         modifier
             .clip(RoundedCornerShape(16.dp))
             .combinedClickable(role = Role.Button, onLongClick = onLongClick, onClick = onClick)
-            .semantics(mergeDescendants = true) { contentDescription = if (on) "$label, activado" else label }
+            .semantics(mergeDescendants = true) { contentDescription = if (dim) "$label, no disponible" else if (on) "$label, activado" else label }
             .testTag("quick:$label")
+            .alpha(if (dim) 0.4f else 1f)
             .padding(vertical = 4.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(6.dp),
@@ -448,6 +452,7 @@ private fun Face(group: AvisoGroup, app: InstalledApp?) {
 internal fun glyphOf(c: Control): String = when (c) {
     Control.WIFI -> Glyph.WIFI
     Control.BLUETOOTH -> "M7 7l10 10-5 5V2l5 5L7 17"
+    Control.AIRPODS -> "M9 3a3 3 0 0 0-3 3v2a3 3 0 0 0 3 3v10 M15 3a3 3 0 0 1 3 3v2a3 3 0 0 1-3 3v10"
     Control.DATOS -> "M4 20v-3 M9 20v-7 M14 20v-11 M19 20V4"
     Control.AVION -> "M12 3c1 0 1.5 1 1.5 2v5l7 4v2l-7-2v4l2 1.5V21l-3.5-1-3.5 1v-1.5l2-1.5v-4l-7 2v-2l7-4V5c0-1 .5-2 1.5-2z"
     Control.NO_MOLESTAR -> "M20 14.5A8 8 0 1 1 9.5 4a6.5 6.5 0 0 0 10.5 10.5z"

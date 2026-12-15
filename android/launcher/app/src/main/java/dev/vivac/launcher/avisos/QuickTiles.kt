@@ -7,6 +7,7 @@ package dev.vivac.launcher.avisos
 enum class Control(val id: String, val title: String) {
     WIFI("wifi", "Wi-Fi"),
     BLUETOOTH("bt", "Bluetooth"),
+    AIRPODS("airpods", "AirPods"),
     DATOS("cell", "Datos móviles"),
     AVION("airplane", "Modo avión"),
     NO_MOLESTAR("dnd", "No molestar"),
@@ -38,7 +39,7 @@ sealed interface Quick {
 object QuickTiles {
     /** The phone's own quick settings as they came, then Tailscale's, then vivac's volume, settings and Android's shade. */
     val DEFAULT: List<Quick> = listOf(
-        Control.WIFI, Control.BLUETOOTH, Control.DATOS, Control.AVION, Control.NO_MOLESTAR, Control.LINTERNA, Control.ROTACION,
+        Control.WIFI, Control.BLUETOOTH, Control.AIRPODS, Control.DATOS, Control.AVION, Control.NO_MOLESTAR, Control.LINTERNA, Control.ROTACION,
         Control.ALARMA, Control.GRABAR, Control.AHORRO, Control.MICRO, Control.CAMARA, Control.UBICACION, Control.ENVIAR, Control.COMPARTIR,
     ).map { Quick.Of(it) } + Quick.App("com.tailscale.ipn") + listOf(Control.VOLUMEN, Control.AJUSTES, Control.ANDROID).map { Quick.Of(it) }
 

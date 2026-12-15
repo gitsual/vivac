@@ -18,7 +18,7 @@ import dev.vivac.launcher.petate.FoundShortcut
 import dev.vivac.launcher.petate.MenuEntry
 import dev.vivac.launcher.widgets.WidgetOption
 
-enum class Screen { CAMPAMENTO, PETATE, AJUSTES, AVISOS, SISTEMA }
+enum class Screen { CAMPAMENTO, PETATE, AJUSTES, AVISOS, SISTEMA, AIRPODS }
 
 /** How apps are drawn: vivac's glyphs (the default), the system's themed icons, the apps' own, or a pack's. */
 enum class IconStyle(val title: String) {
@@ -170,6 +170,8 @@ class Launcher(
     private val linkFlag: dev.vivac.launcher.pc.LinkFlag = dev.vivac.launcher.pc.LinkFlag { },
     /** Called as the switch goes off, while the line to the computer is still up, so it can say goodbye. */
     private val onFarewell: () -> Unit = {},
+    /** The line to the AirPods; none on a phone that cannot have it, or in tests that do not need it. */
+    private val airPodsLink: dev.vivac.launcher.airpods.AirPodsLink? = null,
 ) {
     var apps by mutableStateOf(emptyList<InstalledApp>()); private set
     var home by mutableStateOf(Home.decode(store.get(KEY_DOCK), store.get(KEY_PINNED), store.get(KEY_HIDDEN))); private set
@@ -521,8 +523,42 @@ class Launcher(
         torch = actions.torchOn()
         wifi = actions.wifiOn()
         bluetooth = actions.bluetoothOn()
+        // Bluetooth went off under the AirPods: nothing left to hold, and their screen has nothing to show.
+        if (!bluetooth && (airPods != dev.vivac.launcher.airpods.AirPodsState.Resting || screen == Screen.AIRPODS)) {
+            leaveAirPods()
+            screen = Screen.AVISOS
+        }
         rotation = actions.autoRotate()
         notices?.quiet()?.let { quiet = it }
+    }
+
+    /** Where vivac stands with the AirPods: resting until you tap their switch. */
+    var airPods by mutableStateOf<dev.vivac.launcher.airpods.AirPodsState>(dev.vivac.launcher.airpods.AirPodsState.Resting); private set
+
+    /** Opens the AirPods' channel, afresh if one was open or failed. Only ever called because you asked. */
+    fun reachAirPods() {
+        val link = airPodsLink ?: return
+        leaveAirPods()
+        airPods = dev.vivac.launcher.airpods.AirPodsState.Reaching
+        link.reach { event ->
+            airPods = when (event) {
+                dev.vivac.launcher.airpods.AirPodsEvent.Linked -> dev.vivac.launcher.airpods.AirPodsState.Linked()
+                is dev.vivac.launcher.airpods.AirPodsEvent.Heard -> airPods.heard(event.said)
+                is dev.vivac.launcher.airpods.AirPodsEvent.Lost -> dev.vivac.launcher.airpods.AirPodsState.Lost(event.why)
+            }
+        }
+    }
+
+    /** Asks the AirPods for a listening mode; the screen changes when they answer. */
+    fun pickListeningMode(mode: dev.vivac.launcher.airpods.ListeningMode) {
+        if (airPods is dev.vivac.launcher.airpods.AirPodsState.Linked) airPodsLink?.setMode(mode)
+    }
+
+    /** Closes the AirPods' channel, if vivac had asked for it. */
+    private fun leaveAirPods() {
+        if (airPods == dev.vivac.launcher.airpods.AirPodsState.Resting) return
+        airPodsLink?.leave()
+        airPods = dev.vivac.launcher.airpods.AirPodsState.Resting
     }
 
     /** The shade's quick switches, in your order. */
@@ -563,6 +599,15 @@ class Launcher(
                 val on = actions.bluetoothOn()
                 if (actions.setBluetooth(!on)) bluetooth = !on else actions.systemPage(SystemPage.BLUETOOTH)
             }
+            // Their own screen, and the first thing vivac ever asks of them. Without Bluetooth, nothing.
+            dev.vivac.launcher.avisos.Control.AIRPODS -> when {
+                !actions.bluetoothOn() -> actions.say("Enciende el Bluetooth para usar los AirPods.")
+                airPodsLink == null -> actions.say("Este teléfono no deja a vivac hablar con los AirPods.")
+                else -> {
+                    screen = Screen.AIRPODS
+                    reachAirPods()
+                }
+            }
             dev.vivac.launcher.avisos.Control.NO_MOLESTAR -> {
                 if (notices?.setQuiet(!quiet) == true) quiet = !quiet else actions.say("No molestar necesita el acceso a las notificaciones.")
             }
@@ -590,10 +635,15 @@ class Launcher(
         dev.vivac.launcher.avisos.Control.LINTERNA -> torch
         dev.vivac.launcher.avisos.Control.WIFI -> wifi
         dev.vivac.launcher.avisos.Control.BLUETOOTH -> bluetooth
+        dev.vivac.launcher.avisos.Control.AIRPODS -> airPods is dev.vivac.launcher.airpods.AirPodsState.Linked
         dev.vivac.launcher.avisos.Control.NO_MOLESTAR -> quiet
         dev.vivac.launcher.avisos.Control.ROTACION -> rotation
         else -> false
     }
+
+    /** Whether a switch cannot be used now: the AirPods' one, while Bluetooth is off. */
+    fun isDim(q: dev.vivac.launcher.avisos.Quick): Boolean =
+        (q as? dev.vivac.launcher.avisos.Quick.Of)?.control == dev.vivac.launcher.avisos.Control.AIRPODS && !actions.bluetoothOn()
 
     fun toggleQuickEditing() { editingQuick = !editingQuick }
     fun addQuick(q: dev.vivac.launcher.avisos.Quick) = saveQuick(dev.vivac.launcher.avisos.QuickTiles.add(quick, q))
@@ -852,6 +902,8 @@ class Launcher(
         // From the computer's page, Back comes home.
         if (screen == Screen.CAMPAMENTO && page < 0) { page = 0; return true }
         if (screen == Screen.CAMPAMENTO) return false
+        // The AirPods' screen sits over the shade, and leaving it lets go of them.
+        if (screen == Screen.AIRPODS) { leaveAirPods(); screen = Screen.AVISOS; return true }
         screen = Screen.CAMPAMENTO
         return true
     }
@@ -863,6 +915,7 @@ class Launcher(
         picker = null
         editing = null
         page = 0
+        leaveAirPods()
         screen = Screen.CAMPAMENTO
     }
 
