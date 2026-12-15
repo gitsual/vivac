@@ -63,7 +63,7 @@ fun AirPodsScreen(state: AirPodsState, onMode: (ListeningMode) -> Unit, onRetry:
                 .padding(horizontal = 24.dp, vertical = 8.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp),
         ) {
-            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            Row(Modifier.fillMaxWidth().padding(top = 10.dp), verticalAlignment = Alignment.CenterVertically) {
                 Text("VIVAC · AURICULARES", style = Type.cota.copy(fontSize = 10.sp), modifier = Modifier.weight(1f))
                 Pill("Cerrar", onClose)
             }
@@ -116,8 +116,12 @@ private fun Cell(name: String, charge: Charge?, modifier: Modifier) {
             .padding(horizontal = 12.dp, vertical = 14.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
-        Text(name.uppercase(), style = Type.cota.copy(fontSize = 10.sp))
-        Text(charge?.let { "${it.level} %" } ?: "—", style = Type.figure)
+        Text(name.uppercase(), style = Type.cota.copy(fontSize = 10.sp), maxLines = 1, softWrap = false)
+        // One size for every figure, small enough that "100" and its sign fit a third of the screen on one line.
+        Row(verticalAlignment = Alignment.Bottom) {
+            Text(charge?.level?.toString() ?: "—", style = Type.figure.copy(fontSize = 20.sp, lineHeight = 26.sp), maxLines = 1, softWrap = false)
+            if (charge != null) Text(" %", style = Type.small.copy(fontSize = 12.sp, lineHeight = 22.sp), maxLines = 1, softWrap = false)
+        }
         Box(Modifier.fillMaxWidth().height(6.dp).clip(PILL).background(Ink.field)) {
             if (charge != null) {
                 Box(Modifier.fillMaxWidth(charge.level / 100f).height(6.dp).clip(PILL).background(if (charge.level < LOW) Ink.primary else Ink.ok))
