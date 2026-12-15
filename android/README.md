@@ -41,7 +41,7 @@ Coming in the next phases: alerts from the phone to WhatsApp, the phone as a
 `bootstrap.sh` installs `python python-cryptography openssh termux-api git` from
 Termux's repository, clones the repo into `~/vivac` (later runs only fast-forward it)
 and runs `android/scripts/deploy.sh`. The deploy links the tools into `$PREFIX/bin`,
-writes `~/.termux/boot/vivac` (wake lock plus sshd on every boot) and sets
+writes `~/.termux/boot/vivac` (sshd on every boot, no wake lock, so the phone sleeps) and sets
 `PasswordAuthentication no`. Anything of yours in the way is moved to
 `~/.local/state/vivac/backups/<stamp>/`, never deleted.
 

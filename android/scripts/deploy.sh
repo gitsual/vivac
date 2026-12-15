@@ -39,11 +39,11 @@ for tool in "$here"/bin/*; do
 	say "linked $dest"
 done
 
-# 2. Termux:Boot script: wake lock, sshd and whatever services later phases add.
+# 2. Termux:Boot script: sshd and whatever services later phases add. No wake
+# lock: it kept the phone awake all day (99 % CPU uptime, measured 15-12-2026).
 boot="$HOME/.termux/boot/vivac"
 boot_body="#!/data/data/com.termux/files/usr/bin/sh
 # Written by vivac android/scripts/deploy.sh; rewritten on every deploy.
-termux-wake-lock
 sshd
 "
 if [[ ! -f "$boot" ]] || [[ "$(cat "$boot")"$'\n' != "$boot_body" ]]; then
