@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- vivac-os theme overlay. Static RRO: always on, never user-selectable. -->
+<resources>
+    <!-- Recents with nothing in it, on vivac's 8dp grid. -->
+    <dimen name="recents_empty_message_text_size">15sp</dimen>
+    <dimen name="recents_empty_message_text_padding">24dp</dimen>
+    <dimen name="recents_empty_message_drawable_padding">16dp</dimen>
+    <dimen name="recents_empty_message_icon_size">40dp</dimen>
+    <dimen name="recents_empty_message_background_size">192dp</dimen>
+    <dimen name="recents_empty_message_background_size_large">288dp</dimen>
+</resources>

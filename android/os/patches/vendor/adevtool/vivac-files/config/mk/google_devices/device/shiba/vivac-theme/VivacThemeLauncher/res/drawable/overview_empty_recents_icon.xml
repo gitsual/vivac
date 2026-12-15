@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Two app cards, one behind the other, drawn in line like vivac's own glyphs. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="@dimen/recents_empty_message_icon_size"
+    android:height="@dimen/recents_empty_message_icon_size"
+    android:viewportWidth="24"
+    android:viewportHeight="24">
+    <path
+        android:pathData="M4 8h12a2 2 0 0 1 2 2v8a2 2 0 0 1 -2 2H4a2 2 0 0 1 -2 -2v-8a2 2 0 0 1 2 -2z M7 4h13a2 2 0 0 1 2 2v9"
+        android:strokeColor="#C0AD95"
+        android:strokeWidth="1.5"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round"/>
+</vector>

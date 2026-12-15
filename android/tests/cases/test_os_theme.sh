@@ -26,7 +26,7 @@ A = "{http://schemas.android.com/apk/res/android}"
 err = []
 
 mods = sorted(d for d in os.listdir(theme) if os.path.isdir(os.path.join(theme, d)))
-targets = {"VivacThemeFramework": "android", "VivacThemeSystemUI": "com.android.systemui", "VivacThemeSettings": "com.android.settings"}
+targets = {"VivacThemeFramework": "android", "VivacThemeSystemUI": "com.android.systemui", "VivacThemeSettings": "com.android.settings", "VivacThemeLauncher": "com.android.launcher3"}
 if mods != sorted(targets):
     err.append("overlay modules are %s" % mods)
 for m, tgt in targets.items():
@@ -105,6 +105,22 @@ if all(n in sty for n in want_styles):
     for n, want in {"TextAppearance.DeviceDefault.Notification.Info": "jetbrains-mono", "TextAppearance.DeviceDefault.Notification": "@string/config_bodyFontFamily"}.items():
         if fam.get(n) != want:
             err.append("%s font is %s, want %s" % (n, fam.get(n), want))
+
+# recents with nothing in it: a vivac cell (noche surface, thin border, 18dp), not upstream's cookie
+lau = os.path.join(theme, "VivacThemeLauncher", "res")
+cell = ET.parse(os.path.join(lau, "drawable", "overview_empty_recents_12_sided_cookie_background.xml")).getroot()
+if cell.tag != "shape" or cell.find("solid").get(A + "color") != "#2D1F2D" or cell.find("stroke").get(A + "color") != "#43363F" or cell.find("corners").get(A + "radius") != "18dp":
+    err.append("empty recents background is not the vivac cell")
+glyph = ET.parse(os.path.join(lau, "drawable", "overview_empty_recents_icon.xml")).getroot()
+if glyph.tag != "vector" or any(p.get(A + "fillColor") for p in glyph.findall("path")) or glyph.find("path").get(A + "strokeColor") != "#C0AD95":
+    err.append("empty recents icon is not a vivac line glyph")
+ldim = {d.get("name"): d.text for d in ET.parse(os.path.join(lau, "values", "dimens.xml")).getroot()}
+for k, v in ldim.items():
+    if int(re.match(r"\d+", v).group()) % 8 and not v.endswith("sp"):
+        err.append("launcher %s=%s is off the 8dp grid" % (k, v))
+lnight = {c.get("name"): c.text for c in ET.parse(os.path.join(lau, "values-night", "colors.xml")).getroot()}
+if lnight.get("materialColorOnSurface") != "#E8D5AB":
+    err.append("launcher text over recents is not vivac's cream")
 
 if err:
     print("\n".join(err), file=sys.stderr)

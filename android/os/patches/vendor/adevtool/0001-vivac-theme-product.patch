@@ -2,7 +2,7 @@ diff --git a/config/mk/google_devices/device/shiba/device.mk b/config/mk/google_
 index bb5a555c1..4c8239e42 100644
 --- a/config/mk/google_devices/device/shiba/device.mk
 +++ b/config/mk/google_devices/device/shiba/device.mk
-@@ -4,3 +4,12 @@ TARGET_KERNEL_DIR ?= $(RELEASE_KERNEL_SHIBA_DIR)
+@@ -4,3 +4,13 @@ TARGET_KERNEL_DIR ?= $(RELEASE_KERNEL_SHIBA_DIR)
  TARGET_BOARD_KERNEL_HEADERS ?= $(RELEASE_KERNEL_SHIBA_DIR)/kernel-headers
  
  include vendor/adevtool/config/mk/google_devices/platform/zuma/device.mk
@@ -12,6 +12,7 @@ index bb5a555c1..4c8239e42 100644
 +    VivacThemeFramework \
 +    VivacThemeSystemUI \
 +    VivacThemeSettings \
++    VivacThemeLauncher \
 +    SpaceGrotesk-VF.ttf \
 +    Unbounded-VF.ttf \
 +    JetBrainsMono-VF.ttf

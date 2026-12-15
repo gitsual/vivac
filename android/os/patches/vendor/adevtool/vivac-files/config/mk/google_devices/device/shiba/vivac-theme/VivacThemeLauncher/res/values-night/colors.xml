@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- vivac-os theme overlay. Static RRO: always on, never user-selectable. -->
+<resources>
+    <!-- Text over recents: vivac's cream, not the seed-tinted neutral. -->
+    <color name="materialColorOnSurface">#E8D5AB</color>
+</resources>

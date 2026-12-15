@@ -43,7 +43,7 @@ in as new files, symlinks followed):
 
 | Project | What |
 |---|---|
-| `vendor/adevtool` | patch adds three modules and three fonts to shiba's `device.mk`; `vivac-files/.../shiba/vivac-theme/` holds the static RROs |
+| `vendor/adevtool` | patch adds four modules and three fonts to shiba's `device.mk`; `vivac-files/.../shiba/vivac-theme/` holds the static RROs |
 | `frameworks/base` | patch adds the `VivacFonts` filegroup and two aliases to the font config; `vivac-files/data/fonts/vivac/` holds the families (symlinks to the launcher's fonts) |
 
 Static overlays (`isStatic`, priority 900, `/product/overlay`, always on):
@@ -56,6 +56,11 @@ Static overlays (`isStatic`, priority 900, `/product/overlay`, always on):
 - `VivacThemeSystemUI` (`com.android.systemui`): shade, quick settings tiles,
   power menu, bottom sheets, scrim radii, and the notification rows (see below).
 - `VivacThemeSettings` (`com.android.settings`): panel and card radii.
+- `VivacThemeLauncher` (`com.android.launcher3`, which draws recents even with vivac as
+  home): recents with nothing in it ("No hay nada reciente") is a vivac cell (noche
+  surface, 1dp border, 18dp corners, 192dp on the 8dp grid) with a line glyph and cream
+  text, in place of upstream's twelve-sided cookie. Resource names checked against the
+  tree's `quickstep/res`, `aapt2 compile` clean; not seen on a phone.
 
 ### Notifications (heads-up, shade, lock screen)
 

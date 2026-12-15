@@ -1,0 +1,4 @@
+runtime_resource_overlay {
+    name: "VivacThemeLauncher",
+    product_specific: true,
+}
