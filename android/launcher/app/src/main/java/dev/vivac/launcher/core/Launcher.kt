@@ -172,6 +172,8 @@ class Launcher(
     private val onFarewell: () -> Unit = {},
     /** The line to the AirPods; none on a phone that cannot have it, or in tests that do not need it. */
     private val airPodsLink: dev.vivac.launcher.airpods.AirPodsLink? = null,
+    /** The air listened to for the AirPods, and the map; none on a phone without it, or in tests that do not need it. */
+    private val airPodsFinder: dev.vivac.launcher.airpods.AirPodsFinder? = null,
     /** The hour, in epoch milliseconds. */
     private val clock: () -> Long = System::currentTimeMillis,
 ) {
@@ -528,6 +530,7 @@ class Launcher(
         // Bluetooth went off under the AirPods: nothing left to hold, and their screen has nothing to show.
         if (!bluetooth && (airPods != dev.vivac.launcher.airpods.AirPodsState.Resting || screen == Screen.AIRPODS)) {
             leaveAirPods()
+            stopSeekingAirPods()
             screen = Screen.AVISOS
         }
         rotation = actions.autoRotate()
@@ -588,7 +591,37 @@ class Launcher(
     /** vivac is no longer in front (another app, or the phone locked): the AirPods are let go of, and their screen closes. */
     fun restAirPods() {
         leaveAirPods()
+        stopSeekingAirPods()
         if (screen == Screen.AIRPODS) screen = Screen.AVISOS
+    }
+
+    /** Whether this phone can listen to the air for the AirPods. */
+    val canSeekAirPods: Boolean get() = airPodsFinder != null
+
+    /** The search by signal under way, with what has been heard so far; null while vivac is not listening. */
+    var airPodsSearch by mutableStateOf<dev.vivac.launcher.airpods.Search?>(null); private set
+
+    /** Where the phone was when the AirPods last dropped off it, as read when their screen opened. */
+    var airPodsPlace by mutableStateOf<dev.vivac.launcher.airpods.Place?>(null); private set
+
+    /** Starts listening to the air for the AirPods. Only ever called because you asked. */
+    fun seekAirPods() {
+        val finder = airPodsFinder ?: return
+        if (airPodsSearch != null) return
+        val why = finder.listen { from, rssi -> airPodsSearch = airPodsSearch?.heard(from, rssi, clock()) }
+        if (why != null) actions.say(why) else airPodsSearch = dev.vivac.launcher.airpods.Search()
+    }
+
+    /** Stops listening to the air, if vivac was. */
+    fun stopSeekingAirPods() {
+        if (airPodsSearch == null) return
+        airPodsFinder?.hush()
+        airPodsSearch = null
+    }
+
+    /** Shows the AirPods' last place on the phone's map, when there is one. */
+    fun showAirPodsPlace() {
+        airPodsFinder?.show(airPodsPlace ?: return)
     }
 
     /** Closes the AirPods' channel, if vivac had asked for it. */
@@ -642,6 +675,7 @@ class Launcher(
                 airPodsLink == null -> actions.say("Este teléfono no deja a vivac hablar con los AirPods.")
                 else -> {
                     screen = Screen.AIRPODS
+                    airPodsPlace = dev.vivac.launcher.airpods.Place.decode(store.get(KEY_AIRPODS_PLACE))
                     reachAirPods()
                 }
             }
@@ -940,7 +974,7 @@ class Launcher(
         if (screen == Screen.CAMPAMENTO && page < 0) { page = 0; return true }
         if (screen == Screen.CAMPAMENTO) return false
         // The AirPods' screen sits over the shade, and leaving it lets go of them.
-        if (screen == Screen.AIRPODS) { leaveAirPods(); screen = Screen.AVISOS; return true }
+        if (screen == Screen.AIRPODS) { leaveAirPods(); stopSeekingAirPods(); screen = Screen.AVISOS; return true }
         screen = Screen.CAMPAMENTO
         return true
     }
@@ -1504,6 +1538,7 @@ class Launcher(
         const val KEY_SWIPE_DOWN_APP = "swipeDownApp"
         const val KEY_QUICK = "quick"
         const val KEY_AIRPODS = "airPodsLast"
+        const val KEY_AIRPODS_PLACE = "airPodsPlace"
         const val KEY_HIDDEN_NOTICES = "hiddenNotices"
         const val KEY_FIXED_FOLDED = "fixedFolded"
         const val KEY_VIVAC_WIDGETS = "vivacWidgets"

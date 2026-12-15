@@ -305,15 +305,22 @@ fun LauncherApp(
                     ),
                 )
             }
-            Screen.AIRPODS -> dev.vivac.launcher.airpods.AirPodsScreen(
+            Screen.AIRPODS -> {
+                // While a search is under way the reading is redrawn every second, so a signal gone silent shows as such.
+                val searching = launcher.airPodsSearch != null
+                val tick by androidx.compose.runtime.produceState(0, searching) { while (searching) { kotlinx.coroutines.delay(1_000); value++ } }
+                dev.vivac.launcher.airpods.AirPodsScreen(
                 state = launcher.airPods,
                 act = dev.vivac.launcher.airpods.AirPodsActions(
                     mode = launcher::pickListeningMode, set = launcher::setAirPods, rename = launcher::renameAirPods,
                     retry = launcher::reachAirPods, close = { launcher.back() },
+                    seek = launcher::seekAirPods, stopSeeking = launcher::stopSeekingAirPods, showPlace = launcher::showAirPodsPlace,
                 ),
                 remembered = launcher.airPodsRemembered,
-                now = launcher.now(),
+                now = tick.let { launcher.now() },
+                find = dev.vivac.launcher.airpods.Finding(launcher.canSeekAirPods, launcher.airPodsSearch, launcher.airPodsPlace),
             )
+            }
             Screen.SISTEMA -> dev.vivac.launcher.ajustes.SystemScreen(
                 facts = "BATERÍA ${facts.batteryPercent} %${if (facts.charging) " · CARGANDO" else ""} · LIBRE ${facts.freeGb} DE ${facts.totalGb} GB",
                 onPage = launcher::openSystemPage,

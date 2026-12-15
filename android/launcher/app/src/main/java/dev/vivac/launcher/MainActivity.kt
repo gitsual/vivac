@@ -77,7 +77,7 @@ class MainActivity : ComponentActivity() {
         widgets = Widgets(this)
         launcher = Launcher(source, PrefsStore(getSharedPreferences("home", MODE_PRIVATE)), actions, widgets, savedInstanceState?.getInt(KEY_PENDING, -1) ?: -1, dev.vivac.launcher.apps.AndroidDirectory(this), dev.vivac.launcher.apps.AndroidNotices,
             linkFlag = dev.vivac.launcher.pc.FileLinkFlag(getExternalFilesDir(null)), onFarewell = { pc.farewell() },
-            airPodsLink = dev.vivac.launcher.apps.AndroidAirPods(this))
+            airPodsLink = dev.vivac.launcher.apps.AndroidAirPods(this), airPodsFinder = dev.vivac.launcher.apps.AndroidAirPodsFinder(this))
         // Started by the system's pull-down on the home screen: open straight on vivac's shade.
         if (savedInstanceState == null && intent?.action == ACTION_OPEN_AVISOS) launcher.openAvisos()
         watcher = source.watch { refresh() }

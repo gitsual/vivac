@@ -12,6 +12,13 @@
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
     <!-- The AirPods' switch: asked only when you first tap it, to talk to the pair already connected. -->
     <uses-permission android:name="android.permission.BLUETOOTH_CONNECT" />
+    <!-- Finding the AirPods: hearing what they broadcast, only while you search. Android gives scan results only
+         with the location, and their last place is where the phone was when they dropped off it (at any time,
+         hence the background one). All asked for when you first search; none used before. -->
+    <uses-permission android:name="android.permission.BLUETOOTH_SCAN" />
+    <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />
+    <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />
+    <uses-permission android:name="android.permission.ACCESS_BACKGROUND_LOCATION" />
     <!-- Whether Wi-Fi is on, for its quick switch. -->
     <uses-permission android:name="android.permission.ACCESS_WIFI_STATE" />
     <!-- The computer's touchpad: a TCP line to it, over adb reverse (127.0.0.1) or Tailscale. -->
@@ -149,6 +156,15 @@
             android:permission="android.permission.DUMP">
             <intent-filter>
                 <action android:name="dev.vivac.launcher.PC_PAIR" />
+            </intent-filter>
+        </receiver>
+        <!-- The AirPods dropping off the phone, to note their last place. Only Android can send this action, and
+             the receiver ignores any other. -->
+        <receiver
+            android:name=".apps.AirPodsDropped"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.bluetooth.device.action.ACL_DISCONNECTED" />
             </intent-filter>
         </receiver>
         <!-- Android's verdict on an update from the computer (PackageInstaller's PendingIntent); only Android sends it. -->

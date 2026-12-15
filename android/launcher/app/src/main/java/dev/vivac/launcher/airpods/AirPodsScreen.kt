@@ -66,15 +66,27 @@ data class AirPodsActions(
     /** Reach for them again (or for the first time). */
     val retry: () -> Unit = {},
     val close: () -> Unit = {},
+    /** Start listening to the air for them. */
+    val seek: () -> Unit = {},
+    val stopSeeking: () -> Unit = {},
+    /** Show their last place on the map. */
+    val showPlace: () -> Unit = {},
 )
+
+/**
+ * What the screen has for finding them: whether this phone [offered] it at all, the [search] by signal while
+ * one is under way, and the [place] the phone was at when they last dropped off it.
+ */
+data class Finding(val offered: Boolean = false, val search: Search? = null, val place: Place? = null)
 
 /**
  * The AirPods' own screen: each part's charge, the listening mode and the settings they report, once vivac is
  * linked to them; until then, where it stands. A part that is silent now (in the closed case, say) shows the
- * charge [remembered] from the last time it spoke, faint, with how long ago that was at [now].
+ * charge [remembered] from the last time it spoke, faint, with how long ago that was at [now]. While a search by
+ * signal is under way the screen is that reading alone.
  */
 @Composable
-fun AirPodsScreen(state: AirPodsState, act: AirPodsActions, remembered: Map<Part, Remembered> = emptyMap(), now: Long = 0) {
+fun AirPodsScreen(state: AirPodsState, act: AirPodsActions, remembered: Map<Part, Remembered> = emptyMap(), now: Long = 0, find: Finding = Finding()) {
     Box(Modifier.fillMaxSize().background(Ink.deep)) {
         Contours(Modifier.fillMaxSize(), color = Ink.surface)
         Column(
@@ -90,11 +102,16 @@ fun AirPodsScreen(state: AirPodsState, act: AirPodsActions, remembered: Map<Part
                 Pill("Cerrar", act.close)
             }
             Text("AirPods", style = Type.title.copy(fontSize = 44.sp, lineHeight = 46.sp, letterSpacing = (-0.04).em, color = Brand.papel50), modifier = Modifier.semantics { heading() })
-            when (state) {
-                AirPodsState.Resting -> Standing("En reposo. vivac no les pide nada hasta que tú lo digas.", "Conectar", act.retry)
-                AirPodsState.Reaching -> Text("Conectando…", style = Type.body)
-                is AirPodsState.Lost -> Standing(state.why, "Reintentar", act.retry)
-                is AirPodsState.Linked -> Linked(state, remembered, now, act)
+            if (find.search != null) {
+                Seeking(find.search.lead(now), act.stopSeeking)
+            } else {
+                when (state) {
+                    AirPodsState.Resting -> Standing("En reposo. vivac no les pide nada hasta que tú lo digas.", "Conectar", act.retry)
+                    AirPodsState.Reaching -> Text("Conectando…", style = Type.body)
+                    is AirPodsState.Lost -> Standing(state.why, "Reintentar", act.retry)
+                    is AirPodsState.Linked -> Linked(state, remembered, now, act)
+                }
+                if (find.offered) Find(find.place, now, act)
             }
         }
     }
@@ -133,6 +150,63 @@ private fun Linked(state: AirPodsState.Linked, remembered: Map<Part, Remembered>
         Heading("NOMBRE")
         Name(state.name, state.model.orEmpty(), act.rename)
     }
+}
+
+/** The way into finding them: where they last dropped off the phone, and the search by signal. */
+@Composable
+private fun Find(place: Place?, now: Long, act: AirPodsActions) {
+    Heading("ENCONTRAR")
+    Row(
+        Modifier.fillMaxWidth().heightIn(min = 56.dp).clip(CELL).background(Ink.surface).border(1.dp, Ink.field, CELL).padding(start = 14.dp, end = 6.dp, top = 6.dp, bottom = 6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        if (place == null) {
+            Text("Aún no hay un último sitio guardado.", style = Type.body.copy(fontSize = 15.sp, lineHeight = 20.sp), modifier = Modifier.weight(1f).padding(vertical = 8.dp))
+        } else {
+            Column(Modifier.weight(1f)) {
+                Text("Último sitio", style = Type.body.copy(fontSize = 15.sp, lineHeight = 20.sp))
+                Text("${AirPodsMemory.ago(now, place.at)} · a menos de ${place.radius} m", style = Type.small.copy(fontSize = 11.sp, lineHeight = 16.sp))
+            }
+            Pill("Mapa", act.showPlace)
+        }
+    }
+    Pill("Buscar por señal", act.seek)
+}
+
+/** The weakest and the strongest signal the bar spans, in dBm. */
+private const val FAINT = -100f
+private const val FULL = -40f
+
+/**
+ * The search by signal: how near they seem, whether that is growing, and the strength itself. Signal tells
+ * near from far and nothing about which way, so the screen claims no more than that.
+ */
+@Composable
+private fun Seeking(lead: Trail?, onStop: () -> Unit) {
+    val near = lead?.near
+    val level = lead?.level
+    Heading("BUSCAR POR SEÑAL")
+    Column(
+        Modifier.fillMaxWidth().clip(CELL).background(Ink.surface).border(1.dp, Ink.field, CELL).padding(horizontal = 16.dp, vertical = 16.dp),
+        verticalArrangement = Arrangement.spacedBy(16.dp),
+    ) {
+        Text(
+            near?.title ?: "Sin señal",
+            style = Type.title.copy(fontSize = 32.sp, lineHeight = 40.sp, color = if (near == null) Ink.textMuted else Brand.papel50),
+            modifier = Modifier.clearAndSetSemantics { contentDescription = if (near == null) "Sin señal." else "${near.title}. ${lead.trend.title}." },
+        )
+        Box(Modifier.fillMaxWidth().height(8.dp).clip(PILL).background(Ink.field)) {
+            if (level != null) Box(Modifier.fillMaxWidth(((level.toFloat() - FAINT) / (FULL - FAINT)).coerceIn(0.02f, 1f)).height(8.dp).clip(PILL).background(Ink.measure))
+        }
+        Text(
+            if (lead == null || level == null) "Muévete despacio por donde puedan estar. Solo se les oye de cerca, a unos metros."
+            else "${lead.trend.title} · ${Math.round(level)} dBm",
+            style = Type.body.copy(fontSize = 15.sp, lineHeight = 20.sp),
+        )
+    }
+    Text("La señal dice si están cerca o lejos, no hacia dónde: ve hacia donde crezca.", style = Type.small)
+    Pill("Dejar de buscar", onStop)
 }
 
 @Composable

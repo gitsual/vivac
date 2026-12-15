@@ -23,12 +23,62 @@ class AirPodsScreenTest {
 
     private val calls = mutableListOf<String>()
 
-    private fun show(state: AirPodsState, remembered: Map<Part, Remembered> = emptyMap(), now: Long = 0) = compose.setContent {
+    private fun show(state: AirPodsState, remembered: Map<Part, Remembered> = emptyMap(), now: Long = 0, find: Finding = Finding()) = compose.setContent {
         AirPodsScreen(
             state,
-            AirPodsActions(mode = { calls += "mode:$it" }, set = { s, v -> calls += "set:$s:$v" }, rename = { calls += "rename:$it" }, retry = { calls += "retry" }, close = { calls += "close" }),
-            remembered, now,
+            AirPodsActions(
+                mode = { calls += "mode:$it" }, set = { s, v -> calls += "set:$s:$v" }, rename = { calls += "rename:$it" }, retry = { calls += "retry" }, close = { calls += "close" },
+                seek = { calls += "seek" }, stopSeeking = { calls += "stop" }, showPlace = { calls += "place" },
+            ),
+            remembered, now, find,
         )
+    }
+
+    @Test
+    fun `on a phone that cannot listen to the air, finding is not offered`() {
+        show(AirPodsState.Lost("Los AirPods no contestan."))
+        compose.onAllNodesWithText("ENCONTRAR").assertCountEquals(0)
+        compose.onAllNodesWithText("Buscar por señal").assertCountEquals(0)
+    }
+
+    @Test
+    fun `finding is offered whether or not they answer, and with no last place yet it says so`() {
+        show(AirPodsState.Lost("Los AirPods no contestan."), find = Finding(offered = true))
+        compose.onNodeWithText("ENCONTRAR").performScrollTo().assertIsDisplayed()
+        compose.onNodeWithText("Aún no hay un último sitio guardado.").performScrollTo().assertIsDisplayed()
+        compose.onAllNodesWithText("Mapa").assertCountEquals(0)
+        compose.onNodeWithText("Buscar por señal").performScrollTo().performClick()
+        assertEquals(listOf("seek"), calls)
+    }
+
+    @Test
+    fun `the last place says how long ago and how exact it is, and Mapa opens it`() {
+        show(AirPodsState.Linked(), now = 3 * 3_600_000L, find = Finding(offered = true, place = Place(39.86, -4.02, radius = 12, at = 3_600_000L)))
+        compose.onNodeWithText("Último sitio").performScrollTo().assertIsDisplayed()
+        compose.onNodeWithText("hace 2 h · a menos de 12 m").performScrollTo().assertIsDisplayed()
+        compose.onNodeWithText("Mapa").performScrollTo().performClick()
+        assertEquals(listOf("place"), calls)
+    }
+
+    @Test
+    fun `while searching, the screen is the reading alone, with how near, which way it is going and how strong`() {
+        var trail = Trail()
+        listOf(-80, -76, -72, -66, -60, -54, -50, -48, -47, -46).forEachIndexed { i, rssi -> trail = trail.heard(rssi, at = i * 400L) }
+        show(AirPodsState.Linked(mode = ListeningMode.NOISE), now = 4_000, find = Finding(offered = true, search = Search(mapOf("AA" to trail))))
+        compose.onNodeWithContentDescription("${trail.near!!.title}. Te acercas.").assertIsDisplayed()
+        compose.onNodeWithText("Te acercas · ${Math.round(trail.level!!)} dBm").assertIsDisplayed()
+        compose.onAllNodesWithText("Transparencia").assertCountEquals(0)
+        compose.onAllNodesWithText("Buscar por señal").assertCountEquals(0)
+        compose.onNodeWithText("Dejar de buscar").performClick()
+        assertEquals(listOf("stop"), calls)
+    }
+
+    @Test
+    fun `while searching with nothing heard, it says there is no signal and what to do`() {
+        show(AirPodsState.Lost("Los AirPods no contestan."), now = 60_000, find = Finding(offered = true, search = Search(mapOf("AA" to Trail().heard(-60, at = 0)))))
+        compose.onNodeWithContentDescription("Sin señal.").assertIsDisplayed()
+        compose.onNodeWithText("Muévete despacio por donde puedan estar.", substring = true).assertIsDisplayed()
+        compose.onAllNodesWithText("Los AirPods no contestan.").assertCountEquals(0)
     }
 
     @Test
