@@ -26,7 +26,7 @@ class LockService : AccessibilityService() {
     override fun onServiceConnected() {
         current = this
         prefs.registerOnSharedPreferenceChangeListener(chosen)
-        registerReceiver(screen, android.content.IntentFilter().apply { addAction(Intent.ACTION_SCREEN_OFF); addAction(Intent.ACTION_USER_PRESENT) })
+        registerReceiver(screen, android.content.IntentFilter().apply { addAction(Intent.ACTION_SCREEN_OFF); addAction(Intent.ACTION_SCREEN_ON); addAction(Intent.ACTION_USER_PRESENT) })
         sync()
     }
 
@@ -38,10 +38,15 @@ class LockService : AccessibilityService() {
         return super.onUnbind(intent)
     }
 
-    /** vivac's bar covers Android's while you have chosen it and the phone is unlocked. */
+    /**
+     * vivac's bar covers Android's while you have chosen it, the phone is unlocked and the screen is on. A phone that
+     * locks a while after the screen goes off is still unlocked then, and the bar would keep asking twice a second.
+     */
     private fun sync() {
-        if (chose() && !locked()) bar.show() else bar.hide()
+        if (chose() && !locked() && screenOn()) bar.show() else bar.hide()
     }
+
+    private fun screenOn(): Boolean = getSystemService(android.os.PowerManager::class.java).isInteractive
 
     private fun chose(): Boolean = prefs.getString(Launcher.KEY_OWN_SHADE, null) == "1"
     private fun locked(): Boolean = getSystemService(android.app.KeyguardManager::class.java).isKeyguardLocked
