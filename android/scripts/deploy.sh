@@ -41,10 +41,12 @@ done
 
 # 2. Termux:Boot script: sshd and whatever services later phases add. No wake
 # lock: it kept the phone awake all day (99 % CPU uptime, measured 15-12-2026).
+# sshd stays in the foreground as the boot task: with no task and no wake lock
+# Termux stops its service and Android freezes the process, sshd included.
 boot="$HOME/.termux/boot/vivac"
 boot_body="#!/data/data/com.termux/files/usr/bin/sh
 # Written by vivac android/scripts/deploy.sh; rewritten on every deploy.
-sshd
+exec sshd -D
 "
 if [[ ! -f "$boot" ]] || [[ "$(cat "$boot")"$'\n' != "$boot_body" ]]; then
 	if [[ -e "$boot" ]] && ! grep -q 'Written by vivac' "$boot"; then backup "$boot"; fi
