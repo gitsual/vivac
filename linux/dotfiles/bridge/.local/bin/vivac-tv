@@ -1,0 +1,382 @@
+#!/usr/bin/python3
+"""The TV: a Samsung (Tizen) set on the network, as part of vivac.
+
+  status              JSON for the TV panel (vivac-panel tv): only what the TV
+                      said (power on|standby|off, name, model, resolution,
+                      network, volume and mute, the app in front, the apps
+                      installed from a short list of known ids, paired)
+  waybar              one line of JSON for the bar's custom/tv; hidden when
+                      the TV is unreachable and was never paired
+  key NAME...         send remote keys (KEY_VOLUP, or VOLUP) in one session
+  toggle              off when it is on, on otherwise
+  on | off            power: on goes through the remote when the TV is in
+                      standby, and by Wake-on-LAN plus the Android TV box's
+                      HDMI-CEC wake-up (adb) when it cannot be reached
+  volume up|down|mute volume keys
+  app ID              start an app by its id
+  pair                ask the TV for a token (accept it on the TV) and keep it
+
+Everything comes from the standard library. The TV, its MAC, the box and the
+token are settings of the environment (VIVAC_TV_*), so the gates can point
+them at a fake TV. The remote's name is fixed to "vivac": Samsung binds the
+token to the name it was given for.
+"""
+from __future__ import annotations
+
+import base64
+import concurrent.futures
+import html
+import json
+import os
+import re
+import socket
+import ssl
+import struct
+import subprocess
+import sys
+import time
+import urllib.error
+import urllib.request
+from pathlib import Path
+
+ENV = os.environ.get
+HOST = ENV("VIVAC_TV_HOST", "192.168.1.128")
+MAC = ENV("VIVAC_TV_MAC", "CC:20:AC:38:9B:57")
+BOX = ENV("VIVAC_TV_BOX", "192.168.1.104:5555")
+NAME = ENV("VIVAC_TV_NAME", "vivac")
+TOKEN = Path(ENV("VIVAC_TV_TOKEN") or Path(ENV("XDG_CONFIG_HOME") or Path.home() / ".config") / "vivac" / "tv-token")
+HTTP_PORT = int(ENV("VIVAC_TV_HTTP_PORT", "8001"))
+WSS_PORT = int(ENV("VIVAC_TV_WSS_PORT", "8002"))
+UPNP_PORT = int(ENV("VIVAC_TV_UPNP_PORT", "9197"))
+TLS = ENV("VIVAC_TV_TLS", "1") != "0"
+ADB = ENV("VIVAC_TV_ADB", "adb")
+WOL_ADDR = ENV("VIVAC_TV_WOL_ADDR", "255.255.255.255")
+WOL_PORT = int(ENV("VIVAC_TV_WOL_PORT", "9"))
+TIMEOUT = float(ENV("VIVAC_TV_TIMEOUT", "3"))
+# Known app ids; the ones the TV answers for are the installed ones.
+APPS = [a for a in ENV("VIVAC_TV_APPS", "3201907018807,111299001912,3201910019365,3201901017640,3201807016597,3201606009684").split(",") if a]
+KEY = re.compile(r"^KEY_[A-Z0-9_]{1,40}$")
+APP_ID = re.compile(r"^[A-Za-z0-9._-]{1,64}$")
+GLYPH_TV = "\U000F0502"
+GLYPH_MUTE = "\U000F0581"
+
+
+class TvError(Exception):
+    pass
+
+
+# --------------------------------------------------------------------- http
+
+def http(path: str, port: int = HTTP_PORT, method: str = "GET", body: bytes | None = None, headers: dict | None = None):
+    req = urllib.request.Request(f"http://{HOST}:{port}{path}", data=body, method=method, headers=headers or {})
+    with urllib.request.urlopen(req, timeout=TIMEOUT) as r:  # noqa: S310 - fixed http scheme
+        return r.read().decode("utf-8", "replace")
+
+
+def device_info() -> dict | None:
+    try:
+        data = json.loads(http("/api/v2/"))
+        dev = data.get("device") if isinstance(data, dict) else None
+        return dev if isinstance(dev, dict) else None
+    except (OSError, ValueError, urllib.error.URLError):
+        return None
+
+
+def upnp(action: str, tag: str) -> str | None:
+    env = ('<?xml version="1.0"?><s:Envelope xmlns:s="http://schemas.xmlsoap.org/soap/envelope/" '
+           's:encodingStyle="http://schemas.xmlsoap.org/soap/encoding/"><s:Body>'
+           f'<u:{action} xmlns:u="urn:schemas-upnp-org:service:RenderingControl:1"><InstanceID>0</InstanceID>'
+           f'<Channel>Master</Channel></u:{action}></s:Body></s:Envelope>')
+    try:
+        out = http("/upnp/control/RenderingControl1", UPNP_PORT, "POST", env.encode(), {
+            "Content-Type": 'text/xml; charset="utf-8"',
+            "SOAPACTION": f'"urn:schemas-upnp-org:service:RenderingControl:1#{action}"'})
+    except (OSError, urllib.error.URLError):
+        return None
+    m = re.search(rf"<{tag}>(\d+)</{tag}>", out)
+    return m.group(1) if m else None
+
+
+def app_state(app_id: str) -> dict | None:
+    try:
+        d = json.loads(http(f"/api/v2/applications/{app_id}"))
+    except (OSError, ValueError, urllib.error.URLError):
+        return None
+    if not isinstance(d, dict) or "name" not in d or d.get("status") == 404:
+        return None
+    return {"id": str(d.get("id", app_id)), "name": str(d["name"]), "running": bool(d.get("running")),
+            "visible": bool(d.get("visible"))}
+
+
+def read_token() -> str:
+    try:
+        return TOKEN.read_text().strip()
+    except OSError:
+        return ""
+
+
+def status() -> dict:
+    dev = device_info()
+    st = {"host": HOST, "paired": bool(read_token()), "power": "off", "name": None, "model": None,
+          "resolution": None, "network": None, "volume": None, "muted": None, "app": None, "apps": []}
+    if dev is None:
+        return st
+    st["power"] = "on" if str(dev.get("PowerState", "")).lower() == "on" else "standby"
+    st["name"] = html.unescape(str(dev.get("name", ""))) or None
+    st["model"] = dev.get("modelName") or None
+    st["resolution"] = dev.get("resolution") or None
+    st["network"] = dev.get("networkType") or None
+    if st["power"] == "standby":
+        return st
+    with concurrent.futures.ThreadPoolExecutor(max_workers=8) as pool:
+        vol = pool.submit(upnp, "GetVolume", "CurrentVolume")
+        mute = pool.submit(upnp, "GetMute", "CurrentMute")
+        apps = list(pool.map(app_state, APPS))
+        v, m = vol.result(), mute.result()
+    st["volume"] = int(v) if v is not None else None
+    st["muted"] = (m == "1") if m is not None else None
+    st["apps"] = [{"id": a["id"], "name": a["name"]} for a in apps if a]
+    front = next((a for a in apps if a and a["visible"]), None)
+    st["app"] = {"id": front["id"], "name": front["name"]} if front else None
+    return st
+
+
+# ---------------------------------------------------------------- websocket
+
+def _frame(payload: bytes, opcode: int) -> bytes:
+    mask = os.urandom(4)
+    n = len(payload)
+    head = bytes([0x80 | opcode])
+    head += bytes([0x80 | n]) if n < 126 else bytes([0x80 | 126]) + struct.pack(">H", n)
+    return head + mask + bytes(b ^ mask[i % 4] for i, b in enumerate(payload))
+
+
+def _read_exact(sock, n: int) -> bytes:
+    buf = b""
+    while len(buf) < n:
+        chunk = sock.recv(n - len(buf))
+        if not chunk:
+            raise TvError("the TV closed the connection")
+        buf += chunk
+    return buf
+
+
+def _read_message(sock) -> str:
+    """The next text message from the TV (pings are skipped)."""
+    while True:
+        b1, b2 = _read_exact(sock, 2)
+        n = b2 & 0x7F
+        if n == 126:
+            n = struct.unpack(">H", _read_exact(sock, 2))[0]
+        elif n == 127:
+            n = struct.unpack(">Q", _read_exact(sock, 8))[0]
+        data = _read_exact(sock, n)
+        if b1 & 0x0F == 8:
+            raise TvError("the TV closed the connection")
+        if b1 & 0x0F == 1:
+            return data.decode("utf-8", "replace")
+
+
+def remote_session(frames: list[dict], token: str, wait_token: bool = False, timeout: float = TIMEOUT) -> str:
+    """Open the remote channel as NAME, send FRAMES, return the token the TV
+    gave (when asked to wait for it)."""
+    name = base64.b64encode(NAME.encode()).decode()
+    path = f"/api/v2/channels/samsung.remote.control?name={name}" + (f"&token={token}" if token else "")
+    raw = socket.create_connection((HOST, WSS_PORT if TLS else HTTP_PORT), timeout=TIMEOUT)
+    try:
+        if TLS:
+            ctx = ssl.create_default_context()
+            ctx.check_hostname = False
+            ctx.verify_mode = ssl.CERT_NONE
+            sock = ctx.wrap_socket(raw, server_hostname=HOST)
+        else:
+            sock = raw
+        key = base64.b64encode(os.urandom(16)).decode()
+        sock.sendall((f"GET {path} HTTP/1.1\r\nHost: {HOST}:{WSS_PORT}\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n"
+                      f"Sec-WebSocket-Key: {key}\r\nSec-WebSocket-Version: 13\r\n\r\n").encode())
+        head = b""
+        while b"\r\n\r\n" not in head:
+            head += _read_exact(sock, 1)
+        if b" 101 " not in head.split(b"\r\n")[0]:
+            raise TvError("the TV refused the remote channel")
+        sock.settimeout(timeout)
+        got = ""
+        deadline = time.monotonic() + timeout
+        while True:
+            try:
+                event = json.loads(_read_message(sock))
+            except socket.timeout:
+                raise TvError("the TV did not answer; accept the remote on its screen") from None
+            kind = event.get("event")
+            if kind == "ms.channel.connect":
+                got = str((event.get("data") or {}).get("token") or "")
+                if wait_token and not got:
+                    if time.monotonic() > deadline:
+                        raise TvError("the TV gave no token")
+                    continue
+                break
+            if kind in ("ms.channel.unauthorized", "ms.error"):
+                raise TvError("the TV did not accept the remote (pair again)")
+        for i, f in enumerate(frames):
+            if i:
+                time.sleep(0.15)
+            sock.sendall(_frame(json.dumps(f).encode(), 1))
+        if frames:
+            time.sleep(0.15)
+        try:
+            sock.sendall(_frame(b"", 8))
+        except OSError:
+            pass
+        return got
+    except (OSError, ssl.SSLError) as error:
+        raise TvError(str(error)) from error
+    finally:
+        raw.close()
+
+
+def key_frame(name: str) -> dict:
+    return {"method": "ms.remote.control",
+            "params": {"Cmd": "Click", "DataOfCmd": name, "Option": "false", "TypeOfRemote": "SendRemoteKey"}}
+
+
+def norm_key(name: str) -> str:
+    k = name.upper()
+    k = k if k.startswith("KEY_") else "KEY_" + k
+    if not KEY.match(k):
+        raise TvError(f"not a key name: {name}")
+    return k
+
+
+def send_keys(names: list[str]) -> None:
+    token = read_token()
+    if not token:
+        raise TvError("the TV is not paired: run vivac-tv pair")
+    remote_session([key_frame(norm_key(n)) for n in names], token)
+
+
+# ------------------------------------------------------------------- actions
+
+def wake_by_lan() -> None:
+    mac = bytes.fromhex(MAC.replace(":", "").replace("-", ""))
+    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
+        s.setsockopt(socket.SOL_SOCKET, socket.SO_BROADCAST, 1)
+        s.sendto(b"\xff" * 6 + mac * 16, (WOL_ADDR, WOL_PORT))
+
+
+def wake_by_box() -> bool:
+    try:
+        r = subprocess.run([ADB, "-s", BOX, "shell", "input", "keyevent", "KEYCODE_WAKEUP"], capture_output=True,
+                           timeout=8)
+        return r.returncode == 0
+    except (OSError, subprocess.SubprocessError):
+        return False
+
+
+def power_on() -> str:
+    dev = device_info()
+    if dev is not None and str(dev.get("PowerState", "")).lower() == "on":
+        return "The TV is already on"
+    if dev is not None:
+        try:
+            send_keys(["KEY_POWER"])
+            return "Turning the TV on"
+        except TvError:
+            pass
+    wake_by_lan()
+    if wake_by_box():
+        return "Turning the TV on: Wake-on-LAN and the box's HDMI-CEC"
+    return "Wake-on-LAN sent; the box did not answer"
+
+
+def power_off() -> str:
+    dev = device_info()
+    if dev is None:
+        return "The TV is already off"
+    if str(dev.get("PowerState", "")).lower() != "on":
+        return "The TV is already in standby"
+    send_keys(["KEY_POWER"])
+    return "Turning the TV off"
+
+
+def pair() -> str:
+    token = remote_session([], "", wait_token=True, timeout=float(ENV("VIVAC_TV_PAIR_WAIT", "30")))
+    if not token:
+        raise TvError("the TV gave no token")
+    TOKEN.parent.mkdir(parents=True, exist_ok=True)
+    fd = os.open(TOKEN, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    with os.fdopen(fd, "w") as f:
+        f.write(token)
+    return "Paired"
+
+
+def start_app(app_id: str) -> str:
+    if not APP_ID.match(app_id):
+        raise TvError(f"not an app id: {app_id}")
+    try:
+        http(f"/api/v2/applications/{app_id}", method="POST")
+    except (OSError, urllib.error.URLError) as error:
+        raise TvError(str(error)) from error
+    return f"Starting {app_id}"
+
+
+# ----------------------------------------------------------------------- bar
+
+def waybar_line(st: dict, t=None) -> dict:
+    if t is None:
+        sys.path.insert(0, str(Path(os.path.realpath(__file__)).parents[4] / "lib"))
+        from vivacpanel.kit import T as t  # noqa: N811
+    if st["power"] == "off" and not st["paired"]:
+        return {"text": "", "class": "absent"}
+    if st["power"] == "off":
+        return {"text": GLYPH_TV, "tooltip": t("tv.off"), "class": "off"}
+    name = st["name"] or t("tv.title")
+    if st["power"] == "standby":
+        return {"text": GLYPH_TV, "tooltip": f"{name}\n{t('tv.standby')}", "class": "standby"}
+    tip = [name, t("tv.on")]
+    if st["app"]:
+        tip.append(st["app"]["name"])
+    if st["resolution"]:
+        tip.append(st["resolution"])
+    if st["muted"]:
+        text, cls = f"{GLYPH_TV} {GLYPH_MUTE}", "muted"
+    elif st["volume"] is not None:
+        text, cls = f"{GLYPH_TV} {st['volume']}%", "on"
+        tip.append(f"{t('tv.volume')} {st['volume']}%")
+    else:
+        text, cls = GLYPH_TV, "on"
+    return {"text": text, "tooltip": "\n".join(tip), "class": cls}
+
+
+def run(argv: list[str]) -> int:
+    cmd, rest = (argv[0], argv[1:]) if argv else ("", [])
+    try:
+        if cmd == "status":
+            print(json.dumps(status(), ensure_ascii=False))
+        elif cmd == "waybar":
+            print(json.dumps(waybar_line(status()), ensure_ascii=False))
+        elif cmd == "key" and rest:
+            send_keys(rest)
+        elif cmd == "toggle":
+            dev = device_info()
+            print(power_off() if dev and str(dev.get("PowerState", "")).lower() == "on" else power_on())
+        elif cmd == "on":
+            print(power_on())
+        elif cmd == "off":
+            print(power_off())
+        elif cmd == "volume" and len(rest) == 1 and rest[0] in ("up", "down", "mute"):
+            send_keys([{"up": "KEY_VOLUP", "down": "KEY_VOLDOWN", "mute": "KEY_MUTE"}[rest[0]]])
+        elif cmd == "app" and len(rest) == 1:
+            print(start_app(rest[0]))
+        elif cmd == "pair":
+            print(pair())
+        else:
+            print(__doc__.strip(), file=sys.stderr)
+            return 2
+    except TvError as error:
+        print(f"vivac-tv: {error}", file=sys.stderr)
+        return 1
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(run(sys.argv[1:]))
