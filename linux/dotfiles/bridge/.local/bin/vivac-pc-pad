@@ -63,6 +63,13 @@ snapshot rate limit does not apply), and sent only when changed as a line:
 "n text {"t":[{"a":"0x..","l":["last","lines"]}]}" - only the changed windows, each at most 14 non-empty
 lines of at most 120 characters (the phone wraps them; the last line is the prompt and what is typed), no ANSI, about 2 KiB. Windows without a socket send nothing (the phone
 shows app and title). Nothing while the link is off.
+Agent sessions (the phone's page -3; docs/bridge.md; the rules live in vivac-pc-agents). After n on the PC
+sends "n caps {...}" FIRST, then "n snap", then "n sess {"s":[...]}": every kitty window that runs claude, codex or
+hermes, on every desktop >= 1 (w = "ADDR:KID", a, ws, agent, state needs|turn|working|listen|"", title, last, dir,
+ask), at most 24 and 16 KB, sent only when it changed. Polling runs only while someone is subscribed: 1 s while hot
+(10 s after a change, an s verb or a pin), else 5 s. "n pin W" / "n pin -" makes the PC send "n term {"w","l"}" (the
+screen of that one window, any desktop, at most 40 lines of 160 columns and 8 KiB) until unpinned.
+
 a f|x|m ADDR [N] focuses, closes or moves a window (vivac-pc-windows checks it is
 one of the phone's); no reply, the result arrives as a delta. "i? ADDR" asks for
 a picture: "i ADDR <nbytes>\\n" + a JPEG (at most 2 MiB), or "i ADDR none\\n".
@@ -129,6 +136,10 @@ TEXT_FAST = min(float(os.environ.get("VIVAC_PAD_TEXT_FAST", "0.15")), TEXT_EVERY
 TEXT_HOT = 3.0  # seconds the fast period lasts after a change or a key from the pad
 TEXT_READ_TIMEOUT = 0.8  # one kitty read; a window slower than this is skipped until it answers
 TEXT_LINES, TEXT_COLS, TEXT_BYTES, TEXT_WINDOWS = 14, 120, 2400, 6
+TERM_LINES, TERM_COLS, TERM_BYTES = 40, 160, 8192
+SESS_EVERY = float(os.environ.get("VIVAC_PAD_SESS_EVERY", "5"))  # idle period of the session scan
+SESS_FAST = min(float(os.environ.get("VIVAC_PAD_SESS_FAST", "1")), SESS_EVERY)  # hot period
+SESS_HOT = 10.0  # seconds the fast period lasts after a change, an s verb or a pin
 ANSI_RE = re.compile(r"\x1b\[[0-?]*[ -/]*[@-~]|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)|\x1b[@-Z\\-_]")
 # A write that makes no progress for this long drops the client (a half-open phone).
 SEND_TIMEOUT = float(os.environ.get("VIVAC_PAD_SEND_TIMEOUT", "5"))
@@ -271,6 +282,26 @@ def clamp(n):
     return max(-CLAMP, min(CLAMP, n))
 
 
+def load_agents():
+    """vivac-pc-agents (the classifier and the targeted send), loaded once from beside this file; None when it
+    cannot be: the pad then never advertises sessions and the phone stays in its fallback."""
+    import importlib.machinery
+    import importlib.util
+    try:
+        path = os.path.join(os.path.dirname(os.path.realpath(__file__)), "vivac-pc-agents")
+        loader = importlib.machinery.SourceFileLoader("vivac_pc_agents", path)
+        spec = importlib.util.spec_from_loader("vivac_pc_agents", loader)
+        mod = importlib.util.module_from_spec(spec)
+        loader.exec_module(mod)
+        return mod
+    except (OSError, ImportError, SyntaxError) as e:
+        print("vivac-pc-pad: no sessions: %s" % e, file=sys.stderr)
+        return None
+
+
+AGENTS = load_agents()
+CAPS = {"v": 1, "sess": 1, "send": 1, "dirs": 0, "launch": []}
+
 CLIENTS = set()
 CLIENTS_LOCK = threading.Lock()
 
@@ -304,6 +335,9 @@ class Client(threading.Thread):
         self.feed_thread = None
         self.actq = queue.Queue(maxsize=16)  # "a" actions, run in order off the reader thread
         self.act_thread = None
+        self.sess_sent = None  # the n sess text last queued for this client
+        self.pin = None  # (W, Target) the phone pinned, or None
+        self.term_sent = None  # the lines last sent as n term
 
     def send(self, data):
         """Every write after OK. Bounded: no progress for SEND_TIMEOUT drops the client."""
@@ -502,6 +536,8 @@ class Client(threading.Thread):
                 FEED.unsubscribe(self)
             elif rest.startswith("ws "):
                 self.view_ws(rest[3:], line)
+            elif rest.startswith("pin "):
+                self.pin_window(rest[4:], line)
             elif rest == "swap":
                 # The sets trade places; socket2 reports it and the feed sends the new set's snapshot.
                 if not link_is_off():
@@ -648,6 +684,21 @@ class Client(threading.Thread):
             return
         run_phone_screen(rest)
 
+    def pin_window(self, w, line):
+        """n pin W | n pin -: the window whose screen is sent as n term (any desktop; it need not run an agent)."""
+        if not self.feed_on or AGENTS is None or link_is_off():
+            return
+        if w == "-":
+            self.pin, self.term_sent = None, None
+            return
+        target = AGENTS.resolve(w, hypr_json("clients"), kitty_socket, KITTY, need_agent=False) if AGENTS.W_RE.match(w) else None
+        if target is None:
+            self.warn("n", line)
+            return
+        self.pin, self.term_sent = (w, target), None
+        FEED.touch()
+        FEED.wake.set()
+
     def voice(self, rest, rf, line):
         """v NBYTES + WAV. False when the stream cannot be trusted any more."""
         if not rest.isdigit() or not 0 < int(rest) <= VOICE_CAP:
@@ -745,13 +796,13 @@ def hypr_socket2():
     return found[-1] if found else ""
 
 
-def clean_text(raw):
+def clean_text(raw, max_lines=None, max_cols=None, max_bytes=None):
     """Pure. The last TEXT_LINES non-empty lines of a terminal's text (the prompt and what is typed are the last), no ANSI,
     no trailing spaces, each cut to TEXT_COLS (the phone wraps them), under TEXT_BYTES."""
     lines = [ANSI_RE.sub("", l).replace("\t", " ").rstrip() for l in (raw or "").splitlines()]
-    lines = [l[:TEXT_COLS] for l in lines if l.strip()][-TEXT_LINES:]
+    lines = [l[:max_cols or TEXT_COLS] for l in lines if l.strip()][-(max_lines or TEXT_LINES):]
     lines = ["".join(ch for ch in l if ch.isprintable()) for l in lines]
-    while lines and sum(len(l.encode("utf-8")) + 1 for l in lines) > TEXT_BYTES:
+    while lines and sum(len(l.encode("utf-8")) + 1 for l in lines) > (max_bytes or TEXT_BYTES):
         lines.pop(0)
     return lines
 
@@ -803,16 +854,25 @@ class HyprFeed:
         self.pids = {}  # addr -> pid, refreshed when a wanted window is missing
         self.pids_at = 0.0
         self.pool = None
+        self.scanner = None  # the session scanner, made by the first sess tick
+        self.sess_wake = threading.Event()  # a subscriber, a pin, an event, a stop: scan now
+        self.sess_hot_until = 0.0  # monotonic: the fast session period lasts until then
+        self.sess_key = None  # the n sess text of the last scan
 
     def touch(self):
         """The phone is typing (a t or k line): the text is about to change, so read it at the fast period."""
         if self.subs:
             self.hot_until = time.monotonic() + TEXT_HOT
+            self.sess_hot_until = time.monotonic() + SESS_HOT
             self.wake.set()
+            self.sess_wake.set()
 
     def poke(self):
         """Something changed (an event, the phone's workspace): the text is worth reading soon."""
         self.poked.set()
+        if self.scanner is not None:
+            self.scanner.invalidate()  # a window came or went: `@ ls` again
+        self.sess_wake.set()
 
     def subscribe(self, client):
         with self.lock:
@@ -823,11 +883,17 @@ class HyprFeed:
                 self.stop = threading.Event()
                 threading.Thread(target=self.run, args=(self.stop,), daemon=True).start()
                 threading.Thread(target=self.text_loop, args=(self.stop,), daemon=True).start()
+                if AGENTS is not None:
+                    threading.Thread(target=self.sess_loop, args=(self.stop,), daemon=True).start()
             self.subs.append(client)
             client.feed_clear()
             client.text_sent = {}
+            client.sess_sent, client.pin, client.term_sent = None, None, None
             client.feed = self
             client.feed_on = True
+            if AGENTS is not None:
+                self.write(client, [encode_n("caps", CAPS)])  # before the snapshot: the phone must know first
+                self.sess_wake.set()
             if self.model is not None:
                 self.write(client, [encode_n("snap", self.model)])
 
@@ -837,10 +903,13 @@ class HyprFeed:
                 return
             self.subs.remove(client)
             client.feed_on = False
+            client.pin = None
             if not self.subs:
                 self.stop.set()
                 self.wake.set()
+                self.sess_wake.set()
                 self.model = None
+                self.scanner, self.sess_key = None, None
 
     def unsubscribe_all(self):
         for client in list(self.subs):
@@ -856,6 +925,7 @@ class HyprFeed:
                 if not self.subs:
                     self.stop.set()
                     self.wake.set()
+                    self.sess_wake.set()
                     self.model = None
 
     def run(self, stop):
@@ -916,6 +986,63 @@ class HyprFeed:
                 self.sweep_text(stop)
             except Exception as e:  # the feed of workspaces goes on whatever happens here
                 log("text sweep failed: %s" % e)
+
+    def sess_loop(self, stop):
+        """While anyone is subscribed: scan the agent sessions every SESS_FAST seconds while hot, else SESS_EVERY, and
+        read each pinned window every TEXT_FAST / TEXT_EVERY seconds. Nothing at all once the last one leaves."""
+        next_sess = next_term = 0.0
+        while not stop.is_set():
+            now = time.monotonic()
+            try:
+                if now >= next_term:
+                    self.term_tick()
+                    next_term = time.monotonic() + (TEXT_FAST if time.monotonic() < self.hot_until else TEXT_EVERY)
+                if now >= next_sess or self.sess_wake.is_set():
+                    self.sess_wake.clear()
+                    self.sess_tick()
+                    next_sess = time.monotonic() + (SESS_FAST if time.monotonic() < self.sess_hot_until else SESS_EVERY)
+            except Exception as e:  # the workspaces feed goes on whatever happens here
+                log("session scan failed: %s" % e)
+                next_sess = next_term = time.monotonic() + 1.0
+            self.sess_wake.wait(max(0.02, min(next_sess, next_term) - time.monotonic()))
+
+    def sess_tick(self):
+        if link_is_off() or not self.subs:
+            return
+        clients = hypr_json("clients")
+        if clients is None:
+            return
+        if self.scanner is None:
+            self.scanner = AGENTS.Scanner(KITTY, lambda pid: kitty_socket(pid))
+        records = self.scanner.scan(clients)
+        line = encode_n("sess", {"s": records})
+        with self.lock:
+            if not self.subs or link_is_off():
+                return
+            if line != self.sess_key:
+                self.sess_key = line
+                self.sess_hot_until = time.monotonic() + SESS_HOT
+            for client in list(self.subs):
+                if client.sess_sent != line:
+                    client.sess_sent = line
+                    self.write(client, [line])
+
+    def term_tick(self):
+        with self.lock:
+            pinned = [(c, c.pin) for c in self.subs if c.pin]
+        seen = {}
+        for client, (w, target) in pinned:
+            if w not in seen:
+                raw = AGENTS.read_screen(target)
+                seen[w] = None if raw is None else clean_text(raw, TERM_LINES, TERM_COLS, TERM_BYTES)
+            lines = seen[w]
+            if lines is None:
+                continue
+            with self.lock:
+                if client in self.subs and client.pin and client.pin[0] == w and client.term_sent != lines and not link_is_off():
+                    client.term_sent = lines
+                    self.write(client, [encode_n("term", {"w": w, "l": lines})])
+                    self.hot_until = time.monotonic() + TEXT_HOT
 
     def sweep_text(self, stop):
         """Starts one read per kitty window the subscribers look at (only windows with a socket, only the

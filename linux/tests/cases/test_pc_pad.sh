@@ -65,6 +65,8 @@ cat >"$sandbox/bin/kitty-fake" <<'FAKE'
 #!/usr/bin/env bash
 # kitty @ --to unix:PATH get-text --extent screen: logs the call, prints the window's text
 # from $sandbox/kitty-text/<socket name> (absent: the window does not answer).
+# `@ ls` comes from the session scan (see test_pc_sessions.sh): logged apart, it serves nothing here.
+[[ "$4" == ls ]] && { printf 'kitty-ls %s\n' "$*" >>"$CALLS"; exit 1; }
 printf 'kitty %s\n' "$*" >>"$CALLS"
 sock="${3#unix:}"
 src="$KITTY_TEXT/$(basename "$sock")"
@@ -827,7 +829,7 @@ class Fake:
             time.sleep(0.002)
         fail("%r never reached the phone within %.1f s" % (needle, limit))
 pad.current_model = lambda: {"set": 11, "shown": 11, "focus": "", "ws": [{"id": 11, "windows": [{"a": w["address"], "c": "kitty", "t": w["title"]} for w in WIN]}]}
-feed = pad.HyprFeed(); feed.run = lambda stop: None
+feed = pad.HyprFeed(); feed.run = lambda stop: None; feed.sess_loop = lambda stop: None
 f = Fake(); c = f.mk(); feed.subscribe(c)
 # Subscribing starts the feed writer lazily: the first lines go through it too.
 time.sleep(3.4)  # the first text was a change (hot for 3 s); then it is idle: the slow rate
@@ -921,6 +923,7 @@ def pad():
 s, f = pad()
 f.write(b"n on\n")
 s.settimeout(3)
+if not f.readline().startswith(b"n caps "): fail("no caps before the snapshot")
 if not f.readline().startswith(b"n snap "): fail("no snapshot before the link went off")
 subprocess.run([tool, "link", "off"], check=True, stdout=subprocess.DEVNULL)
 end, closed = time.time() + 4, False
@@ -972,6 +975,7 @@ pad.SEND_TIMEOUT = 1.0
 pad.current_model = lambda: {"set": 11, "shown": 11, "focus": "", "ws": []}
 feed = pad.HyprFeed()
 feed.run = lambda stop: None
+feed.sess_loop = lambda stop: None
 def mk(tiny):
     a, b = socket.socketpair()
     if tiny:
