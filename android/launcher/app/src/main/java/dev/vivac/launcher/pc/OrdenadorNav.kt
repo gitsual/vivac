@@ -1,0 +1,38 @@
+package dev.vivac.launcher.pc
+
+/** The screens pushed above the -3 page. [Home] is the page itself (the session list). */
+sealed interface OrdenadorScreen {
+    data object Home : OrdenadorScreen
+    data class Session(val w: String) : OrdenadorScreen
+    data object New : OrdenadorScreen
+    data class Hermes(val w: String) : OrdenadorScreen
+}
+
+/**
+ * Where the -3 page is: a pure stack, held by the launcher so Back can pop it before it leaves the page. Moving between
+ * sessions (swiping the terminal) replaces the screen, so one Back always returns to the list.
+ */
+data class OrdenadorNav(val stack: List<OrdenadorScreen> = listOf(OrdenadorScreen.Home)) {
+    val top: OrdenadorScreen get() = stack.last()
+    val isHome: Boolean get() = stack.size == 1
+
+    /** The window the computer should send text for: the open session's, none elsewhere. */
+    val pinned: String? get() = when (val t = top) {
+        is OrdenadorScreen.Session -> t.w
+        is OrdenadorScreen.Hermes -> t.w
+        else -> null
+    }
+
+    /** Opens window [w]; a Hermes session has its own screen. From another session it replaces it. */
+    fun session(w: String, agent: String): OrdenadorNav {
+        val screen = if (agent == "hermes") OrdenadorScreen.Hermes(w) else OrdenadorScreen.Session(w)
+        return OrdenadorNav(stack.takeWhile { it === OrdenadorScreen.Home } + screen)
+    }
+
+    /** The new-session screen, from the list only. */
+    fun newSession(): OrdenadorNav = if (isHome) OrdenadorNav(stack + OrdenadorScreen.New) else this
+
+    fun back(): OrdenadorNav = if (isHome) this else OrdenadorNav(stack.dropLast(1))
+
+    fun reset(): OrdenadorNav = OrdenadorNav()
+}
