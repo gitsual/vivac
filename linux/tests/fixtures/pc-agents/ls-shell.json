@@ -1,0 +1,102 @@
+[
+ {
+  "id": 1,
+  "is_focused": false,
+  "tabs": [
+   {
+    "id": 1,
+    "title": "tab",
+    "windows": [
+     {
+      "id": 1,
+      "title": "\u2733 Claude Code",
+      "pid": 4001,
+      "cwd": "/work/user/proj",
+      "cmdline": [
+       "/bin/bash",
+       "--posix"
+      ],
+      "foreground_processes": [
+       {
+        "pid": 5001,
+        "cwd": "/work/user/proj",
+        "cmdline": [
+         "/bin/bash",
+         "--posix"
+        ]
+       }
+      ]
+     },
+     {
+      "id": 2,
+      "title": "claude",
+      "pid": 4002,
+      "cwd": "/work/user/proj",
+      "cmdline": [
+       "/bin/bash"
+      ],
+      "foreground_processes": [
+       {
+        "pid": 5002,
+        "cwd": "/work/user/proj",
+        "cmdline": [
+         "vim",
+         "claude-notes.md"
+        ]
+       }
+      ]
+     },
+     {
+      "id": 3,
+      "title": "empty",
+      "pid": 4003,
+      "cwd": "/work/user/proj",
+      "cmdline": [
+       "/bin/bash"
+      ],
+      "foreground_processes": []
+     },
+     {
+      "id": 4,
+      "title": "node tool",
+      "pid": 4004,
+      "cwd": "/work/user/proj",
+      "cmdline": [
+       "/bin/bash"
+      ],
+      "foreground_processes": [
+       {
+        "pid": 5004,
+        "cwd": "/work/user/proj",
+        "cmdline": [
+         "node",
+         "/work/user/proj/server.js"
+        ]
+       }
+      ]
+     },
+     {
+      "id": 5,
+      "title": "python tool",
+      "pid": 4005,
+      "cwd": "/work/user/proj",
+      "cmdline": [
+       "/bin/bash"
+      ],
+      "foreground_processes": [
+       {
+        "pid": 5005,
+        "cwd": "/work/user/proj",
+        "cmdline": [
+         "python3",
+         "-u",
+         "/work/user/proj/run.py"
+        ]
+       }
+      ]
+     }
+    ]
+   }
+  ]
+ }
+]

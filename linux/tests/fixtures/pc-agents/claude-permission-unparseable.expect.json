@@ -1,0 +1,7 @@
+{
+ "origin": "synthetic",
+ "agent": "claude",
+ "state": "needs",
+ "last": "Do you want to allow Claude to fetch this content?",
+ "ask": null
+}

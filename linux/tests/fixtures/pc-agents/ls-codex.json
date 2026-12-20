@@ -1,0 +1,70 @@
+[
+ {
+  "id": 1,
+  "is_focused": false,
+  "tabs": [
+   {
+    "id": 1,
+    "title": "tab",
+    "windows": [
+     {
+      "id": 1,
+      "title": "Wrapper",
+      "pid": 4001,
+      "cwd": "/work/user/proj",
+      "cmdline": [
+       "/bin/bash"
+      ],
+      "foreground_processes": [
+       {
+        "pid": 5001,
+        "cwd": "/work/user/proj",
+        "cmdline": [
+         "node",
+         "/work/user/.local/node/lib/node_modules/@openai/codex/bin/codex.js"
+        ]
+       }
+      ]
+     },
+     {
+      "id": 2,
+      "title": "Native",
+      "pid": 4002,
+      "cwd": "/work/user/proj",
+      "cmdline": [
+       "/bin/bash"
+      ],
+      "foreground_processes": [
+       {
+        "pid": 5002,
+        "cwd": "/work/user/proj",
+        "cmdline": [
+         "/work/user/.local/node/lib/node_modules/@openai/codex/vendor/x86_64-unknown-linux-musl/codex/codex-x86_64-unknown-linux-musl",
+         "--search"
+        ]
+       }
+      ]
+     },
+     {
+      "id": 3,
+      "title": "Bare",
+      "pid": 4003,
+      "cwd": "/work/user/proj",
+      "cmdline": [
+       "/bin/bash"
+      ],
+      "foreground_processes": [
+       {
+        "pid": 5003,
+        "cwd": "/work/user/proj",
+        "cmdline": [
+         "codex"
+        ]
+       }
+      ]
+     }
+    ]
+   }
+  ]
+ }
+]

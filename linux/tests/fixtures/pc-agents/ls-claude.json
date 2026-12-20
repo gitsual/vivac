@@ -1,0 +1,70 @@
+[
+ {
+  "id": 1,
+  "is_focused": false,
+  "tabs": [
+   {
+    "id": 1,
+    "title": "tab",
+    "windows": [
+     {
+      "id": 1,
+      "title": "Release notes",
+      "pid": 4001,
+      "cwd": "/work/user/proj",
+      "cmdline": [
+       "/bin/bash",
+       "--posix"
+      ],
+      "foreground_processes": [
+       {
+        "pid": 5001,
+        "cwd": "/work/user/proj",
+        "cmdline": [
+         "claude",
+         "--permission-mode",
+         "bypassPermissions"
+        ]
+       },
+       {
+        "pid": 5001,
+        "cwd": "/work/user/proj",
+        "cmdline": [
+         "/usr/bin/python3",
+         "/work/user/.claude/mcp/helper.py"
+        ]
+       },
+       {
+        "pid": 5001,
+        "cwd": "/work/user/proj",
+        "cmdline": [
+         "node",
+         "/work/user/.claude/plugins/cache/plugin/scripts/server.cjs"
+        ]
+       }
+      ]
+     },
+     {
+      "id": 2,
+      "title": "Another title with no marker",
+      "pid": 4002,
+      "cwd": "/work/user/proj",
+      "cmdline": [
+       "/bin/bash",
+       "--posix"
+      ],
+      "foreground_processes": [
+       {
+        "pid": 5002,
+        "cwd": "/work/user/proj",
+        "cmdline": [
+         "claude"
+        ]
+       }
+      ]
+     }
+    ]
+   }
+  ]
+ }
+]

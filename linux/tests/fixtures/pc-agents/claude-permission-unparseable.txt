@@ -1,0 +1,12 @@
+● Waiting for your answer.
+
+╭──────────────────────────────────────────────────────────╮
+│ Fetch                                                    │
+│                                                          │
+│   https://example.test/page                              │
+│                                                          │
+│ Do you want to allow Claude to fetch this content?       │
+│ ❯ Allow                                                  │
+│   Deny                                                   │
+╰──────────────────────────────────────────────────────────╯
+  Esc to cancel

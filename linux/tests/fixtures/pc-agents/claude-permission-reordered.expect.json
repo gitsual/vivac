@@ -1,0 +1,24 @@
+{
+ "origin": "synthetic",
+ "agent": "claude",
+ "state": "needs",
+ "last": "Do you want to proceed?",
+ "ask": {
+  "q": "Do you want to proceed?",
+  "cmd": "git push Push the branch",
+  "opts": [
+   {
+    "k": "3",
+    "label": "No, and tell Claude what to do differently (esc)"
+   },
+   {
+    "k": "1",
+    "label": "Yes"
+   },
+   {
+    "k": "2",
+    "label": "Yes, and don't ask again for git commands"
+   }
+  ]
+ }
+}

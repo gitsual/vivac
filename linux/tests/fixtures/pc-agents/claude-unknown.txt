@@ -1,0 +1,6 @@
+user@host:~/proj$ ls
+README.md  src  tests
+user@host:~/proj$ git status
+On branch main
+nothing to commit, working tree clean
+user@host:~/proj$

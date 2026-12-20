@@ -1,0 +1,24 @@
+{
+ "origin": "synthetic",
+ "agent": "claude",
+ "state": "needs",
+ "last": "Do you want to make this edit to settings.py?",
+ "ask": {
+  "q": "Do you want to make this edit to settings.py?",
+  "cmd": "src/settings.py - timeout = 5 + timeout = 10",
+  "opts": [
+   {
+    "k": "1",
+    "label": "Yes"
+   },
+   {
+    "k": "2",
+    "label": "Yes, allow all edits during this session (shift+tab)"
+   },
+   {
+    "k": "3",
+    "label": "No, and tell Claude what to do differently (esc)"
+   }
+  ]
+ }
+}

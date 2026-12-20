@@ -1,0 +1,33 @@
+[
+ {
+  "id": 1,
+  "is_focused": false,
+  "tabs": [
+   {
+    "id": 1,
+    "title": "tab",
+    "windows": [
+     {
+      "id": 1,
+      "title": "Hermes",
+      "pid": 4001,
+      "cwd": "/work/user/proj",
+      "cmdline": [
+       "/bin/bash"
+      ],
+      "foreground_processes": [
+       {
+        "pid": 5001,
+        "cwd": "/work/user/proj",
+        "cmdline": [
+         "/work/user/.local/share/hermes/hermes-agent/venv/bin/python3",
+         "/work/user/.local/bin/hermes"
+        ]
+       }
+      ]
+     }
+    ]
+   }
+  ]
+ }
+]

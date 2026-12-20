@@ -1,0 +1,15 @@
+● You asked what the prompt looks like. It prints this:
+
+    Do you want to proceed?
+    1. Yes
+    2. No
+
+  That is all it shows. Anything else you want to check?
+
+✻ Worked for 5s · done 11:30
+                                                                         90100 tokens
+────────────────────────────────────────────────────────────
+❯ 
+────────────────────────────────────────────────────────────
+  Opus 5.5 │ proj ████████░░ 80%
+  ⏵⏵ bypass permissions on (shift+tab to cycle)

@@ -1,0 +1,11 @@
+● The settings screen is wired and the tests pass.
+
+  Next I can add the keyboard shortcuts when you are ready.
+
+✻ Worked for 12s · done 10:02
+                                                                         101200 tokens
+────────────────────────────────────────────────────────────
+❯ please also update the readme
+────────────────────────────────────────────────────────────
+  Opus 5.5 │ proj ████████░░ 80%
+  ⏵⏵ bypass permissions on (shift+tab to cycle)

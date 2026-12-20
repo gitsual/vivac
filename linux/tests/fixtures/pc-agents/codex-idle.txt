@@ -1,0 +1,5 @@
+• Done: the timeout is now configurable.
+
+› Summarize recent commits
+
+  ? for shortcuts                                        100% context left

@@ -1,0 +1,24 @@
+{
+ "origin": "synthetic",
+ "agent": "claude",
+ "state": "needs",
+ "last": "Would you like to proceed?",
+ "ask": {
+  "q": "Would you like to proceed?",
+  "cmd": "Here is Claude's plan: 1. Add the timeout setting 2. Cover it with a test",
+  "opts": [
+   {
+    "k": "1",
+    "label": "Yes, and auto-accept edits"
+   },
+   {
+    "k": "2",
+    "label": "Yes, and manually approve edits"
+   },
+   {
+    "k": "3",
+    "label": "No, keep planning"
+   }
+  ]
+ }
+}

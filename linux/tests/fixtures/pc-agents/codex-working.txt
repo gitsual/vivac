@@ -1,0 +1,7 @@
+• Running the tests
+
+• Working (3s • esc to interrupt)
+
+› Summarize recent commits
+
+  ? for shortcuts                                        100% context left
