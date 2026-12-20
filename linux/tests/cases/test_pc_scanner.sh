@@ -10,7 +10,7 @@ set -Eeuo pipefail
 
 repo_root="${REPO_ROOT:-$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../.." && pwd -P)}"
 bin="$repo_root/dotfiles/bridge/.local/bin"
-fixtures="$repo_root/tests/fixtures/pc-agents"
+fixtures="$repo_root/tests/data/pc-agents"
 sandbox="$(mktemp -d "${TMPDIR:-/tmp}/vivac-pc-scanner.XXXXXX")"
 trap 'rm -rf -- "$sandbox"' EXIT
 mkdir -p "$sandbox/bin" "$sandbox/fk" "$sandbox/home"

@@ -3,12 +3,12 @@ set -Eeuo pipefail
 
 # The agent classifier of the phone's sessions page (vivac-pc-agents): which agent runs in a
 # kitty window (from `kitty @ ls`, never the title) and what it is doing (from the screen
-# text), checked against the fixtures in tests/fixtures/pc-agents. Pure: no kitty, no
+# text), checked against the fixtures in tests/data/pc-agents. Pure: no kitty, no
 # Hyprland, no network, no graphical session.
 
 repo_root="${REPO_ROOT:-$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../.." && pwd -P)}"
 tool="$repo_root/dotfiles/bridge/.local/bin/vivac-pc-agents"
-fixtures="$repo_root/tests/fixtures/pc-agents"
+fixtures="$repo_root/tests/data/pc-agents"
 [[ -f "$tool" ]] || {
 	printf 'vivac-pc-agents is missing: %s\n' "$tool" >&2
 	exit 1

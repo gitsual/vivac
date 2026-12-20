@@ -12,7 +12,7 @@ set -Eeuo pipefail
 repo_root="${REPO_ROOT:-$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../.." && pwd -P)}"
 bin="$repo_root/dotfiles/bridge/.local/bin"
 tool="$bin/vivac-pc-pad"
-fixtures="$repo_root/tests/fixtures/pc-agents"
+fixtures="$repo_root/tests/data/pc-agents"
 sandbox="$(mktemp -d "${TMPDIR:-/tmp}/vivac-pc-sessions.XXXXXX")"
 server=""
 trap '[[ -n "$server" ]] && kill "$server" 2>/dev/null || true; rm -rf -- "$sandbox"' EXIT
@@ -20,7 +20,7 @@ fail() {
 	printf '%s\n' "$1" >&2
 	exit 1
 }
-mkdir -p "$sandbox/bin" "$sandbox/run" "$sandbox/hypr" "$sandbox/fk" "$sandbox/home/proj"
+mkdir -p "$sandbox/bin" "$sandbox/run" "$sandbox/hypr" "$sandbox/fk" "$sandbox/userhome/proj"
 cat >"$sandbox/bin/adb" <<'FAKE'
 #!/usr/bin/env bash
 [[ "$*" == devices ]] && printf 'List of devices attached\n'
@@ -67,10 +67,10 @@ printf '  hola   desde la voz\n'
 FAKE
 printf '#!/usr/bin/env bash\n' | tee "$sandbox/bin/claude" "$sandbox/bin/codex" >/dev/null
 chmod +x "$sandbox/bin"/*
-mkdir -p "$sandbox/home/other" "$sandbox/home/extra" "$sandbox/home/zzz" "$sandbox/home/.config/vivac"
-ln -s /usr "$sandbox/home/escape"
+mkdir -p "$sandbox/userhome/other" "$sandbox/userhome/extra" "$sandbox/userhome/zzz" "$sandbox/userhome/.config/vivac"
+ln -s /usr "$sandbox/userhome/escape"
 port="$(python3 -c 'import socket; s=socket.socket(); s.bind(("127.0.0.1",0)); print(s.getsockname()[1])')"
-export HYPR_STATE="$sandbox/hypr" FK="$sandbox/fk" CALLS="$sandbox/calls" HOME="$sandbox/home"
+export HYPR_STATE="$sandbox/hypr" FK="$sandbox/fk" CALLS="$sandbox/calls" HOME="$sandbox/userhome"
 export HYPRCTL="$sandbox/bin/hyprctl-fake" VIVAC_KITTY="$sandbox/bin/kitty-fake" ADB="$sandbox/bin/adb"
 export XDG_RUNTIME_DIR="$sandbox/run" XDG_STATE_HOME="$sandbox/state" HYPRLAND_INSTANCE_SIGNATURE=fakesig
 export VIVAC_PAD_PORT="$port" VIVAC_PAD_BIND=127.0.0.1 VIVAC_PAD_SINK="$sandbox/sink" VIVAC_PAD_WATCH=30
@@ -89,7 +89,7 @@ server_log="$sandbox/serve.log"
 python3 -I - "$port" "$tok" "$sandbox" "$fixtures" "$bin" "$tool" <<'PY' || { cat "$server_log" >&2; fail "sessions scenario failed (see above)"; }
 import base64, glob, importlib.machinery, importlib.util, json, os, re, socket, subprocess, sys, time
 port, token, sb, fx, bindir, tool = int(sys.argv[1]), sys.argv[2], sys.argv[3], sys.argv[4], sys.argv[5], sys.argv[6]
-home = sb + "/home"
+home = sb + "/userhome"
 def fail(m):
     print("FAIL: " + m); print("last calls: %r" % open(sb + "/calls").read().splitlines()[-6:]); sys.exit(1)
 def fixture(name): return open("%s/%s.txt" % (fx, name), encoding="utf-8").read()
