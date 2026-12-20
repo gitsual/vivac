@@ -35,7 +35,7 @@ data class Workspaces(
 
     /** The kitty windows of the phone's set as plain sessions: no agent and no state, whatever their titles say. */
     private fun fallbackSessions(): List<PcSession> = ws.flatMap { w ->
-        w.windows.filter { it.cls.lowercase().contains("kitty") }.map { PcSession(it.addr, it.addr, 0, w.id, "none", "", it.title, "", "", null) }
+        w.windows.filter { it.cls.lowercase().contains("kitty") }.map { PcSession(it.addr, it.addr, 0, w.id, "none", "", it.title.ifEmpty { it.cls }, "", "", null) }
     }
 
     /** The sessions the page lists: the computer's own with `caps.sess`, else the kitty windows. */

@@ -129,35 +129,6 @@ fun ScreenToggle(on: Boolean, onChange: (Boolean) -> Unit, modifier: Modifier = 
 @Composable
 fun LinkToggle(on: Boolean, onChange: (Boolean) -> Unit, modifier: Modifier = Modifier) = PcToggle("Conexión con el ordenador", on, onChange, modifier)
 
-/**
- * A compact switch for the thin bar of the computer's screen: a short [label] shown, the full [description] spoken, a
- * small switch in VIVAC's colours (not Material's). The whole cell is the toggle, 40 dp tall like the bar.
- */
-@Composable
-fun BarToggle(label: String, description: String, on: Boolean, onChange: (Boolean) -> Unit, modifier: Modifier = Modifier, enabled: Boolean = true) {
-    Row(
-        modifier
-            .height(40.dp)
-            .alpha(if (enabled) 1f else 0.4f)
-            .toggleable(on, enabled = enabled, role = Role.Switch, onValueChange = onChange)
-            .semantics { contentDescription = description }
-            .padding(horizontal = 8.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.SpaceBetween,
-    ) {
-        Text(label, style = Type.label, maxLines = 1)
-        Box(
-            Modifier.size(36.dp, 22.dp)
-                .background(if (on) Ink.primary else Ink.field, RoundedCornerShape(11.dp))
-                .border(1.5.dp, if (on) Ink.primary else Ink.borderControl, RoundedCornerShape(11.dp))
-                .padding(horizontal = 3.dp),
-            contentAlignment = if (on) Alignment.CenterEnd else Alignment.CenterStart,
-        ) {
-            Box(Modifier.size(if (on) 16.dp else 10.dp).background(if (on) Ink.onPrimary else Ink.borderControl, CircleShape))
-        }
-    }
-}
-
 /** A big switch row for the computer's pages; the whole row is the toggle. */
 @Composable
 fun PcToggle(label: String, on: Boolean, onChange: (Boolean) -> Unit, modifier: Modifier = Modifier) {

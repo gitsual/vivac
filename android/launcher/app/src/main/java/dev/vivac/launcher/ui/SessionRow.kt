@@ -17,7 +17,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.PathEffect
+import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
@@ -58,13 +60,8 @@ fun SessionRow(
     }
     val needs = state == AgentState.NEEDS && !offline
     val borderColor = if (offline) Ink.borderControl else state?.border ?: Brand.noche800
-    val frame = if (mirror) Modifier.drawBehind {
-        drawRoundRect(
-            Ink.borderControl,
-            cornerRadius = CornerRadius(24.dp.toPx()),
-            style = Stroke(1.dp.toPx(), pathEffect = PathEffect.dashPathEffect(floatArrayOf(10f, 8f))),
-        )
-    } else Modifier.border(1.dp, borderColor, RowShape)
+    val frame = if (mirror) Modifier.drawBehind { dashedFrame(Ink.borderControl) }
+    else Modifier.border(1.dp, borderColor, RowShape)
     Row(
         modifier
             .testTag("session-row")
@@ -97,4 +94,9 @@ fun SessionRow(
             }
         }
     }
+}
+
+/** The mirror row's border: a rounded rectangle of dashes, 1 dp wide. */
+internal fun DrawScope.dashedFrame(color: Color) {
+    drawRoundRect(color, cornerRadius = CornerRadius(24.dp.toPx()), style = Stroke(1.dp.toPx(), pathEffect = PathEffect.dashPathEffect(floatArrayOf(10f, 8f))))
 }

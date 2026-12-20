@@ -25,7 +25,7 @@ import dev.vivac.launcher.theme.LineIcon
 import dev.vivac.launcher.theme.Type
 
 /** An icon-only button of a page header: [description] is what a screen reader says. */
-data class HeaderAction(val glyph: String, val description: String, val onClick: () -> Unit)
+data class HeaderAction(val glyph: String, val description: String, val enabled: Boolean = true, val onClick: () -> Unit)
 
 /** The head of a page: the title in Unbounded 24/32, the cota under it in mono 12, and an optional 48 dp [action]. */
 @Composable
@@ -41,7 +41,7 @@ fun PageHeader(title: String, cota: String, action: HeaderAction? = null) {
                     .size(48.dp)
                     .clip(RoundedCornerShape(16.dp))
                     .border(1.dp, Ink.borderControl, RoundedCornerShape(16.dp))
-                    .clickable(role = Role.Button, onClick = action.onClick)
+                    .clickable(enabled = action.enabled, role = Role.Button, onClick = action.onClick)
                     .semantics { contentDescription = action.description },
                 contentAlignment = Alignment.Center,
             ) { LineIcon(action.glyph, Ink.text, 20.dp) }

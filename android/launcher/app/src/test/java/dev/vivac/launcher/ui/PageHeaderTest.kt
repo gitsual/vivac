@@ -24,7 +24,7 @@ class PageHeaderTest {
     @Test
     fun `S7 the action is at least 48 dp, described, and does its thing`() {
         var taps = 0
-        compose.setContent { PageHeader("Ordenador", "escritorios 11–20", HeaderAction(Glyph.SWAP, "Ver 1–10") { taps++ }) }
+        compose.setContent { PageHeader("Ordenador", "escritorios 11–20", HeaderAction(Glyph.SWAP, "Ver 1–10", onClick = { taps++ })) }
         compose.onNodeWithText("Ordenador").assertIsDisplayed()
         compose.onNodeWithText("escritorios 11–20").assertIsDisplayed()
         compose.onNodeWithContentDescription("Ver 1–10").assertHeightIsAtLeast(48.dp).assertWidthIsAtLeast(48.dp).performClick()

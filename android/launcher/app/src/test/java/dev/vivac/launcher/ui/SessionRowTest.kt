@@ -13,7 +13,16 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.unit.dp
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Canvas
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.drawscope.CanvasDrawScope
+import androidx.compose.ui.graphics.drawscope.draw
+import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.LayoutDirection
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -63,5 +72,14 @@ class SessionRowTest {
         compose.setContent { SessionRow("claude", "movil", AgentState.TURN, "", { clicks++ }, mirror = true) }
         compose.onNodeWithText("espejo").assertIsDisplayed()
         compose.onNodeWithTag("session-row").assertHeightIsAtLeast(72.dp)
+    }
+
+    @Test
+    fun `the dashed frame paints dashes and leaves gaps`() {
+        val bitmap = ImageBitmap(120, 90)
+        CanvasDrawScope().draw(Density(1f), LayoutDirection.Ltr, Canvas(bitmap), Size(120f, 90f)) { dashedFrame(Color.White) }
+        val px = IntArray(120 * 90).also { bitmap.readPixels(it) }
+        assertTrue("some pixels are painted", px.any { it != 0 })
+        assertTrue("the middle stays empty", px[45 * 120 + 60] == 0)
     }
 }

@@ -21,6 +21,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import dev.vivac.launcher.theme.Brand
 import dev.vivac.launcher.theme.Ink
@@ -28,7 +30,15 @@ import dev.vivac.launcher.theme.LineIcon
 import dev.vivac.launcher.theme.Type
 
 /** One switch of a [LinkBar]: its visible [label], whether it is [on], and what to do with the new value. */
-data class LinkSwitch(val glyph: String, val label: String, val on: Boolean, val onChange: (Boolean) -> Unit)
+data class LinkSwitch(
+    val glyph: String,
+    val label: String,
+    val on: Boolean,
+    val enabled: Boolean = true,
+    /** What a screen reader says instead of the label, when the label alone is not enough. */
+    val description: String? = null,
+    val onChange: (Boolean) -> Unit,
+)
 
 /** The thin bar of a page that reaches another device: the route it goes by (in the measure colour), then its switches. */
 @Composable
@@ -53,7 +63,8 @@ fun LinkBar(routeGlyph: String, route: String, switches: List<LinkSwitch>) {
                     .testTag("link-switch-${s.label}")
                     .height(44.dp)
                     .clip(RoundedCornerShape(12.dp))
-                    .toggleable(value = s.on, role = Role.Switch, onValueChange = s.onChange)
+                    .toggleable(value = s.on, enabled = s.enabled, role = Role.Switch, onValueChange = s.onChange)
+                    .semantics { s.description?.let { contentDescription = it } }
                     .padding(horizontal = 8.dp),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalAlignment = Alignment.CenterVertically,

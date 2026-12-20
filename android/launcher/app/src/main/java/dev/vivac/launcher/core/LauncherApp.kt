@@ -103,15 +103,20 @@ fun LauncherApp(
         val nativeInView = started && launcher.page == Launcher.NATIVE_PAGE && launcher.screen == Screen.CAMPAMENTO
         androidx.compose.runtime.LaunchedEffect(nativeSession, nativeInView) { nativeSession.setVisible(nativeInView) }
     }
+    // The screens pushed above page -3 (a session, the new-session form): held here so Back pops them before the page.
+    var ordenador by remember { androidx.compose.runtime.mutableStateOf(dev.vivac.launcher.pc.OrdenadorNav()) }
+    androidx.compose.runtime.LaunchedEffect(launcher.page) { if (launcher.page != Launcher.NATIVE_PAGE) ordenador = ordenador.reset() }
+    if (nativeSession != null) androidx.compose.runtime.LaunchedEffect(nativeSession, ordenador.pinned) { nativeSession.pin(ordenador.pinned) }
     val nativePage: (@Composable (Modifier) -> Unit)? = native ?: if (pc != null && nativeSession != null) ({ m ->
         val model by nativeSession.model.collectAsState()
         dev.vivac.launcher.pc.NativePage(
             model,
+            views = PagerPages(pad = pcOnline != null, shown = 1, native = true).views,
+            showPage = launcher::showPage,
             onSwap = nativeSession::swap,
+            onOpen = { ordenador = ordenador.session(it.w, it.agent) },
             onFocus = { pc.send(dev.vivac.launcher.pc.Pad.focus(it)) },
-            onClose = { pc.send(dev.vivac.launcher.pc.Pad.close(it)) },
-            onMove = { addr, to -> pc.send(dev.vivac.launcher.pc.Pad.move(addr, to)) },
-            onViewing = nativeSession::view,
+            onNewSession = { ordenador = ordenador.newSession() },
             modifier = m,
             route = pcOnline?.route?.label,
             screenOn = screenAsked,
@@ -259,7 +264,20 @@ fun LauncherApp(
     val soft by androidx.compose.animation.core.animateDpAsState(if (launcher.blurSheets && launcher.sheetOpen) 14.dp else 0.dp, label = "soft")
     AnimatedContent(launcher.screen, transitionSpec = { fadeIn() togetherWith fadeOut() }, label = "screen", modifier = Modifier.blur(soft)) { current ->
         when (current) {
-            Screen.CAMPAMENTO -> camp()
+            Screen.CAMPAMENTO -> Box {
+                camp()
+                if (launcher.page == Launcher.NATIVE_PAGE && nativeSession != null) {
+                    val model by nativeSession.model.collectAsState()
+                    dev.vivac.launcher.pc.OrdenadorLayer(ordenador, onBack = { ordenador = ordenador.back() }) { screen ->
+                        val title = when (screen) {
+                            is dev.vivac.launcher.pc.OrdenadorScreen.Session -> model.sessions.firstOrNull { it.w == screen.w }?.title.orEmpty().ifEmpty { "Sesión" }
+                            is dev.vivac.launcher.pc.OrdenadorScreen.Hermes -> "Hermes"
+                            else -> "Nueva sesión"
+                        }
+                        dev.vivac.launcher.pc.PendingScreen(title) { ordenador = ordenador.back() }
+                    }
+                }
+            }
             Screen.AJUSTES -> SettingsScreen(
                 SettingsState(
                     locked = launcher.locked, wallpaper = launcher.showWallpaper, labels = launcher.labels, tintWidgets = launcher.tintWidgets, columns = launcher.columns,
