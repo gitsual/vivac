@@ -72,8 +72,9 @@ screen of that one window, any desktop, at most 40 lines of 160 columns and 8 Ki
 "s k W COMBO [ASKID]" presses one key (esc enter tab shift+tab up down left right backspace 0-9 a-z; never ctrl or
 super) and "s t W TEXT" types one line (4000 bytes, via stdin) into exactly that kitty window, after the PC has
 checked again that W is still a kitty window running an agent; with an ASKID the screen is read again and the key is
-pressed only if it still shows that prompt and the key is one of its options. Refused lines do nothing and never
-close the connection; with the link off all of them are ignored.
+pressed only if it still shows that prompt and the key is one of its options. "s v W N" + N bytes of WAV is
+transcribed here and typed into W; W's state is "listen" meanwhile (60 s at most). Refused lines do nothing and
+never close the connection (the audio bytes are consumed anyway); with the link off all of them are ignored.
 
 a f|x|m ADDR [N] focuses, closes or moves a window (vivac-pc-windows checks it is
 one of the phone's); no reply, the result arrives as a delta. "i? ADDR" asks for
@@ -145,6 +146,9 @@ TERM_LINES, TERM_COLS, TERM_BYTES = 40, 160, 8192
 SESS_EVERY = float(os.environ.get("VIVAC_PAD_SESS_EVERY", "5"))  # idle period of the session scan
 SESS_FAST = min(float(os.environ.get("VIVAC_PAD_SESS_FAST", "1")), SESS_EVERY)  # hot period
 SESS_HOT = 10.0  # seconds the fast period lasts after a change, an s verb or a pin
+LISTEN_MAX = float(os.environ.get("VIVAC_PAD_LISTEN_MAX", "60"))  # a window is "listen" this long at most per dictation
+LISTEN = {}  # W -> monotonic deadline: a dictation for that window is being transcribed
+LISTEN_LOCK = threading.Lock()
 ANSI_RE = re.compile(r"\x1b\[[0-?]*[ -/]*[@-~]|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)|\x1b[@-Z\\-_]")
 # A write that makes no progress for this long drops the client (a half-open phone).
 SEND_TIMEOUT = float(os.environ.get("VIVAC_PAD_SEND_TIMEOUT", "5"))
@@ -475,6 +479,10 @@ class Client(threading.Thread):
                         if not self.voice(text[2:], rf, text):
                             break
                         continue
+                    if text.startswith("s v ") or text == "s v":
+                        if not self.voice_to(text[4:], rf, text):
+                            break
+                        continue
                     self.handle(text)
                 except Exception as e:  # one bad line never drops the pad
                     log("line failed: %s" % e)
@@ -776,6 +784,24 @@ class Client(threading.Thread):
         threading.Thread(target=transcribe_and_type, args=(data,), daemon=True).start()
         return True
 
+    def voice_to(self, rest, rf, line):
+        """s v W N + N bytes of WAV: transcribed here and typed into window W only. The bytes are always consumed (a
+        refused line must not desync the stream); False only when the length cannot be trusted."""
+        f = rest.split(" ")
+        if len(f) != 2 or not f[1].isdigit() or not 0 < int(f[1]) <= VOICE_CAP or not (AGENTS and AGENTS.W_RE.match(f[0])):
+            self.warn("s", line)
+            return False
+        want = int(f[1])
+        data = b""
+        while len(data) < want:
+            chunk = rf.read(want - len(data))
+            if not chunk:
+                return False
+            data += chunk
+        if data[:4] == b"RIFF" and not link_is_off():
+            threading.Thread(target=dictate, args=(f[0], data), daemon=True).start()
+        return True
+
 
 # --- The native workspaces feed ---------------------------------------------------------------------
 
@@ -1074,6 +1100,12 @@ class HyprFeed:
         if self.scanner is None:
             self.scanner = AGENTS.Scanner(KITTY, lambda pid: kitty_socket(pid))
         records = self.scanner.scan(clients)
+        now = time.monotonic()
+        with LISTEN_LOCK:
+            live = {w for w, until in LISTEN.items() if until > now}
+        for rec in records:
+            if rec["w"] in live:
+                rec["state"] = "listen"
         line = encode_n("sess", {"s": records})
         with self.lock:
             if not self.subs or link_is_off():
@@ -1252,21 +1284,48 @@ def run_stt(wav):
                 pass
 
 
-def transcribe_and_type(data):
+def transcribe(data):
+    """The transcript of WAV bytes, one line, or "" when it failed."""
     fd, wav = tempfile.mkstemp(prefix="pad-", suffix=".wav")
     try:
         with os.fdopen(fd, "wb") as f:
             f.write(data)
-        text = " ".join(run_stt(wav).split())
-        if text:
-            type_text(text)
+        return " ".join(run_stt(wav).split())
     except (OSError, subprocess.SubprocessError) as e:
         log("voice failed: %s" % e)
+        return ""
     finally:
         try:
             os.unlink(wav)
         except OSError:
             pass
+
+
+def transcribe_and_type(data):
+    text = transcribe(data)
+    if text:
+        type_text(text)
+
+
+def dictate(w, data):
+    """s v W: W is "listen" (LISTEN_MAX seconds at most) until the text is typed into it. The window is checked
+    again just before the text goes in; if it is no longer an agent's, the text is dropped."""
+    if AGENTS is None or AGENTS.resolve(w, hypr_json("clients"), kitty_socket, KITTY) is None:
+        log("refused s v for %s: not a kitty window running an agent" % w)
+        return
+    with LISTEN_LOCK:
+        LISTEN[w] = time.monotonic() + LISTEN_MAX
+    FEED.touch()
+    try:
+        text = transcribe(data)
+    finally:
+        with LISTEN_LOCK:
+            LISTEN.pop(w, None)
+        FEED.sess_wake.set()
+    target = AGENTS.resolve(w, hypr_json("clients"), kitty_socket, KITTY) if text and not link_is_off() else None
+    if target is not None:
+        AGENTS.send_text(target, text)
+    FEED.touch()
 
 
 LAN_IFACE = re.compile(r"^(wl|en|eth)")

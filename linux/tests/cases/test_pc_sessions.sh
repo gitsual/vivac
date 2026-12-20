@@ -58,12 +58,20 @@ send-key) ;;
 *) exit 2 ;;
 esac
 FAKE
+cat >"$sandbox/bin/stt" <<'FAKE'
+#!/usr/bin/env bash
+# The last argument is the WAV path: log its size, wait as long as $FK/stt-sleep says, print a sentence.
+printf 'stt %s\n' "$(stat -c %s "${*: -1}")" >>"$CALLS"
+sleep "$(cat "$FK/stt-sleep" 2>/dev/null || echo 0.8)"
+printf '  hola   desde la voz\n'
+FAKE
 chmod +x "$sandbox/bin"/*
 port="$(python3 -c 'import socket; s=socket.socket(); s.bind(("127.0.0.1",0)); print(s.getsockname()[1])')"
 export HYPR_STATE="$sandbox/hypr" FK="$sandbox/fk" CALLS="$sandbox/calls" HOME="$sandbox/home"
 export HYPRCTL="$sandbox/bin/hyprctl-fake" VIVAC_KITTY="$sandbox/bin/kitty-fake" ADB="$sandbox/bin/adb"
 export XDG_RUNTIME_DIR="$sandbox/run" XDG_STATE_HOME="$sandbox/state" HYPRLAND_INSTANCE_SIGNATURE=fakesig
 export VIVAC_PAD_PORT="$port" VIVAC_PAD_BIND=127.0.0.1 VIVAC_PAD_SINK="$sandbox/sink" VIVAC_PAD_WATCH=30
+export VIVAC_PAD_STT="$sandbox/bin/stt" VIVAC_PAD_LISTEN_MAX=1.5
 export VIVAC_PAD_SESS_EVERY=0.4 VIVAC_PAD_SESS_FAST=0.15 VIVAC_PAD_TEXT_EVERY=0.3
 screen_port="$(python3 -c 'import socket; s=socket.socket(); s.bind(("127.0.0.1",0)); print(s.getsockname()[1])')"
 export VIVAC_SCREEN_PORT="$screen_port" VIVAC_SCREEN_BIND=127.0.0.1 VIVAC_PHONE_SCREEN=/bin/true
@@ -124,6 +132,7 @@ class Pad:
         while time.time() < end:
             try: d = self.s.recv(65536)
             except socket.timeout: continue
+            except OSError: return  # the pad closed the connection
             if not d: return
             self.buf += d
             while b"\n" in self.buf:
@@ -135,6 +144,14 @@ class Pad:
                 if pred(l): return l
             self.pump(0.1)
         fail("timed out; got %r" % [l[:70] for l in self.lines])
+    def wait_after(self, n0, pred, secs=4):
+        """Like wait, but only among the lines that arrived after the first n0."""
+        end = time.time() + secs
+        while time.time() < end:
+            for l in self.lines[n0:]:
+                if pred(l): return l
+            self.pump(0.1)
+        fail("timed out after line %d; got %r" % (n0, [l[:70] for l in self.lines[n0:]]))
     def kind(self, k): return [l for l in self.lines if l.startswith("n %s " % k)]
 def jn(l): return json.loads(l.split(" ", 2)[2])
 
@@ -233,6 +250,46 @@ sent = [base64.b64decode(l.split(" ", 1)[1]) for l in calls() if l.startswith("s
 if sent != [b"y" * 4000]: fail("long/empty text: %r" % [len(x) for x in sent])
 p.send("p"); p.pump(0.5)
 if "pong" not in p.lines: fail("a refused s line closed the connection")
+
+# 6b. s v W N + WAV: transcribed on the PC and typed into W only; W is "listen" meanwhile (60 s at most)
+wav = b"RIFF" + (36).to_bytes(4, "little") + b"WAVEfmt " + b"\0" * 28
+def voice(w, data=wav, n=None):
+    p.f.write(("s v %s %d\n" % (w, len(data) if n is None else n)).encode() + data)
+open(sb + "/calls", "w").close()
+n0 = len(a.lines)
+voice("0xa1:1"); p.send("p")
+p.pump(0.4)
+if "pong" not in p.lines: fail("the line after the audio did not parse (stream desync): %r" % p.lines)
+live = [x for x in jn(a.wait_after(n0, lambda l: l.startswith("n sess ") and '"state":"listen"' in l))["s"] if x["state"] == "listen"]
+if [x["w"] for x in live] != ["0xa1:1"]: fail("listen on the wrong window: %r" % live)
+time.sleep(1.0)
+sent = [base64.b64decode(l.split(" ", 1)[1]).decode() for l in calls() if l.startswith("stdin ")]
+if sent != ["hola desde la voz"]: fail("dictation delivered as %r" % sent)
+texts = [l for l in calls() if l.startswith("kitty ") and " send-text " in l]
+if len(texts) != 1 or not texts[0].endswith("run/kitty-7001 send-text --match id:1 --stdin"): fail("dictation went elsewhere: %r" % texts)
+if len([l for l in calls() if l.startswith("stt ")]) != 1: fail("stt calls: %r" % [l for l in calls() if l.startswith("stt ")])
+a.wait_after(n0, lambda l: l.startswith("n sess ") and '"state":"listen"' not in l and l == a.kind("sess")[-1], 3)
+# a window that is gone, a bad key, a non-WAV: the bytes are still consumed, nothing is transcribed or typed
+open(sb + "/calls", "w").close()
+pongs = p.lines.count("pong")
+voice("0xdead:9"); voice("0xa4:1"); voice("0xa1:1", b"JUNK" * 20); p.send("p"); p.pump(0.8)
+if p.lines.count("pong") != pongs + 1: fail("a refused s v desynced the stream: %r" % p.lines)
+if [l for l in calls() if l.startswith(("stt ", "stdin "))]: fail("a refused s v was transcribed or typed: %r" % calls())
+# the cap: a slow transcription stops being "listen" after VIVAC_PAD_LISTEN_MAX, the text still arrives
+open(sb + "/fk/stt-sleep", "w").write("3")
+n1 = len(a.lines); voice("0xa3:1")
+a.wait_after(n1, lambda l: l.startswith("n sess ") and '"state":"listen"' in l)
+a.wait_after(n1, lambda l: l.startswith("n sess ") and '"state":"listen"' not in l and l == a.kind("sess")[-1], 3)
+if any(l.startswith("stdin ") for l in calls()): fail("the text arrived before the slow transcription ended")
+time.sleep(2.2)
+if not any(l.startswith("stdin ") for l in calls()): fail("the slow dictation never arrived")
+os.unlink(sb + "/fk/stt-sleep")
+pongs = p.lines.count("pong")
+p.send("s v 0xa1:1 0"); p.send("p"); p.pump(0.5)
+if p.lines.count("pong") != pongs: fail("a bad s v length must end the stream, not be skipped")
+p = Pad(); p.send("s v 0xa1:1 99999999999"); p.send("p"); p.pump(0.5)
+if "pong" in p.lines: fail("an s v over the cap must end the stream")
+p = Pad()
 
 # 7. n off: no more reads; the same for a pad that never said n on
 a.send("n off"); a.pump(0.6); open(sb + "/calls", "w").close()
