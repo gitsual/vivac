@@ -120,6 +120,12 @@ class PcLink(
     /** Sends a voice note (a whole WAV file): its line, then exactly its bytes. The computer does not answer. */
     fun voice(wav: ByteArray) = post(Out(Pad.voice(wav.size), wav))
 
+    /** Sends a voice note to one window (`s v W N` then the bytes); nothing for a bad key or size. Only for a computer that sent `caps.send`. */
+    fun voiceTo(w: String, wav: ByteArray) {
+        val line = Pad.voiceTo(w, wav.size) ?: return
+        post(Out(line, wav))
+    }
+
     private fun post(out: Out) {
         if (live.value is PcState.Online) outbox.trySend(out)
     }

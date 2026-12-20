@@ -60,6 +60,43 @@ object Pad {
     fun close(addr: String) = "a x $addr"
     fun move(addr: String, workspace: Int) = "a m $addr $workspace"
 
+    /** The most a voice note to a window may weigh. */
+    const val VOICE_CAP = 10 * 1024 * 1024
+    private const val MAX_TEXT_BYTES = 4000
+    private val WINDOW = Regex("^0x[0-9a-f]{1,16}:[0-9]{1,9}$")
+    private val COMBO = Regex("^(esc|enter|tab|shift\\+tab|up|down|left|right|backspace|[0-9a-z])$")
+    private val ASK_ID = Regex("^[0-9a-f]{1,16}$")
+    private val LAUNCH = setOf("claude", "codex")
+
+    /** Pins a window (`ADDR:KID`) so its text comes as `n term`; null unpins. Null back for a key that is not one. */
+    fun pin(w: String?): String? = if (w == null) "n pin -" else w.takeIf { WINDOW.matches(it) }?.let { "n pin $it" }
+
+    /** Asks for the folder list; the answer is one `n dirs` line. */
+    fun dirsRequest() = "n dirs"
+
+    /** One key to that window only, never the focused one, with the id of the prompt it answers when it answers one. */
+    fun key(w: String, combo: String, askId: String? = null): String? {
+        if (!WINDOW.matches(w) || !COMBO.matches(combo)) return null
+        if (askId != null && !ASK_ID.matches(askId)) return null
+        return "s k $w $combo" + (askId?.let { " $it" } ?: "")
+    }
+
+    /** Text typed into that window only: one line, control characters gone, at most 4000 bytes; null for nothing. */
+    fun text(w: String, text: String): String? {
+        if (!WINDOW.matches(w)) return null
+        val clean = text.map { if (it == '\n' || it == '\r' || it == '\t') ' ' else it }.filter { it >= ' ' && it != '\u007f' }.joinToString("")
+        if (clean.isEmpty()) return null
+        var out = clean
+        while (out.toByteArray().size > MAX_TEXT_BYTES) out = out.dropLast(1)
+        return "s t $w $out"
+    }
+
+    /** Announces [bytes] bytes of WAV for that window; only valid sizes and keys. */
+    fun voiceTo(w: String, bytes: Int): String? = if (WINDOW.matches(w) && bytes in 1..VOICE_CAP) "s v $w $bytes" else null
+
+    /** Starts an agent in the [index]th folder the computer last listed. */
+    fun launch(agent: String, index: Int): String? = if (agent in LAUNCH && index in 0..11) "s new $agent $index" else null
+
     /** The biggest picture of a window taken from the computer. */
     const val MAX_IMAGE = 2 * 1024 * 1024
 
@@ -67,7 +104,7 @@ object Pad {
     fun imageRequest(addr: String) = "i? $addr"
 
     private val ADDRESS = Regex("0x[0-9a-f]{1,16}")
-    private val NATIVE_KINDS = setOf("snap", "ws", "meta", "text")
+    private val NATIVE_KINDS = setOf("snap", "ws", "meta", "text", "caps", "sess", "term", "dirs")
 
     /** Tells a line from the computer apart. Anything it does not know is [Inbound.Unknown], never an error. */
     fun inbound(line: String): Inbound = when {

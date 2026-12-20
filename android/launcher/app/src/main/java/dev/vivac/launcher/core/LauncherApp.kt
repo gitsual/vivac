@@ -95,7 +95,7 @@ fun LauncherApp(
     // The computer's workspaces: asked for only while their page is in view and the computer answers.
     val started = androidx.lifecycle.compose.LocalLifecycleOwner.current.lifecycle.currentStateFlow.collectAsState().value
         .isAtLeast(androidx.lifecycle.Lifecycle.State.STARTED)
-    val nativeSession = remember(pc) { pc?.let { link -> dev.vivac.launcher.pc.NativeSession { link.send(it) } } }
+    val nativeSession = remember(pc) { pc?.let { link -> dev.vivac.launcher.pc.NativeSession(sendVoice = link::voiceTo, send = link::send) } }
     if (pc != null && nativeSession != null) {
         androidx.compose.runtime.LaunchedEffect(nativeSession) { pc.nativeLines.collect { nativeSession.hear(it) } }
         // Follows each connection, not only online/offline: a fast reconnect must subscribe again.

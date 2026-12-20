@@ -21,7 +21,30 @@ data class Workspaces(
     val ws: List<NativeWorkspace> = emptyList(),
     /** What each terminal window shows, its last lines by address; a window the computer sent none for is not here. */
     val text: Map<String, List<String>> = emptyMap(),
+    /** What the computer says it can do on this connection; null until it says (an old computer never does). */
+    val caps: Caps? = null,
+    /** The agent sessions the computer published, on every desktop. */
+    val sessions: List<PcSession> = emptyList(),
+    /** The text of the pinned window. */
+    val term: Term? = null,
+    /** The folders the computer offered, after being asked; null before. */
+    val dirs: List<Dir>? = null,
 ) {
+    /** Whether the phone runs without the computer's session feed: no `caps`, or caps that do not say `sess`. */
+    val fallback: Boolean get() = caps?.sess != true
+
+    /** The kitty windows of the phone's set as plain sessions: no agent and no state, whatever their titles say. */
+    private fun fallbackSessions(): List<PcSession> = ws.flatMap { w ->
+        w.windows.filter { it.cls.lowercase().contains("kitty") }.map { PcSession(it.addr, it.addr, 0, w.id, "none", "", it.title, "", "", null) }
+    }
+
+    /** The sessions the page lists: the computer's own with `caps.sess`, else the kitty windows. */
+    fun shownSessions(): List<PcSession> = if (fallback) fallbackSessions() else sessions
+
+    /** The windows of the phone's set that are not kitty: listed by name only. */
+    fun otherWindows(): List<NativeWindow> = ws.flatMap { w -> w.windows.filterNot { it.cls.lowercase().contains("kitty") } }
+
+
     fun windows(id: Int): List<NativeWindow> = ws.firstOrNull { it.id == id }?.windows.orEmpty()
 
     /** The workspaces with something in them. */
@@ -34,6 +57,10 @@ data class Workspaces(
             "ws" -> replaced(JSONObject(json)) ?: this
             "meta" -> JSONObject(json).let { copy(shown = it.getInt("shown"), focus = it.optString("focus", "")) }
             "text" -> heard(JSONObject(json))
+            "caps" -> SessionModel.caps(json)?.let { copy(caps = it) } ?: this
+            "sess" -> SessionModel.sessions(json)?.let { copy(sessions = it) } ?: this
+            "term" -> SessionModel.term(json)?.let { copy(term = it) } ?: this
+            "dirs" -> SessionModel.dirs(json)?.let { copy(dirs = it) } ?: this
             else -> this
         }
     } catch (_: JSONException) {
@@ -43,7 +70,7 @@ data class Workspaces(
     private fun snapshot(o: JSONObject): Workspaces? {
         val list = o.optJSONArray("ws") ?: return null
         val spaces = (0 until list.length()).map { workspace(list.optJSONObject(it) ?: return null) ?: return null }
-        return Workspaces(o.getInt("set"), o.optInt("shown", 0), o.optString("focus", ""), spaces).keepingText(text)
+        return copy(set = o.getInt("set"), shown = o.optInt("shown", 0), focus = o.optString("focus", ""), ws = spaces).keepingText(text)
     }
 
     /** The text of the windows that are still here: a closed window's text goes with it. */

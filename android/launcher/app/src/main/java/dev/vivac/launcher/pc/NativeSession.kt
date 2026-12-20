@@ -10,7 +10,11 @@ import kotlinx.coroutines.flow.asStateFlow
  * computer is online, says `n off` the moment it is not, and keeps [model] up to date from what comes back. After a
  * reconnect the subscription is made again, since the computer forgot it with the line.
  */
-class NativeSession(private val send: (String) -> Unit) {
+class NativeSession(
+    /** Sends a voice note for one window: its line and its bytes together (the link's `voiceTo`). */
+    private val sendVoice: (String, ByteArray) -> Unit = { _, _ -> },
+    private val send: (String) -> Unit,
+) {
     private val live = MutableStateFlow(Workspaces())
     val model: StateFlow<Workspaces> = live.asStateFlow()
 
@@ -20,6 +24,9 @@ class NativeSession(private val send: (String) -> Unit) {
     private var epoch = 0
     private var viewing: Int? = null
     private var told: Int? = null
+    private var pinned: String? = null
+    /** The window the computer was last told to pin on this subscription; null when it holds none. */
+    private var toldPin: String? = null
 
     @Synchronized fun setVisible(on: Boolean) { visible = on; settle() }
 
@@ -28,7 +35,8 @@ class NativeSession(private val send: (String) -> Unit) {
      * state never showed an offline moment in between (a fast reconnect), so it is made again.
      */
     @Synchronized fun setOnline(on: Boolean, epoch: Int = this.epoch) {
-        if (epoch != this.epoch) { this.epoch = epoch; subscribed = false }
+        if (epoch != this.epoch) { this.epoch = epoch; subscribed = false; forgetComputer() }
+        if (!on && online) forgetComputer()
         online = on
         settle()
     }
@@ -39,6 +47,12 @@ class NativeSession(private val send: (String) -> Unit) {
 
     /** The desktop the page looks at; the computer is told while subscribed, whose terminals' text it then sends. */
     @Synchronized fun view(workspace: Int) { viewing = workspace; tell() }
+
+    /** What the computer said on a line that is gone (its capabilities, its pinned text, its folders) is no longer true; the sessions stay as the last list. */
+    private fun forgetComputer() {
+        toldPin = null
+        live.value = live.value.copy(caps = null, term = null, dirs = null)
+    }
 
     private fun tell() {
         val at = viewing ?: return
@@ -52,8 +66,48 @@ class NativeSession(private val send: (String) -> Unit) {
         if (want == subscribed) return
         subscribed = want
         told = null
+        toldPin = null
         send(Pad.native(want))
         tell()
+    }
+
+    /** The window the session screen looks at (`ADDR:KID`), null for none. The computer is told once it has said it can pin. */
+    @Synchronized fun pin(w: String?) {
+        if (w != null && !SessionModel.isWindow(w)) return
+        pinned = w
+        tellPin()
+    }
+
+    private fun tellPin() {
+        if (!subscribed || live.value.caps?.sess != true || toldPin == pinned) return
+        val line = Pad.pin(pinned) ?: return
+        toldPin = pinned
+        send(line)
+    }
+
+    private fun can(allowed: (Caps) -> Boolean): Boolean = online && live.value.caps?.let(allowed) == true
+
+    /** Asks for the folder list, if the computer says it keeps one. */
+    @Synchronized fun requestDirs() { if (can { it.dirs }) send(Pad.dirsRequest()) }
+
+    /** One key to one window; with [askId] it answers that very prompt. Nothing unless the computer takes targeted keys. */
+    @Synchronized fun key(w: String, combo: String, askId: String? = null) {
+        if (can { it.send }) Pad.key(w, combo, askId)?.let(send)
+    }
+
+    /** Text typed into one window, on the computer's say-so. */
+    @Synchronized fun text(w: String, text: String) {
+        if (can { it.send }) Pad.text(w, text)?.let(send)
+    }
+
+    /** A voice note for one window: only to a computer that said it takes them (an old one would read the bytes as lines). */
+    @Synchronized fun voice(w: String, wav: ByteArray) {
+        if (can { it.send } && Pad.voiceTo(w, wav.size) != null) sendVoice(w, wav)
+    }
+
+    /** Starts an agent in the [index]th folder of the last list, if the computer offers that agent. */
+    @Synchronized fun launch(agent: String, index: Int) {
+        if (can { agent in it.launch }) Pad.launch(agent, index)?.let(send)
     }
 
     /** Asks the computer to swap its sets; [model] changes only when its snapshot of the other set arrives. */
@@ -63,6 +117,8 @@ class NativeSession(private val send: (String) -> Unit) {
     fun hear(line: String) {
         val at = line.indexOf(' ')
         if (at < 0) return
-        live.value = live.value.after(line.substring(0, at), line.substring(at + 1))
+        val kind = line.substring(0, at)
+        live.value = live.value.after(kind, line.substring(at + 1))
+        if (kind == "caps") tellPin()
     }
 }

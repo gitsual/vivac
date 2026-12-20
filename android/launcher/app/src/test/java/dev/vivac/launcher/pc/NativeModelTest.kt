@@ -88,4 +88,57 @@ class NativeModelTest {
         assertEquals(a, a.after("text", "{"))
         assertEquals(a, a.after("text", """{"t":5}"""))
     }
+
+    @Test
+    fun `caps, sess, term and dirs are stored by after, the rest unchanged`() {
+        var m = Workspaces()
+        m = m.after("caps", """{"v":1,"sess":1,"send":1}""")
+        assertEquals(true, m.caps?.send)
+        m = m.after("sess", """{"s":[{"w":"0xabc:7","a":"0xabc","ws":12,"agent":"claude","state":"turn","title":"t","last":"","dir":""}]}""")
+        assertEquals(1, m.sessions.size)
+        m = m.after("term", """{"w":"0xabc:7","l":["a"]}""")
+        assertEquals(listOf("a"), m.term?.lines)
+        m = m.after("dirs", """{"d":[{"i":0,"label":"~/x"}]}""")
+        assertEquals(listOf(Dir(0, "~/x")), m.dirs)
+    }
+
+    @Test
+    fun `an unknown kind and bad json leave the model as it was`() {
+        val m = Workspaces().after("caps", """{"sess":1}""")
+        assertEquals(m, m.after("future", "{}"))
+        assertEquals(m, m.after("sess", "not json"))
+        assertEquals(m, m.after("caps", "not json"))
+        assertEquals(m, m.after("term", "not json"))
+        assertEquals(m, m.after("dirs", "not json"))
+    }
+
+    @Test
+    fun `without caps a session is a kitty window with no agent and no state, whatever its title says`() {
+        val m = Workspaces().after("snap", """{"set":11,"shown":11,"focus":"","ws":[{"id":12,"windows":[{"a":"0x1","c":"kitty","t":"✳ claude"},{"a":"0x2","c":"firefox","t":"Home"}]}]}""")
+        assertTrue(m.fallback)
+        val s = m.shownSessions().single()
+        assertEquals("none", s.agent)
+        assertEquals("", s.state)
+        assertEquals("0x1", s.w)
+        assertEquals("✳ claude", s.title)
+        assertEquals(12, s.ws)
+    }
+
+    @Test
+    fun `with caps sess the sessions from the computer are the ones shown`() {
+        val m = Workspaces().after("caps", """{"sess":1}""").after("sess", """{"s":[{"w":"0xabc:7","a":"0xabc","ws":3,"agent":"codex","state":"","title":"t","last":"","dir":""}]}""")
+        assertEquals(false, m.fallback)
+        assertEquals("codex", m.shownSessions().single().agent)
+    }
+
+    @Test
+    fun `caps without sess is still fallback`() {
+        assertTrue(Workspaces().after("caps", """{"v":1}""").fallback)
+    }
+
+    @Test
+    fun `other windows are the ones that are not kitty`() {
+        val m = Workspaces().after("snap", """{"set":11,"shown":11,"focus":"","ws":[{"id":12,"windows":[{"a":"0x1","c":"kitty","t":"x"},{"a":"0x2","c":"firefox","t":"Home"}]}]}""")
+        assertEquals(listOf("Home"), m.otherWindows().map { it.title })
+    }
 }

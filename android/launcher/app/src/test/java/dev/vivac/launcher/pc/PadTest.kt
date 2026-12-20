@@ -87,4 +87,59 @@ class PadTest {
         assertEquals("a x 0xa1", Pad.close("0xa1"))
         assertEquals("a m 0xa1 15", Pad.move("0xa1", 15))
     }
+
+    @Test
+    fun `S7 the targeted encoders build one line each from a window key`() {
+        val w = "0xabc:7"
+        assertEquals("n pin 0xabc:7", Pad.pin(w))
+        assertEquals("n pin -", Pad.pin(null))
+        assertEquals("n dirs", Pad.dirsRequest())
+        assertEquals("s k 0xabc:7 esc", Pad.key(w, "esc"))
+        assertEquals("s k 0xabc:7 3 a1b2c3d4", Pad.key(w, "3", "a1b2c3d4"))
+        assertEquals("s k 0xabc:7 shift+tab", Pad.key(w, "shift+tab"))
+        assertEquals("s t 0xabc:7 ls -la", Pad.text(w, "ls -la"))
+        assertEquals("s v 0xabc:7 1234", Pad.voiceTo(w, 1234))
+        assertEquals("s new codex 1", Pad.launch("codex", 1))
+        assertEquals("s new claude 0", Pad.launch("claude", 0))
+    }
+
+    @Test
+    fun `the targeted encoders refuse what could do harm or make no sense`() {
+        val w = "0xabc:7"
+        listOf("bad", "0xABC:7", "0xabc:", "0xabc", "0xabc:7 x", "").forEach {
+            assertNull(it, Pad.pin(it))
+            assertNull(it, Pad.key(it, "esc"))
+            assertNull(it, Pad.text(it, "x"))
+            assertNull(it, Pad.voiceTo(it, 5))
+        }
+        listOf("ctrl+c", "super+q", "alt+tab", "", "ESC", "10", "a b").forEach { assertNull(it, Pad.key(w, it)) }
+        assertNull(Pad.key(w, "1", "not hex!"))
+        assertNull(Pad.key(w, "1", ""))
+        assertNull(Pad.voiceTo(w, 0))
+        assertNull(Pad.voiceTo(w, Pad.VOICE_CAP + 1))
+        assertNull(Pad.text(w, ""))
+        assertNull(Pad.text(w, "\u0001\u0007"))
+        assertNull(Pad.launch("bash", 0))
+        assertNull(Pad.launch("hermes", 0))
+        assertNull(Pad.launch("claude", -1))
+        assertNull(Pad.launch("claude", 12))
+    }
+
+    @Test
+    fun `text is one line of at most 4000 bytes with control characters gone`() {
+        assertEquals("s t 0xabc:7 a b", Pad.text("0xabc:7", "a\nb"))
+        assertEquals("s t 0xabc:7 ab", Pad.text("0xabc:7", "a\u0000\u001bb"))
+        val long = Pad.text("0xabc:7", "ñ".repeat(3000))!!
+        assertEquals(4000, long.removePrefix("s t 0xabc:7 ").toByteArray().size)
+        assertEquals("s t 0xabc:7 ".length + 4000, long.toByteArray().size)
+    }
+
+    @Test
+    fun `the new inbound kinds are native messages`() {
+        assertEquals(Inbound.Native("caps", "{}"), Pad.inbound("n caps {}"))
+        assertEquals(Inbound.Native("sess", "{}"), Pad.inbound("n sess {}"))
+        assertEquals(Inbound.Native("term", "{}"), Pad.inbound("n term {}"))
+        assertEquals(Inbound.Native("dirs", "{}"), Pad.inbound("n dirs {}"))
+        assertEquals(Inbound.Unknown, Pad.inbound("n future {}"))
+    }
 }

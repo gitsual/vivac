@@ -1,0 +1,147 @@
+package dev.vivac.launcher.pc
+
+import androidx.test.ext.junit.runners.AndroidJUnit4
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import org.junit.runner.RunWith
+
+@RunWith(AndroidJUnit4::class)
+class SessionModelTest {
+    private fun entry(w: String = "0xabc:7", ws: Int = 12, agent: String = "claude", state: String = "turn", title: String = "api", ask: String = "") =
+        """{"w":"$w","a":"0xabc","ws":$ws,"agent":"$agent","state":"$state","title":"$title","last":"hi","dir":"~/x"$ask}"""
+
+    private fun sess(vararg e: String) = """{"s":[${e.joinToString(",")}]}"""
+
+    @Test
+    fun `caps are read, unknown keys ignored, and missing ones are off`() {
+        val c = SessionModel.caps("""{"v":1,"sess":1,"send":1,"dirs":1,"launch":["claude","codex"],"future":{"x":1}}""")!!
+        assertEquals(Caps(v = 1, sess = true, send = true, dirs = true, launch = listOf("claude", "codex")), c)
+        assertEquals(Caps(v = 1), SessionModel.caps("""{"v":1}"""))
+        assertEquals(Caps(), SessionModel.caps("{}"))
+        assertNull(SessionModel.caps("not json"))
+    }
+
+    @Test
+    fun `only launchable names survive in caps launch`() {
+        val c = SessionModel.caps("""{"launch":["claude","bash","codex","../x",7]}""")!!
+        assertEquals(listOf("claude", "codex"), c.launch)
+    }
+
+    @Test
+    fun `a session is read with every field and its ask`() {
+        val ask = ""","ask":{"id":"a1b2c3d4","q":"Run it?","cmd":"ls -la","opts":[{"k":"1","label":"Sí"},{"k":"esc","label":"No"}]}"""
+        val s = SessionModel.sessions(sess(entry(state = "needs", ask = ask)))!!.single()
+        assertEquals("0xabc:7", s.w)
+        assertEquals("0xabc", s.addr)
+        assertEquals(7, s.kid)
+        assertEquals(12, s.ws)
+        assertEquals("claude", s.agent)
+        assertEquals("needs", s.state)
+        assertEquals("api", s.title)
+        assertEquals("hi", s.last)
+        assertEquals("~/x", s.dir)
+        assertEquals(Ask("a1b2c3d4", "Run it?", "ls -la", listOf(AskOption("1", "Sí"), AskOption("esc", "No"))), s.ask)
+    }
+
+    @Test
+    fun `unknown agent and state become none and unknown, a bad key drops the entry`() {
+        val got = SessionModel.sessions(sess(entry(agent = "emacs", state = "dancing"), entry(w = "nope"), entry(w = "0xABC:7"), entry(w = "0xabc:"), entry(w = "0xabc:1234567890")))!!
+        assertEquals(1, got.size)
+        assertEquals("none", got[0].agent)
+        assertEquals("", got[0].state)
+    }
+
+    @Test
+    fun `lengths and counts are capped`() {
+        val long = "x".repeat(300)
+        val e = """{"w":"0xabc:7","a":"0xabc","ws":1,"agent":"codex","state":"turn","title":"$long","last":"$long","dir":"$long"}"""
+        val s = SessionModel.sessions(sess(e))!!.single()
+        assertEquals(80, s.title.length)
+        assertEquals(120, s.last.length)
+        assertEquals(80, s.dir.length)
+        val many = (1..40).map { entry(w = "0xabc:$it") }
+        assertEquals(24, SessionModel.sessions(sess(*many.toTypedArray()))!!.size)
+    }
+
+    @Test
+    fun `an ask is capped, its bad options dropped, and with none left there is no ask`() {
+        val q = "q".repeat(200)
+        val cmd = "c".repeat(900)
+        val opts = (1..6).map { """{"k":"$it","label":"${"l".repeat(100)}"}""" }.plus("""{"k":"BAD","label":"x"}""").joinToString(",")
+        val ask = ""","ask":{"id":"a1b2c3d4","q":"$q","cmd":"$cmd","opts":[$opts]}"""
+        val a = SessionModel.sessions(sess(entry(ask = ask)))!!.single().ask!!
+        assertEquals(120, a.q.length)
+        assertEquals(400, a.cmd.length)
+        assertEquals(4, a.opts.size)
+        assertEquals(60, a.opts[0].label.length)
+        val none = ""","ask":{"id":"a1b2c3d4","q":"q","cmd":"","opts":[{"k":"BAD","label":"x"}]}"""
+        assertNull(SessionModel.sessions(sess(entry(ask = none)))!!.single().ask)
+        assertNull(SessionModel.sessions(sess(entry(ask = ""","ask":{"q":"q","opts":[{"k":"1","label":"x"}]}""")))!!.single().ask)
+        assertNull(SessionModel.sessions(sess(entry(ask = ",\"ask\":\"text\"")))!!.single().ask)
+    }
+
+    @Test
+    fun `bad json, a missing list and an oversized line are ignored`() {
+        assertNull(SessionModel.sessions("not json"))
+        assertNull(SessionModel.sessions("{}"))
+        assertNull(SessionModel.sessions(sess(entry(title = "x".repeat(70_000)))))
+        assertEquals(emptyList<PcSession>(), SessionModel.sessions("""{"s":[]}"""))
+    }
+
+    @Test
+    fun `term keeps the last 40 lines of 160 columns within 8 KiB, and needs a valid window`() {
+        val lines = (1..60).joinToString(",") { "\"" + "y".repeat(200) + "\"" }
+        val t = SessionModel.term("""{"w":"0xabc:7","l":[$lines]}""")!!
+        assertEquals("0xabc:7", t.w)
+        assertTrue(t.lines.size <= 40)
+        assertTrue(t.lines.all { it.length <= 160 })
+        assertTrue(t.lines.sumOf { it.length } <= 8192)
+        assertEquals(listOf("a", "b"), SessionModel.term("""{"w":"0xabc:7","l":["a","b"]}""")!!.lines)
+        assertNull(SessionModel.term("""{"w":"bad","l":[]}"""))
+        assertNull(SessionModel.term("""{"w":"0xabc:7"}"""))
+        assertNull(SessionModel.term("nope"))
+    }
+
+    @Test
+    fun `dirs keep at most 12 entries with an index and a short label`() {
+        val d = (0..20).joinToString(",") { """{"i":$it,"label":"~/p$it"}""" }
+        val got = SessionModel.dirs("""{"d":[$d,{"label":"no index"},7]}""")!!
+        assertEquals(12, got.size)
+        assertEquals(Dir(0, "~/p0"), got[0])
+        assertEquals(Dir(11, "~/p11"), got[11])
+        assertNull(SessionModel.dirs("""{"x":1}"""))
+        assertNull(SessionModel.dirs("nope"))
+    }
+
+    private fun s(w: String, ws: Int, state: String, title: String = "t") =
+        PcSession(w, w.substringBefore(':'), w.substringAfter(':').toInt(), ws, "claude", state, title, "", "", null)
+
+    @Test
+    fun `group puts the desktop with the most urgent session first and orders inside`() {
+        val groups = SessionModel.group(
+            listOf(
+                s("0x1:1", 11, "working"), s("0x2:1", 12, "turn", "b"), s("0x3:1", 12, "needs", "z"), s("0x4:1", 12, "turn", "a"),
+                s("0x5:1", 18, "listen"), s("0x6:1", 18, ""), s("0x7:1", 5, "needs"), s("0x8:1", 3, "needs"),
+            ),
+        )
+        assertEquals(listOf(3, 5, 12, 11, 18), groups.map { it.first })
+        assertEquals(listOf("needs", "turn", "turn"), groups.first { it.first == 12 }.second.map { it.state })
+        assertEquals(listOf("a", "b"), groups.first { it.first == 12 }.second.filter { it.state == "turn" }.map { it.title })
+        assertEquals(listOf("listen", ""), groups.first { it.first == 18 }.second.map { it.state })
+    }
+
+    @Test
+    fun `S1 codex needs comes before claude turn in 12 and ws 18 follows`() {
+        val groups = SessionModel.group(listOf(s("0x1:1", 18, "listen"), s("0x2:1", 12, "turn"), s("0x3:1", 12, "needs")))
+        assertEquals(listOf(12, 18), groups.map { it.first })
+        assertEquals(listOf("needs", "turn"), groups[0].second.map { it.state })
+    }
+
+    @Test
+    fun `S2 a needs on ws 15 is more urgent than a working on ws 11`() {
+        val groups = SessionModel.group(listOf(s("0x1:1", 11, "working"), s("0x2:1", 15, "needs")))
+        assertEquals(listOf(15, 11), groups.map { it.first })
+    }
+}

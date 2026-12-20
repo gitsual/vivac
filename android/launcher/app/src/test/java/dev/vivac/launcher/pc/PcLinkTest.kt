@@ -726,4 +726,21 @@ class PcLinkTest {
             cut.close(); peer.join(2000)
         }
     }
+
+    @Test
+    fun `voiceTo is one line for one window then exactly its bytes, and nothing when the line or the size is bad`() {
+        val usb = FakeConn("OK arch")
+        val l = link { if (it == "127.0.0.1") usb else null }
+        l.voiceTo("0xabc:7", byteArrayOf(9)) // offline: dropped
+        running(l) {
+            l.state.first { it is PcState.Online }
+            l.voiceTo("bad", byteArrayOf(1))
+            l.voiceTo("0xabc:7", ByteArray(0))
+            l.voiceTo("0xabc:7", byteArrayOf(1, 2, 3))
+            l.send("m 1 1")
+            while (usb.written.none { it == "m 1 1" }) kotlinx.coroutines.delay(5)
+        }
+        assertEquals(listOf("s v 0xabc:7 3", "<3 bytes>", "m 1 1"), usb.written.drop(2).filter { it != Pad.PING })
+        assertArrayEquals(byteArrayOf(1, 2, 3), usb.blobs.single())
+    }
 }

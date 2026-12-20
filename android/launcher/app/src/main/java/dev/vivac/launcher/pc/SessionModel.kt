@@ -1,0 +1,140 @@
+package dev.vivac.launcher.pc
+
+import org.json.JSONArray
+import org.json.JSONException
+import org.json.JSONObject
+
+/** What the computer says it can do on this connection (`n caps`); everything is off until it says so. */
+data class Caps(
+    val v: Int = 0,
+    /** It publishes agent sessions (`n sess`); without it the phone shows plain windows. */
+    val sess: Boolean = false,
+    /** It takes targeted keys, text and voice (`s k|t|v`). */
+    val send: Boolean = false,
+    /** It answers the request for a folder list. */
+    val dirs: Boolean = false,
+    /** The agents it can start (`s new`). */
+    val launch: List<String> = emptyList(),
+)
+
+data class AskOption(val k: String, val label: String)
+
+/** A permission prompt on a session's screen: [id] names this very prompt, so a late tap can not answer another. */
+data class Ask(val id: String, val q: String, val cmd: String, val opts: List<AskOption>)
+
+/**
+ * One terminal window of the computer. [w] is its key `ADDR:KID` (Hyprland address plus kitty window id), the only way
+ * to name it in an order. [agent] is claude, codex, hermes or none; [state] is needs, turn, working, listen or "" (unknown).
+ */
+data class PcSession(
+    val w: String,
+    val addr: String,
+    val kid: Int,
+    val ws: Int,
+    val agent: String,
+    val state: String,
+    val title: String,
+    val last: String,
+    val dir: String,
+    val ask: Ask?,
+)
+
+/** The pinned window's text (`n term`). */
+data class Term(val w: String, val lines: List<String>)
+
+/** One folder the computer offers (`n dirs`): [i] is what an order names, [label] what the person reads. */
+data class Dir(val i: Int, val label: String)
+
+/**
+ * The wire's session messages, parsed with their limits: lengths and counts are cut, a key that does not look like one is
+ * dropped, and anything that makes no sense gives null (the caller keeps what it had).
+ */
+object SessionModel {
+    private val WINDOW = Regex("^0x[0-9a-f]{1,16}:[0-9]{1,9}$")
+    private val KEY = Regex("^([0-9a-z]|esc|enter)$")
+    private val ASK_ID = Regex("^[0-9a-f]{1,16}$")
+    private val AGENTS = setOf("claude", "codex", "hermes")
+    private val STATES = setOf("needs", "turn", "working", "listen")
+    private val LAUNCHABLE = setOf("claude", "codex")
+    private const val MAX_SESSIONS = 24
+    private const val MAX_LINE = 64 * 1024
+    private const val MAX_TERM_LINES = 40
+    private const val MAX_TERM_COLS = 160
+    private const val MAX_TERM_CHARS = 8192
+    private const val MAX_DIRS = 12
+
+    fun isWindow(w: String): Boolean = WINDOW.matches(w)
+
+    fun caps(json: String): Caps? = guarded {
+        val o = JSONObject(json)
+        val launch = o.optJSONArray("launch")?.let { a -> (0 until a.length()).mapNotNull { (a.opt(it) as? String)?.takeIf { n -> n in LAUNCHABLE } } }.orEmpty()
+        Caps(o.optInt("v", 0), o.optInt("sess", 0) == 1, o.optInt("send", 0) == 1, o.optInt("dirs", 0) == 1, launch)
+    }
+
+    fun sessions(json: String): List<PcSession>? = guarded {
+        if (json.length > MAX_LINE) return@guarded null
+        val list = JSONObject(json).optJSONArray("s") ?: return@guarded null
+        (0 until minOf(list.length(), MAX_SESSIONS)).mapNotNull { session(list.optJSONObject(it)) }
+    }
+
+    private fun session(o: JSONObject?): PcSession? {
+        val w = o?.optString("w", "").orEmpty()
+        if (o == null || !WINDOW.matches(w)) return null
+        val agent = o.optString("agent", "").takeIf { it in AGENTS } ?: "none"
+        val state = o.optString("state", "").takeIf { it in STATES } ?: ""
+        return PcSession(
+            w, w.substringBefore(':'), w.substringAfter(':').toInt(), o.optInt("ws", 0), agent, state,
+            o.optString("title", "").take(80), o.optString("last", "").take(120), o.optString("dir", "").take(80), ask(o.optJSONObject("ask")),
+        )
+    }
+
+    private fun ask(o: JSONObject?): Ask? {
+        if (o == null) return null
+        val id = o.optString("id", "")
+        val list = o.optJSONArray("opts") ?: return null
+        val opts = (0 until list.length()).mapNotNull { i ->
+            val e = list.optJSONObject(i)
+            e?.optString("k", "")?.takeIf { KEY.matches(it) }?.let { AskOption(it, e.optString("label", "").take(60)) }
+        }.take(4)
+        return if (ASK_ID.matches(id) && opts.isNotEmpty()) Ask(id, o.optString("q", "").take(120), o.optString("cmd", "").take(400), opts) else null
+    }
+
+    fun term(json: String): Term? = guarded {
+        val o = JSONObject(json)
+        val w = o.optString("w", "")
+        val list = o.optJSONArray("l")
+        if (!WINDOW.matches(w) || list == null) return@guarded null
+        val all = (0 until list.length()).map { list.optString(it, "").take(MAX_TERM_COLS) }.takeLast(MAX_TERM_LINES)
+        var size = all.sumOf { it.length }
+        var from = 0
+        while (size > MAX_TERM_CHARS && from < all.size) size -= all[from++].length
+        Term(w, all.drop(from))
+    }
+
+    fun dirs(json: String): List<Dir>? = guarded {
+        val list = JSONObject(json).optJSONArray("d") ?: return@guarded null
+        (0 until list.length()).mapNotNull { i ->
+            val e = list.optJSONObject(i)
+            if (e == null || !e.has("i")) null else Dir(e.optInt("i", -1), e.optString("label", "").take(80))
+        }.take(MAX_DIRS)
+    }
+
+    /** How urgent a state is for the person: needs first, then their turn, then what is busy, then what is unknown. */
+    fun urgency(state: String): Int = when (state) {
+        "needs" -> 0
+        "turn" -> 1
+        "working", "listen" -> 2
+        else -> 3
+    }
+
+    /**
+     * The sessions by desktop: the desktop with the most urgent session first (ties by number), and inside it needs, turn,
+     * working or listening, unknown; ties by title.
+     */
+    fun group(sessions: List<PcSession>): List<Pair<Int, List<PcSession>>> =
+        sessions.groupBy { it.ws }
+            .map { (ws, list) -> ws to list.sortedWith(compareBy({ urgency(it.state) }, { it.title })) }
+            .sortedWith(compareBy({ g -> urgency(g.second.first().state) }, { it.first }))
+
+    private inline fun <T> guarded(block: () -> T?): T? = try { block() } catch (_: JSONException) { null }
+}

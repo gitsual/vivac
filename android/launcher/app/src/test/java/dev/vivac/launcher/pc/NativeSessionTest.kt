@@ -94,4 +94,92 @@ class NativeSessionTest {
         session.hear("""text {"t":[{"a":"0xa1","l":["${'$'} ls"]}]}""")
         assertEquals(listOf("${'$'} ls"), session.model.value.text["0xa1"])
     }
+
+    private val caps = """caps {"v":1,"sess":1,"send":1,"dirs":1,"launch":["claude","codex"]}"""
+    private val w = "0xabc:7"
+
+    private fun live() { session.setOnline(true); session.setVisible(true); sent.clear() }
+
+    @Test
+    fun `the pin waits for caps, goes once, is re-sent per epoch and removed on unpin`() {
+        session.setOnline(true, epoch = 1); session.setVisible(true)
+        session.pin(w)
+        assertEquals(listOf("n on"), sent)
+        session.hear(caps)
+        assertEquals(listOf("n on", "n pin $w"), sent)
+        session.hear(caps)
+        session.pin(w)
+        assertEquals(listOf("n on", "n pin $w"), sent)
+        session.setOnline(true, epoch = 2)
+        assertEquals(null, session.model.value.caps)
+        session.hear(caps)
+        assertEquals(listOf("n on", "n pin $w", "n on", "n pin $w"), sent)
+        session.pin(null)
+        session.pin(null)
+        assertEquals("n pin -", sent.last())
+        assertEquals(5, sent.size)
+    }
+
+    @Test
+    fun `an invalid window is never pinned and an old PC never sees a pin`() {
+        live()
+        session.hear("""caps {"v":1}""")
+        session.pin(w)
+        session.pin("bad")
+        session.pin(null)
+        assertEquals(emptyList<String>(), sent)
+        session.hear(caps)
+        session.pin("bad")
+        assertEquals(emptyList<String>(), sent)
+    }
+
+    @Test
+    fun `S8 the s verbs need the link on and the caps for them`() {
+        live()
+        session.key(w, "esc"); session.text(w, "ls"); session.launch("claude", 0); session.requestDirs()
+        assertEquals(emptyList<String>(), sent)
+        session.hear(caps)
+        session.key(w, "3", "a1b2c3d4"); session.text(w, "ls"); session.launch("codex", 1); session.requestDirs()
+        assertEquals(listOf("s k $w 3 a1b2c3d4", "s t $w ls", "s new codex 1", "n dirs"), sent)
+        sent.clear()
+        session.launch("hermes", 1); session.launch("bash", 1); session.key(w, "ctrl+c")
+        assertEquals(emptyList<String>(), sent)
+        session.setOnline(false)
+        sent.clear()
+        session.key(w, "esc"); session.requestDirs()
+        assertEquals(emptyList<String>(), sent)
+    }
+
+    @Test
+    fun `send off in caps, or no launch or dirs, refuses each verb`() {
+        live()
+        session.hear("""caps {"v":1,"sess":1,"launch":["claude"]}""")
+        session.key(w, "esc"); session.text(w, "x"); session.requestDirs(); session.launch("codex", 0)
+        assertEquals(emptyList<String>(), sent)
+        session.launch("claude", 0)
+        assertEquals(listOf("s new claude 0"), sent)
+    }
+
+    @Test
+    fun `voice goes only with caps send, as its line and bytes`() {
+        val voices = mutableListOf<Pair<String, Int>>()
+        val s = NativeSession(sendVoice = { win, wav -> voices += win to wav.size }, send = { sent += it })
+        s.setOnline(true); s.setVisible(true)
+        s.voice(w, ByteArray(5))
+        s.hear("""caps {"sess":1}""")
+        s.voice(w, ByteArray(5))
+        assertEquals(emptyList<Pair<String, Int>>(), voices)
+        s.hear(caps)
+        s.voice(w, ByteArray(5))
+        s.voice("bad", ByteArray(5))
+        assertEquals(listOf(w to 5), voices)
+    }
+
+    @Test
+    fun `the default voice sink does nothing`() {
+        live()
+        session.hear(caps)
+        session.voice(w, ByteArray(5))
+        assertEquals(emptyList<String>(), sent)
+    }
 }
