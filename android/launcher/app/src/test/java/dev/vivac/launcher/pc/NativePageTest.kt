@@ -71,6 +71,7 @@ class NativePageTest {
             onOpen = { calls += "open ${it.w}" },
             onFocus = { calls += "focus $it" },
             onNewSession = { calls += "new" },
+            onOthers = { calls += "others" },
             route = "USB",
             screenOn = screenOn,
             setScreen = if (withBar) ({ asked += "screen $it" }) else null,
@@ -182,19 +183,18 @@ class NativePageTest {
     }
 
     @Test
-    fun `Otras ventanas lists the windows that are not kitty by name, without terminal text, and a tap focuses`() {
+    fun `Otras ventanas is a 48 dp button naming the non-kitty windows, and opens its screen`() {
         show()
         compose.onNodeWithContentDescription("Otras ventanas: Firefox").assertHeightIsAtLeast(48.dp).performClick()
-        compose.onNodeWithText("Firefox", useUnmergedTree = true).assertIsDisplayed()
-        compose.onNodeWithContentDescription("Ir a Firefox").assertHeightIsAtLeast(48.dp).performClick()
-        assertEquals(listOf("focus 0xc3"), calls)
+        assertEquals(listOf("others"), calls)
+        compose.onNodeWithContentDescription("Ir a Firefox").assertDoesNotExist()
     }
 
     @Test
-    fun `with no other windows the button says so and opens nothing`() {
+    fun `with no other windows the button says so and still opens the screen`() {
         show(Workspaces().after("snap", """{"set":11,"shown":11,"focus":"","ws":[{"id":11,"windows":[]}]}"""))
         compose.onNodeWithContentDescription("Otras ventanas: ninguna").performClick()
-        compose.onAllNodesWithText("Ninguna otra ventana").assertCountEquals(1)
+        assertEquals(listOf("others"), calls)
     }
 
     @Test
@@ -223,7 +223,7 @@ class NativePageTest {
 
     @Test
     fun `without the bar's callbacks the switches are not drawn`() {
-        compose.setContent { NativePage(snap(), views, {}, {}, {}, {}, {}) }
+        compose.setContent { NativePage(snap(), views, {}, {}, {}, {}, {}, {}) }
         compose.onAllNodesWithTag("link-bar").assertCountEquals(0)
     }
 

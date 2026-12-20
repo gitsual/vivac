@@ -15,10 +15,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
@@ -60,6 +56,8 @@ fun NativePage(
     onOpen: (PcSession) -> Unit,
     onFocus: (String) -> Unit,
     onNewSession: () -> Unit,
+    /** Opens the screen of the computer's other windows (desktops, move, close). */
+    onOthers: () -> Unit,
     modifier: Modifier = Modifier,
     /** The way to the computer ("USB", "Wi‑Fi", "Tailscale"); null, no route. */
     route: String? = null,
@@ -81,7 +79,6 @@ fun NativePage(
     val groups = SessionModel.group(sessions)
     val needs = sessions.any { it.state == "needs" }
     val others = model.otherWindows()
-    var othersOpen by remember { mutableStateOf(false) }
     val other = if (model.set == 11) "1–10" else "11–20"
     val routeText = if (!link) "Apagado" else if (!online) "Buscando…" else route.orEmpty()
     val switches = listOfNotNull(
@@ -122,23 +119,7 @@ fun NativePage(
                 }
                 if (groups.isEmpty()) Text("Sin sesiones de agentes abiertas", style = Type.small)
             }
-            OthersButton(others, othersOpen, online) { othersOpen = !othersOpen }
-            if (othersOpen && online) {
-                if (others.isEmpty()) Text("Ninguna otra ventana", style = Type.small)
-                others.forEach { w ->
-                    val name = w.title.ifEmpty { w.cls }
-                    Row(
-                        Modifier
-                            .fillMaxWidth()
-                            .heightIn(min = 48.dp)
-                            .clip(RoundedCornerShape(16.dp))
-                            .clickable(role = Role.Button) { onFocus(w.addr) }
-                            .semantics { contentDescription = "Ir a $name" }
-                            .padding(horizontal = 16.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) { Text(name, style = Type.body, maxLines = 1) }
-                }
-            }
+            OthersButton(others, online, onOthers)
             Row(
                 Modifier
                     .fillMaxWidth()
@@ -159,7 +140,7 @@ fun NativePage(
 }
 
 @Composable
-private fun OthersButton(others: List<NativeWindow>, open: Boolean, enabled: Boolean, toggle: () -> Unit) {
+private fun OthersButton(others: List<NativeWindow>, enabled: Boolean, open: () -> Unit) {
     val names = others.joinToString(", ") { it.title.ifEmpty { it.cls } }.ifEmpty { "ninguna" }
     Row(
         Modifier
@@ -167,7 +148,7 @@ private fun OthersButton(others: List<NativeWindow>, open: Boolean, enabled: Boo
             .heightIn(min = 48.dp)
             .clip(RoundedCornerShape(16.dp))
             .border(1.dp, Ink.borderControl, RoundedCornerShape(16.dp))
-            .clickable(enabled = enabled, role = Role.Button, onClick = toggle)
+            .clickable(enabled = enabled, role = Role.Button, onClick = open)
             .semantics { contentDescription = "Otras ventanas: $names" }
             .padding(horizontal = 16.dp),
         horizontalArrangement = Arrangement.spacedBy(12.dp),
@@ -175,6 +156,6 @@ private fun OthersButton(others: List<NativeWindow>, open: Boolean, enabled: Boo
     ) {
         LineIcon(Glyph.SQUARE, Ink.text, 20.dp)
         Text("Otras ventanas", style = Type.body, modifier = Modifier.weight(1f))
-        LineIcon(if (open) Glyph.MINUS else Glyph.CHEV, Ink.textMuted, 20.dp)
+        LineIcon(Glyph.CHEV, Ink.textMuted, 20.dp)
     }
 }

@@ -129,6 +129,7 @@ fun LauncherApp(
             onOpen = { ordenador = ordenador.session(it.w, it.agent) },
             onFocus = { pc.send(dev.vivac.launcher.pc.Pad.focus(it)) },
             onNewSession = { ordenador = ordenador.newSession() },
+            onOthers = { ordenador = ordenador.others() },
             modifier = m,
             route = pcOnline?.route?.label,
             screenOn = screenAsked,
@@ -288,6 +289,14 @@ fun LauncherApp(
                                 onSelect = { ordenador = ordenador.session(it.w, it.agent) },
                                 onBack = { ordenador = ordenador.back() },
                                 voice = voicePort,
+                            )
+                            is dev.vivac.launcher.pc.OrdenadorScreen.Others -> dev.vivac.launcher.pc.OtherWindowsScreen(
+                                model, pcOnline != null,
+                                onFocus = { pc?.send(dev.vivac.launcher.pc.Pad.focus(it)) },
+                                onClose = { pc?.send(dev.vivac.launcher.pc.Pad.close(it)) },
+                                onMove = { addr, ws -> pc?.send(dev.vivac.launcher.pc.Pad.move(addr, ws)) },
+                                onSwap = nativeSession::swap,
+                                onBack = { ordenador = ordenador.back() },
                             )
                             is dev.vivac.launcher.pc.OrdenadorScreen.Hermes -> dev.vivac.launcher.pc.HermesScreen(model, screen.w, nativeSession, pcOnline != null, voicePort) { ordenador = ordenador.back() }
                             else -> dev.vivac.launcher.pc.NewSessionScreen(model, nativeSession, pcOnline != null) { ordenador = ordenador.back() }

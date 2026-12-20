@@ -5,6 +5,8 @@ sealed interface OrdenadorScreen {
     data object Home : OrdenadorScreen
     data class Session(val w: String) : OrdenadorScreen
     data object New : OrdenadorScreen
+    /** The computer's other windows: desktop pills, window cards, move and close. */
+    data object Others : OrdenadorScreen
     data class Hermes(val w: String) : OrdenadorScreen
 }
 
@@ -31,6 +33,9 @@ data class OrdenadorNav(val stack: List<OrdenadorScreen> = listOf(OrdenadorScree
 
     /** The new-session screen, from the list only. */
     fun newSession(): OrdenadorNav = if (isHome) OrdenadorNav(stack + OrdenadorScreen.New) else this
+
+    /** The other-windows screen, from the list only. */
+    fun others(): OrdenadorNav = if (isHome) OrdenadorNav(stack + OrdenadorScreen.Others) else this
 
     fun back(): OrdenadorNav = if (isHome) this else OrdenadorNav(stack.dropLast(1))
 

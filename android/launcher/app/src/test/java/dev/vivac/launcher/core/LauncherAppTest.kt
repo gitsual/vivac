@@ -2086,6 +2086,36 @@ class LauncherAppTest {
     }
 
     @Test
+    fun `Otras ventanas opens the desktops screen, focus close and move reach the computer, and Back returns to the page`() {
+        val snap = """n snap {"set":11,"shown":11,"focus":"","ws":[{"id":11,"windows":[{"a":"0xc3","c":"firefox","t":"Firefox"}]},""" + (12..20).joinToString(",") { """{"id":$it,"windows":[]}""" } + "]}"
+        val conn = dev.vivac.launcher.pc.FakeConn("OK arch").apply { onNativeOn = listOf(snap) }
+        val link = dev.vivac.launcher.pc.PcLink(
+            object : dev.vivac.launcher.pc.PairingStore {
+                override fun load() = dev.vivac.launcher.pc.Pairing("t0k", "arch", null, 8223)
+                override fun save(p: dev.vivac.launcher.pc.Pairing) = Unit
+            },
+            { _, _, _ -> conn },
+            backoff = dev.vivac.launcher.pc.Backoff(unitMs = 1), keepAliveMs = 50,
+        )
+        launcher = Launcher(FakeSource(listOf(termux, maps, settings)), store, actions, widgets).also { it.refresh() }
+        compose.setContent { LauncherApp(launcher, "mar 17 nov · 15:48", facts, actions, views, pc = link) }
+        compose.waitUntil(5000) { launcher.pcPage }
+        compose.runOnUiThread { launcher.showPage(Launcher.NATIVE_PAGE) }
+        compose.mainClock.advanceTimeBy(2_000)
+        compose.waitForIdle()
+        compose.waitUntil(5000) { compose.onAllNodesWithContentDescription("Otras ventanas: Firefox").fetchSemanticsNodes().isNotEmpty() }
+        compose.onNodeWithContentDescription("Otras ventanas: Firefox").performClick()
+        compose.onNodeWithTag("pushed-screen").assertIsDisplayed()
+        compose.onNodeWithContentDescription("Ir a Firefox").performClick()
+        compose.onNodeWithContentDescription("Cerrar Firefox").performClick()
+        compose.waitUntil(5000) { "a f 0xc3" in conn.written && "a x 0xc3" in conn.written }
+        compose.runOnUiThread { compose.activity.onBackPressedDispatcher.onBackPressed() }
+        compose.waitForIdle()
+        compose.onNodeWithTag("pushed-screen").assertDoesNotExist()
+        assertEquals("the page itself stays", Launcher.NATIVE_PAGE, launcher.page)
+    }
+
+    @Test
     fun `when the computer goes away the last sessions stay on the page, greyed and with the time, and are kept for next time`() {
         val caps = """n caps {"v":1,"sess":1,"send":1}"""
         val snap = """n snap {"set":11,"shown":11,"focus":"","ws":[""" + (11..20).joinToString(",") { """{"id":$it,"windows":[]}""" } + "]}"

@@ -55,4 +55,14 @@ class OrdenadorNavTest {
         assertEquals(true, OrdenadorNav().isHome)
         assertEquals(false, OrdenadorNav().session(w1, "claude").isHome)
     }
+
+    @Test
+    fun `other windows open from home, are not pinned, and back returns to the list`() {
+        val nav = OrdenadorNav().others()
+        assertEquals(OrdenadorScreen.Others, nav.top)
+        assertNull(nav.pinned)
+        assertEquals(OrdenadorScreen.Home, nav.back().top)
+        assertEquals("not stacked twice", OrdenadorScreen.Home, nav.others().back().top)
+        assertEquals("not opened over a session", OrdenadorScreen.Session(w1), OrdenadorNav().session(w1, "claude").others().top)
+    }
 }
