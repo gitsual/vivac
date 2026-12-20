@@ -48,4 +48,12 @@ class PagerPagesTest {
         assertEquals(0, p.indexOf(Launcher.NATIVE_PAGE))
         assertEquals(1, p.indexOf(0))
     }
+
+    @Test
+    fun `views lists the pages the rail shows, in pager order, without the laderas`() {
+        assertEquals(listOf(PageView.Pad, PageView.Native, PageView.Camp), PagerPages(pad = true, native = true, shown = 3).views)
+        assertEquals(listOf(PageView.Native, PageView.Camp), PagerPages(pad = false, native = true, shown = 3).views)
+        assertEquals(listOf(PageView.Pad, PageView.Camp), PagerPages(pad = true, shown = 1).views)
+        assertEquals(listOf(PageView.Camp), PagerPages(pad = false, shown = 2).views)
+    }
 }

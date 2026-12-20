@@ -22,6 +22,9 @@ data class PagerPages(val pad: Boolean, val shown: Int, val native: Boolean = fa
     private val camp = before.size
     val count: Int = shown + camp
 
+    /** The pages the page rail draws, in pager order: the touchpad and the computer's page while they are there, then the camp. */
+    val views: List<PageView> = before + PageView.Camp
+
     /** The pager index of the camp: how many of the computer's pages sit left of it. */
     val campIndex: Int get() = camp
 
