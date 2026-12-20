@@ -1,0 +1,128 @@
+package dev.vivac.launcher.pc
+
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.test.assertCountEquals
+import androidx.compose.ui.test.assertHeightIsAtLeast
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsEnabled
+import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.assertIsSelected
+import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.unit.dp
+import androidx.test.ext.junit.runners.AndroidJUnit4
+import org.junit.Assert.assertEquals
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+
+@RunWith(AndroidJUnit4::class)
+class NewSessionScreenTest {
+    @get:Rule val compose = createComposeRule()
+
+    private val sent = mutableListOf<String>()
+    private var backs = 0
+    private var online by mutableStateOf(true)
+    private val session = NativeSession { sent += it }
+
+    private fun show(caps: String = """{"v":1,"sess":1,"send":1,"dirs":1,"launch":["claude","codex"]}""", dirs: String? = """{"d":[{"i":0,"label":"~/m2/a"},{"i":1,"label":"~/m2/b"}]}""") {
+        session.setOnline(true); session.setVisible(true)
+        session.hear("caps $caps")
+        if (dirs != null) session.hear("dirs $dirs")
+        sent.clear()
+        compose.setContent { NewSessionScreen(session.model.value, session, online) { backs++ } }
+        compose.waitForIdle()
+    }
+
+    @Test
+    fun `it is titled, and opening it asks the computer for its folders`() {
+        show()
+        compose.onNodeWithText("Nueva sesión").assertIsDisplayed()
+        compose.onNodeWithText("desde la página Ordenador").assertIsDisplayed()
+        assertEquals(listOf("n dirs"), sent)
+    }
+
+    @Test
+    fun `agents the computer can launch are enabled, Hermes is pending, and the folders are listed`() {
+        show(caps = """{"v":1,"sess":1,"send":1,"dirs":1,"launch":["claude"]}""")
+        compose.onNodeWithText("Claude Code").assertHeightIsAtLeast(48.dp).assertIsEnabled()
+        compose.onNodeWithText("Codex").assertIsNotEnabled()
+        compose.onNodeWithContentDescription("Hermes, pendiente").assertIsDisplayed()
+        compose.onNodeWithText("~/m2/a").assertHeightIsAtLeast(48.dp)
+        compose.onNodeWithText("~/m2/b").assertIsDisplayed()
+    }
+
+    @Test
+    fun `S15 Codex in the second folder opens exactly one order, and goes back`() {
+        show()
+        sent.clear()
+        compose.onNodeWithText("Codex").performClick()
+        compose.onNodeWithText("~/m2/b").performClick()
+        compose.onNodeWithText("Abrir Codex en el ordenador").assertHeightIsAtLeast(48.dp).performClick()
+        assertEquals(listOf("s new codex 1"), sent)
+        assertEquals(1, backs)
+    }
+
+    @Test
+    fun `the first launchable agent and the first folder are chosen at first, and the choice is a block`() {
+        show()
+        compose.onNodeWithText("Claude Code").assertIsSelected()
+        compose.onNodeWithText("~/m2/a").assertIsSelected()
+        compose.onNodeWithText("Abrir Claude Code en el ordenador").performClick()
+        assertEquals(listOf("n dirs", "s new claude 0"), sent)
+    }
+
+    @Test
+    fun `S15 choosing Hermes says pending and the button does nothing`() {
+        show()
+        sent.clear()
+        compose.onNodeWithText("Hermes").performClick()
+        compose.onNodeWithContentDescription("Abrir Hermes en el ordenador, pendiente").assertIsNotEnabled().performClick()
+        assertEquals(emptyList<String>(), sent)
+        assertEquals(0, backs)
+    }
+
+    @Test
+    fun `S16 without launch in caps, or without folders, or offline, the button is disabled`() {
+        show(caps = """{"v":1,"sess":1}""")
+        compose.onNodeWithText("Abrir Claude Code en el ordenador").assertIsNotEnabled().performClick()
+        assertEquals(emptyList<String>(), sent)
+    }
+
+    @Test
+    fun `no folders yet leaves the button disabled and says so`() {
+        show(dirs = null)
+        compose.onNodeWithText("Esperando las carpetas del ordenador…").assertIsDisplayed()
+        compose.onNodeWithText("Abrir Claude Code en el ordenador").assertIsNotEnabled()
+    }
+
+    @Test
+    fun `offline the button is disabled`() {
+        online = false
+        show()
+        compose.onNodeWithText("Abrir Claude Code en el ordenador").assertIsNotEnabled()
+    }
+
+    @Test
+    fun `the phone mode and the GPU row are pending and send nothing`() {
+        show()
+        sent.clear()
+        compose.onNodeWithContentDescription("En el móvil, pendiente").assertIsNotEnabled().performClick()
+        compose.onNodeWithContentDescription("Hermes + qwen4-35b-a3b, pendiente").assertIsNotEnabled().performClick()
+        compose.onNodeWithContentDescription("GPU del ordenador, pendiente").assertIsNotEnabled()
+        compose.onAllNodesWithText("Pendiente").assertCountEquals(4)
+        assertEquals(emptyList<String>(), sent)
+    }
+
+    @Test
+    fun `back goes back`() {
+        show()
+        compose.onNodeWithContentDescription("Volver").performClick()
+        assertEquals(1, backs)
+    }
+}

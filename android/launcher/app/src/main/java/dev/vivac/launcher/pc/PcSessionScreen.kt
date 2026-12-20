@@ -49,7 +49,7 @@ import dev.vivac.launcher.theme.LineIcon
 import dev.vivac.launcher.theme.Type
 import dev.vivac.launcher.ui.agentGlyph
 
-private val Round = RoundedCornerShape(16.dp)
+internal val Round = RoundedCornerShape(16.dp)
 
 /**
  * One agent session of the computer, full screen: the tabs of the open sessions, ONE terminal with the pinned window's text
@@ -115,7 +115,7 @@ private fun Tab(s: PcSession, open: Boolean, onClick: () -> Unit) {
 
 /** The one terminal of the screen: the tail of [lines] that fits, mono 12/16; a horizontal swipe asks for the next or previous session. */
 @Composable
-private fun Terminal(lines: List<String>?, modifier: Modifier, swiped: (Int) -> Unit) {
+internal fun Terminal(lines: List<String>?, modifier: Modifier, swiped: (Int) -> Unit) {
     var drag by remember { mutableStateOf(0f) }
     val reach = with(LocalDensity.current) { 64.dp.toPx() }
     BoxWithConstraints(
@@ -188,7 +188,7 @@ private fun AskButton(label: String, enabled: Boolean, description: String, onCl
 
 /** Esc, the message field and the mic; all go to window [w] by name, and none exists for Ctrl+C. */
 @Composable
-private fun Composer(enabled: Boolean, w: String, session: NativeSession, voice: VoicePort?) {
+internal fun Composer(enabled: Boolean, w: String, session: NativeSession, voice: VoicePort?) {
     var text by remember { mutableStateOf("") }
     val recording = voice?.note?.state?.collectAsState()?.value is VoiceState.Recording
     Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {

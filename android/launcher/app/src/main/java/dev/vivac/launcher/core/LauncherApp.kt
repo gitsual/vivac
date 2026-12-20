@@ -289,8 +289,8 @@ fun LauncherApp(
                                 onBack = { ordenador = ordenador.back() },
                                 voice = voicePort,
                             )
-                            is dev.vivac.launcher.pc.OrdenadorScreen.Hermes -> dev.vivac.launcher.pc.PendingScreen("Hermes") { ordenador = ordenador.back() }
-                            else -> dev.vivac.launcher.pc.PendingScreen("Nueva sesión") { ordenador = ordenador.back() }
+                            is dev.vivac.launcher.pc.OrdenadorScreen.Hermes -> dev.vivac.launcher.pc.HermesScreen(model, screen.w, nativeSession, pcOnline != null, voicePort) { ordenador = ordenador.back() }
+                            else -> dev.vivac.launcher.pc.NewSessionScreen(model, nativeSession, pcOnline != null) { ordenador = ordenador.back() }
                         }
                     }
                 }
