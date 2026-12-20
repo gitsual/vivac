@@ -28,7 +28,9 @@ import hashlib
 import json
 import os
 import re
+import subprocess
 import sys
+import time
 
 AGENTS = ("claude", "codex", "hermes")
 INTERPRETERS = {"node", "nodejs", "bun", "deno"}
@@ -36,6 +38,12 @@ ANSI_RE = re.compile(r"\x1b\[[0-?]*[ -/]*[@-~]|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)
 Q_LINES, TAIL_LINES, CMD_LINES = 20, 10, 8
 Q_MAX, CMD_MAX, LAST_MAX, LABEL_MAX, OPTS_MAX = 120, 400, 120, 60, 4
 CLAUDE_BOX = re.compile(r"^[─━]{3,}$")
+KITTY = os.environ.get("VIVAC_KITTY") or "kitty"
+READ_TIMEOUT = 0.8
+MAX_READS, MAX_SESS, SESS_BYTES, LS_TTL, LAST_EVERY = 12, 24, 16 * 1024, 5.0, 3.0
+TITLE_MAX, DIR_MAX = 80, 80
+W_RE = re.compile(r"^(0x[0-9a-f]{1,16}):([0-9]{1,9})$")
+
 
 
 def _rx(*patterns):
@@ -205,6 +213,162 @@ def classify(agent, text):
     if _any(rules["turn"], tail):
         return "turn", None, _last(rules, lines)
     return "", None, _last(rules, lines)
+
+
+# --- kitty and the windows (I/O) -----------------------------------------------------------------
+
+def _kitty(path, args, kitty=None, stdin=None, timeout=READ_TIMEOUT):
+    """`kitty @ --to unix:PATH ...` as an argv list (no shell); stdout on success, else None."""
+    argv = [kitty or KITTY, "@", "--to", "unix:" + path] + args
+    try:
+        if stdin is None:
+            r = subprocess.run(argv, stdin=subprocess.DEVNULL, capture_output=True, timeout=timeout)
+        else:
+            r = subprocess.run(argv, input=stdin, capture_output=True, timeout=timeout)
+    except (OSError, subprocess.SubprocessError):
+        return None
+    return r.stdout if r.returncode == 0 else None
+
+
+def kitty_ls(path, kitty=None):
+    """Every window of that kitty process as a flat list of `ls` dicts, or None when it does not answer."""
+    raw = _kitty(path, ["ls"], kitty)
+    try:
+        data = json.loads(raw) if raw else None
+    except ValueError:
+        return None
+    if not isinstance(data, list):
+        return None
+    return [w for osw in data if isinstance(osw, dict) for tab in osw.get("tabs") or [] if isinstance(tab, dict)
+            for w in tab.get("windows") or [] if isinstance(w, dict) and isinstance(w.get("id"), int)]
+
+
+def _screen(path, kid, kitty=None):
+    raw = _kitty(path, ["get-text", "--match", "id:%d" % kid, "--extent", "screen"], kitty)
+    return None if raw is None else raw.decode("utf-8", "replace")
+
+
+def _is_kitty(client):
+    return isinstance(client, dict) and str(client.get("class", "")).lower() == "kitty" and client.get("mapped", True)
+
+
+def _label(cwd, home):
+    if not isinstance(cwd, str):
+        return ""
+    if home and (cwd == home or cwd.startswith(home + os.sep)):
+        cwd = "~" + cwd[len(home):]
+    return cwd[:DIR_MAX]
+
+
+def _plain(text, limit):
+    return "".join(ch for ch in str(text) if ch.isprintable())[:limit]
+
+
+class Scanner:
+    """The sessions of every kitty window that runs an agent, on every desktop >= 1. One `@ ls` per kitty process
+    every LS_TTL seconds (or after invalidate()), and the screens of at most MAX_READS windows per scan, the
+    ones read longest ago first; a window not read this time keeps its last result."""
+
+    def __init__(self, kitty, kitty_socket, home=None):
+        self.kitty, self.sock_of = kitty, kitty_socket
+        self.home = home if home is not None else os.path.expanduser("~")
+        self.ls_cache = {}  # pid -> (time, windows)
+        self.known = {}  # W -> {"state","ask","last","last_at","read_at"}
+
+    def invalidate(self):
+        self.ls_cache.clear()
+
+    def _windows(self, pid, path, now):
+        hit = self.ls_cache.get(pid)
+        if hit and now - hit[0] < LS_TTL:
+            return hit[1]
+        wins = kitty_ls(path, self.kitty)
+        if wins is None:
+            self.ls_cache.pop(pid, None)
+            return []
+        self.ls_cache[pid] = (now, wins)
+        return wins
+
+    def scan(self, clients):
+        """The session records for the current hyprctl clients, in (desktop, address, window) order."""
+        now = time.monotonic()
+        by_pid = {}
+        for c in sorted((c for c in clients if _is_kitty(c)), key=lambda c: str(c.get("address"))):
+            ws = (c.get("workspace") or {}).get("id")
+            if (isinstance(c.get("pid"), int) and isinstance(ws, int) and ws >= 1
+                    and re.fullmatch(r"0x[0-9a-f]{1,16}", str(c.get("address", "")))):
+                by_pid.setdefault(c["pid"], c)
+        found = []
+        for pid, c in by_pid.items():
+            path = self.sock_of(pid)
+            for win in self._windows(pid, path, now) if path else []:
+                agent = agent_of(win)
+                if agent != "none" and win["id"] > 0:
+                    found.append((c["workspace"]["id"], c["address"], win["id"], agent, path, win))
+        found.sort(key=lambda f: f[:3])
+        found = found[:MAX_SESS]
+        live = {"%s:%d" % (f[1], f[2]) for f in found}
+        for w in [w for w in self.known if w not in live]:
+            del self.known[w]
+        order = sorted(found, key=lambda f: self.known.get("%s:%d" % (f[1], f[2]), {}).get("read_at", 0.0))
+        for ws, addr, kid, agent, path, win in order[:MAX_READS]:
+            self._read(agent, path, "%s:%d" % (addr, kid), kid, now)
+        out = []
+        for ws, addr, kid, agent, path, win in found:
+            w = "%s:%d" % (addr, kid)
+            k = self.known.get(w, {})
+            fg = win["foreground_processes"][0] if win.get("foreground_processes") else {}
+            rec = {"w": w, "a": addr, "ws": ws, "agent": agent, "state": k.get("state", ""),
+                   "title": _plain(win.get("title", ""), TITLE_MAX), "last": k.get("last", ""),
+                   "dir": _label(fg.get("cwd") or win.get("cwd"), self.home)}
+            if k.get("ask"):
+                rec["ask"] = k["ask"]
+            out.append(rec)
+        while out and len(json.dumps({"s": out}, separators=(",", ":"), ensure_ascii=False).encode("utf-8")) + 8 > SESS_BYTES:
+            out.pop()
+        return out
+
+    def _read(self, agent, path, w, kid, now):
+        text = _screen(path, kid, self.kitty)
+        if text is None:
+            return
+        state, ask, last = classify(agent, text)
+        old = self.known.get(w)
+        same = old and old["state"] == state and (old["ask"] or {}).get("id") == (ask or {}).get("id")
+        if same and last != old["last"] and now - old["last_at"] < LAST_EVERY:
+            last = old["last"]  # a `last`-only change goes out at most every LAST_EVERY seconds
+        self.known[w] = {"state": state, "ask": ask, "last": last, "read_at": now,
+                         "last_at": now if not old or last != old["last"] else old["last_at"]}
+
+
+class Target:
+    """A window the phone named, checked just now."""
+
+    def __init__(self, addr, kid, path, agent, kitty):
+        self.addr, self.kid, self.path, self.agent, self.kitty = addr, kid, path, agent, kitty
+
+
+def resolve(w, clients, kitty_socket, kitty=None, need_agent=True):
+    """Re-resolve W = ADDR:KID from scratch: ADDR is a kitty client in `clients` (hyprctl -j clients), its socket is
+    valid, a fresh `@ ls` has KID, and (need_agent) its foreground process is still an agent. Else None."""
+    m = W_RE.match(w) if isinstance(w, str) else None
+    if not m:
+        return None
+    addr, kid = m.group(1), int(m.group(2))
+    client = next((c for c in clients or [] if _is_kitty(c) and c.get("address") == addr), None)
+    path = kitty_socket(client.get("pid")) if client else None
+    wins = kitty_ls(path, kitty) if path else None
+    win = next((x for x in wins or [] if x["id"] == kid), None)
+    if win is None:
+        return None
+    agent = agent_of(win)
+    if need_agent and agent == "none":
+        return None
+    return Target(addr, kid, path, agent, kitty)
+
+
+def read_screen(target):
+    return _screen(target.path, target.kid, target.kitty)
 
 
 def main(argv):
