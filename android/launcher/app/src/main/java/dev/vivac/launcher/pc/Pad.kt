@@ -65,7 +65,7 @@ object Pad {
     private const val MAX_TEXT_BYTES = 4000
     private val WINDOW = Regex("^0x[0-9a-f]{1,16}:[0-9]{1,9}$")
     private val COMBO = Regex("^(esc|enter|tab|shift\\+tab|up|down|left|right|backspace|[0-9a-z])$")
-    private val ASK_ID = Regex("^[0-9a-f]{1,16}$")
+    private val ASK_ID = Regex("^[0-9a-f]{8}$")
     private val LAUNCH = setOf("claude", "codex")
 
     /** Pins a window (`ADDR:KID`) so its text comes as `n term`; null unpins. Null back for a key that is not one. */

@@ -52,7 +52,7 @@ data class Dir(val i: Int, val label: String)
 object SessionModel {
     private val WINDOW = Regex("^0x[0-9a-f]{1,16}:[0-9]{1,9}$")
     private val KEY = Regex("^([0-9a-z]|esc|enter)$")
-    private val ASK_ID = Regex("^[0-9a-f]{1,16}$")
+    private val ASK_ID = Regex("^[0-9a-f]{8}$")
     private val AGENTS = setOf("claude", "codex", "hermes")
     private val STATES = setOf("needs", "turn", "working", "listen")
     private val LAUNCHABLE = setOf("claude", "codex")
