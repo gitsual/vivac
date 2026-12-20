@@ -1,0 +1,239 @@
+package dev.vivac.launcher.pc
+
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.test.assertCountEquals
+import androidx.compose.ui.test.assertHeightIsAtLeast
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsEnabled
+import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.assertIsSelected
+import androidx.compose.ui.test.assertWidthIsEqualTo
+import androidx.compose.ui.test.assertHeightIsEqualTo
+import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onAllNodesWithTag
+import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performImeAction
+import androidx.compose.ui.test.performTextInput
+import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.swipeLeft
+import androidx.compose.ui.test.swipeRight
+import androidx.compose.ui.unit.dp
+import androidx.test.ext.junit.runners.AndroidJUnit4
+import org.junit.Assert.assertEquals
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+
+@RunWith(AndroidJUnit4::class)
+class PcSessionScreenTest {
+    @get:Rule val compose = createComposeRule()
+
+    private val w = "0xabc:7"
+    private val sent = mutableListOf<String>()
+    private val voices = mutableListOf<Pair<String, Int>>()
+    private val picked = mutableListOf<String>()
+    private var backs = 0
+    private var online by mutableStateOf(true)
+    private var model by mutableStateOf(Workspaces())
+
+    private val session = NativeSession(sendVoice = { win, wav -> voices += win to wav.size }, send = { sent += it })
+
+    private fun entry(key: String, state: String, title: String, ask: String = "") =
+        """{"w":"$key","a":"0xabc","ws":12,"agent":"claude","state":"$state","title":"$title","last":"","dir":"~/proj"$ask}"""
+
+    private val ask = ""","ask":{"id":"a1b2c3d4","q":"Run this?","cmd":"ls -la","opts":[{"k":"1","label":"Sí, esta vez"},{"k":"2","label":"Sí, siempre"},{"k":"4","label":"Otra cosa"},{"k":"3","label":"No"}]}"""
+
+    private fun setUp(vararg sessions: String, caps: String = """{"v":1,"sess":1,"send":1}""", term: String? = """{"w":"$w","l":["make","built"]}""") {
+        session.setOnline(true); session.setVisible(true)
+        session.hear("caps $caps")
+        session.hear("sess {\"s\":[${sessions.joinToString(",")}]}")
+        if (term != null) session.hear("term $term")
+        sent.clear()
+        model = session.model.value
+        compose.setContent {
+            PcSessionScreen(model, w, session, online, onSelect = { picked += it.w }, onBack = { backs++ }, voice = null)
+        }
+    }
+
+    @Test
+    fun `there is exactly one terminal and it shows the pinned text`() {
+        setUp(entry(w, "turn", "api"))
+        compose.onAllNodesWithTag("terminal").assertCountEquals(1)
+        compose.onNodeWithTag("terminal").assertIsDisplayed()
+        compose.onNodeWithText("built", substring = true).assertIsDisplayed()
+    }
+
+    @Test
+    fun `phone-native S9 when the computer never answers the pin the terminal is empty and nothing breaks`() {
+        setUp(entry(w, "turn", "api"), term = null)
+        compose.onAllNodesWithTag("terminal").assertCountEquals(1)
+        compose.onNodeWithText("Esperando el texto de la sesión…").assertIsDisplayed()
+    }
+
+    @Test
+    fun `the text of another window is not shown in this one`() {
+        setUp(entry(w, "turn", "api"), term = """{"w":"0xabc:9","l":["secret"]}""")
+        compose.onAllNodesWithText("secret", substring = true).assertCountEquals(0)
+    }
+
+    @Test
+    fun `tabs are 44 dp, named by the title, the open one inverted, with a dot for a session that needs you, and a tap picks it`() {
+        setUp(entry(w, "turn", "api"), entry("0xabc:8", "needs", "web"), entry("0xabc:9", "working", "db"))
+        compose.onNodeWithContentDescription("api").assertWidthIsEqualTo(44.dp).assertHeightIsEqualTo(44.dp).assertIsSelected()
+        compose.onNodeWithContentDescription("web, necesita atención").assertWidthIsEqualTo(44.dp)
+        compose.onAllNodesWithTag("needs-dot", useUnmergedTree = true).assertCountEquals(1)
+        compose.onNodeWithContentDescription("db").performClick()
+        assertEquals(listOf("0xabc:9"), picked)
+    }
+
+    @Test
+    fun `S18 swiping the terminal moves to the next or the previous session`() {
+        setUp(entry("0xabc:6", "turn", "first"), entry(w, "turn", "api"), entry("0xabc:8", "turn", "last"))
+        compose.onNodeWithTag("terminal").performTouchInput { swipeLeft() }
+        compose.onNodeWithTag("terminal").performTouchInput { swipeRight() }
+        assertEquals(listOf("0xabc:8", "0xabc:6"), picked)
+    }
+
+    @Test
+    fun `swiping past the first or the last stays where it is`() {
+        setUp(entry(w, "turn", "api"))
+        compose.onNodeWithTag("terminal").performTouchInput { swipeLeft() }
+        compose.onNodeWithTag("terminal").performTouchInput { swipeRight() }
+        assertEquals(emptyList<String>(), picked)
+    }
+
+    @Test
+    fun `back goes back, it is 48 dp and described`() {
+        setUp(entry(w, "turn", "api"))
+        compose.onNodeWithContentDescription("Volver").assertHeightIsAtLeast(48.dp).performClick()
+        assertEquals(1, backs)
+    }
+
+    @Test
+    fun `the title says who and where`() {
+        setUp(entry(w, "turn", "api"))
+        compose.onNodeWithText("api", useUnmergedTree = true).assertExists()
+        compose.onNodeWithText("claude · Escritorio 12 · ~/proj").assertIsDisplayed()
+    }
+
+    @Test
+    fun `S7 the card has the question, the command and one 48 dp button for each option, three visible and the rest behind Mas`() {
+        setUp(entry(w, "needs", "api", ask))
+        compose.onNodeWithTag("ask-card").assertIsDisplayed()
+        compose.onNodeWithText("Run this?").assertIsDisplayed()
+        compose.onNodeWithText("ls -la").assertIsDisplayed()
+        compose.onNodeWithText("Sí, esta vez").assertHeightIsAtLeast(48.dp)
+        compose.onNodeWithText("Sí, siempre").assertIsDisplayed()
+        compose.onNodeWithText("Otra cosa").assertIsDisplayed()
+        compose.onAllNodesWithText("No").assertCountEquals(0)
+        compose.onNodeWithText("Más").assertHeightIsAtLeast(48.dp).performClick()
+        compose.onNodeWithText("No").performClick()
+        assertEquals(listOf("s k $w 3 a1b2c3d4"), sent)
+    }
+
+    @Test
+    fun `a tap sends the option's own key with the prompt's id and then the buttons wait for a new prompt`() {
+        setUp(entry(w, "needs", "api", ask))
+        compose.onNodeWithText("Sí, esta vez").performClick()
+        assertEquals(listOf("s k $w 1 a1b2c3d4"), sent)
+        compose.onNodeWithText("Sí, siempre").assertIsNotEnabled().performClick()
+        compose.onNodeWithText("Otra cosa").assertIsNotEnabled()
+        assertEquals(1, sent.size)
+        // A new prompt (new id) is answerable again.
+        session.hear("sess {\"s\":[${entry(w, "needs", "api", ask.replace("a1b2c3d4", "ffeeddcc"))}]}")
+        model = session.model.value
+        compose.waitForIdle()
+        compose.onNodeWithText("Sí, esta vez").assertIsEnabled().performClick()
+        assertEquals("s k $w 1 ffeeddcc", sent.last())
+    }
+
+    @Test
+    fun `S8 without caps send the card, the composer and the mic are disabled, say so, and send nothing`() {
+        setUp(entry(w, "needs", "api", ask), caps = """{"v":1,"sess":1}""")
+        compose.onNodeWithText("Requiere PC actualizado").assertIsDisplayed()
+        compose.onNodeWithContentDescription("Sí, esta vez, requiere PC actualizado").assertIsNotEnabled().performClick()
+        compose.onNodeWithContentDescription("Interrumpir (Esc)").assertIsNotEnabled().performClick()
+        compose.onNodeWithContentDescription("Dictar").assertIsNotEnabled().performClick()
+        compose.onNodeWithTag("composer").assertIsNotEnabled()
+        assertEquals(emptyList<String>(), sent)
+    }
+
+    @Test
+    fun `offline nothing can be tapped`() {
+        setUp(entry(w, "needs", "api", ask))
+        online = false
+        compose.waitForIdle()
+        compose.onNodeWithText("Sí, esta vez").assertIsNotEnabled().performClick()
+        compose.onNodeWithContentDescription("Interrumpir (Esc)").assertIsNotEnabled()
+        compose.onNodeWithTag("composer").assertIsNotEnabled()
+        assertEquals(emptyList<String>(), sent)
+    }
+
+    @Test
+    fun `S9 the composer sends the text to that window then Enter to it, never the focused window`() {
+        setUp(entry(w, "turn", "api"))
+        compose.onNodeWithText("Mensaje").assertIsDisplayed()
+        compose.onNodeWithTag("composer").assertHeightIsAtLeast(48.dp).performTextInput("ls")
+        compose.onNodeWithTag("composer").performImeAction()
+        assertEquals(listOf("s t $w ls", "s k $w enter"), sent)
+        compose.onAllNodesWithText("ls").assertCountEquals(0)
+    }
+
+    @Test
+    fun `an empty message sends nothing`() {
+        setUp(entry(w, "turn", "api"))
+        compose.onNodeWithTag("composer").performImeAction()
+        assertEquals(emptyList<String>(), sent)
+    }
+
+    @Test
+    fun `Esc is 48 dp, interrupts that window, and there is no control for Ctrl C`() {
+        setUp(entry(w, "turn", "api"))
+        compose.onNodeWithContentDescription("Interrumpir (Esc)").assertHeightIsAtLeast(48.dp).performClick()
+        assertEquals(listOf("s k $w esc"), sent)
+        compose.onAllNodesWithText("Ctrl", substring = true, ignoreCase = true).assertCountEquals(0)
+    }
+
+    @Test
+    fun `the mic records and the note goes to that window only with caps send`() {
+        val note = VoiceNote(FakeRecorder(), send = { error("never the focus-bound note") })
+        note.sendTo = { win, wav -> session.voice(win, wav) }
+        session.setOnline(true); session.setVisible(true)
+        session.hear("""caps {"v":1,"sess":1,"send":1}""")
+        session.hear("sess {\"s\":[${entry(w, "turn", "api")}]}")
+        model = session.model.value
+        compose.setContent { PcSessionScreen(model, w, session, online, onSelect = {}, onBack = {}, voice = VoicePort(note, FakeMic(), { sent += "say $it" })) }
+        compose.onNodeWithContentDescription("Dictar").assertHeightIsAtLeast(48.dp).performClick()
+        compose.onNodeWithContentDescription("Enviar dictado").performClick()
+        assertEquals(1, voices.size)
+        assertEquals(w, voices[0].first)
+        compose.onNodeWithContentDescription("Dictar").assertIsDisplayed()
+    }
+
+    @Test
+    fun `without microphone permission it says so and records nothing`() {
+        val note = VoiceNote(FakeRecorder(), send = {})
+        session.setOnline(true); session.setVisible(true)
+        session.hear("""caps {"v":1,"sess":1,"send":1}""")
+        session.hear("sess {\"s\":[${entry(w, "turn", "api")}]}")
+        model = session.model.value
+        compose.setContent { PcSessionScreen(model, w, session, online, onSelect = {}, onBack = {}, voice = VoicePort(note, FakeMic(grant = false), { sent += "say $it" })) }
+        compose.onNodeWithContentDescription("Dictar").performClick()
+        assertEquals(listOf("say Sin permiso de micrófono"), sent.filter { it.startsWith("say") })
+        compose.onNodeWithContentDescription("Dictar").assertIsDisplayed()
+    }
+
+    @Test
+    fun `a session that is gone shows its place empty and the composer off`() {
+        setUp(entry("0xabc:8", "turn", "other"))
+        compose.onNodeWithText("Sesión cerrada").assertIsDisplayed()
+        compose.onNodeWithTag("composer").assertIsNotEnabled()
+        compose.onNodeWithContentDescription("Interrumpir (Esc)").assertIsNotEnabled()
+    }
+}

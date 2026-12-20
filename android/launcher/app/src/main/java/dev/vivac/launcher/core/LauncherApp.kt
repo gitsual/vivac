@@ -102,6 +102,8 @@ fun LauncherApp(
         androidx.compose.runtime.LaunchedEffect(nativeSession) { nativeSession.follow(pc) }
         val nativeInView = started && launcher.page == Launcher.NATIVE_PAGE && launcher.screen == Screen.CAMPAMENTO
         androidx.compose.runtime.LaunchedEffect(nativeSession, nativeInView) { nativeSession.setVisible(nativeInView) }
+        // A note aimed at a window (the session screen's mic) goes through the session, which refuses it without `caps.send`.
+        androidx.compose.runtime.LaunchedEffect(nativeSession, voice) { voice?.sendTo = nativeSession::voice }
     }
     // The screens pushed above page -3 (a session, the new-session form): held here so Back pops them before the page.
     var ordenador by remember { androidx.compose.runtime.mutableStateOf(dev.vivac.launcher.pc.OrdenadorNav()) }
@@ -269,12 +271,16 @@ fun LauncherApp(
                 if (launcher.page == Launcher.NATIVE_PAGE && nativeSession != null) {
                     val model by nativeSession.model.collectAsState()
                     dev.vivac.launcher.pc.OrdenadorLayer(ordenador, onBack = { ordenador = ordenador.back() }) { screen ->
-                        val title = when (screen) {
-                            is dev.vivac.launcher.pc.OrdenadorScreen.Session -> model.sessions.firstOrNull { it.w == screen.w }?.title.orEmpty().ifEmpty { "Sesión" }
-                            is dev.vivac.launcher.pc.OrdenadorScreen.Hermes -> "Hermes"
-                            else -> "Nueva sesión"
+                        when (screen) {
+                            is dev.vivac.launcher.pc.OrdenadorScreen.Session -> dev.vivac.launcher.pc.PcSessionScreen(
+                                model, screen.w, nativeSession, pcOnline != null,
+                                onSelect = { ordenador = ordenador.session(it.w, it.agent) },
+                                onBack = { ordenador = ordenador.back() },
+                                voice = voicePort,
+                            )
+                            is dev.vivac.launcher.pc.OrdenadorScreen.Hermes -> dev.vivac.launcher.pc.PendingScreen("Hermes") { ordenador = ordenador.back() }
+                            else -> dev.vivac.launcher.pc.PendingScreen("Nueva sesión") { ordenador = ordenador.back() }
                         }
-                        dev.vivac.launcher.pc.PendingScreen(title) { ordenador = ordenador.back() }
                     }
                 }
             }

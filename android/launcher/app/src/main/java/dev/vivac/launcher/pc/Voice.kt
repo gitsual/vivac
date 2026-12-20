@@ -61,6 +61,12 @@ class VoiceNote(
     private val live = MutableStateFlow<VoiceState>(VoiceState.Idle)
     val state: StateFlow<VoiceState> = live.asStateFlow()
 
+    /** Where a note aimed at one window goes (its key and the WAV); the plain [send] is for the focused window. */
+    var sendTo: (String, ByteArray) -> Unit = { _, _ -> }
+
+    /** The window the next note is for; null (the default) sends it as the plain voice note. Cleared once the note is sent or dropped. */
+    var aim: String? = null
+
     /** Starts recording; false (and still idle) when the microphone would not start. */
     fun record(): Boolean {
         if (live.value is VoiceState.Recording) return true
@@ -73,12 +79,16 @@ class VoiceNote(
         if (live.value !is VoiceState.Recording) return
         live.value = VoiceState.Idle
         val pcm = recorder.stop()
-        if (pcm.isNotEmpty()) send(Voice.wav(pcm))
+        val window = aim
+        aim = null
+        if (pcm.isEmpty()) return
+        if (window != null) sendTo(window, Voice.wav(pcm)) else send(Voice.wav(pcm))
     }
 
     fun discard() {
         if (live.value !is VoiceState.Recording) return
         live.value = VoiceState.Idle
+        aim = null
         recorder.cancel()
     }
 

@@ -1,0 +1,240 @@
+package dev.vivac.launcher.pc
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import dev.vivac.launcher.theme.Brand
+import dev.vivac.launcher.theme.Glyph
+import dev.vivac.launcher.theme.Ink
+import dev.vivac.launcher.theme.LineIcon
+import dev.vivac.launcher.theme.Type
+import dev.vivac.launcher.ui.agentGlyph
+
+private val Round = RoundedCornerShape(16.dp)
+
+/**
+ * One agent session of the computer, full screen: the tabs of the open sessions, ONE terminal with the pinned window's text
+ * (swipe it to move between sessions), the permission card when the agent is asking, and the composer. Everything is sent
+ * to window [w] by name through [session]; the focused window of the computer is never touched. Without `caps.send`, or
+ * offline, every control that sends is disabled.
+ */
+@Composable
+fun PcSessionScreen(
+    model: Workspaces,
+    w: String,
+    session: NativeSession,
+    online: Boolean,
+    onSelect: (PcSession) -> Unit,
+    onBack: () -> Unit,
+    voice: VoicePort?,
+    modifier: Modifier = Modifier,
+) {
+    val tabs = model.sessions.filter { it.agent != "none" }.sortedWith(compareBy({ it.ws }, { it.w }))
+    val current = model.sessions.firstOrNull { it.w == w }
+    val canSend = online && model.caps?.send == true
+    val at = tabs.indexOfFirst { it.w == w }
+    Column(modifier.fillMaxSize().imePadding().padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+            Box(
+                Modifier.size(48.dp).clip(Round).clickable(role = Role.Button, onClick = onBack).semantics { contentDescription = "Volver" },
+                contentAlignment = Alignment.Center,
+            ) { LineIcon(Glyph.BACK, Ink.text, 24.dp) }
+            Row(Modifier.weight(1f), horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally)) {
+                tabs.forEach { Tab(it, it.w == w) { onSelect(it) } }
+            }
+        }
+        Column {
+            Text(current?.title ?: "Sesión cerrada", style = Type.section, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            if (current != null) Text(listOf(current.agent, "Escritorio ${current.ws}", current.dir).filter { it.isNotEmpty() }.joinToString(" · "), style = Type.cota)
+        }
+        if (online && model.caps?.send != true) Text("Requiere PC actualizado", style = Type.small)
+        Terminal(model.term?.takeIf { it.w == w }?.lines, Modifier.weight(1f)) { step ->
+            tabs.getOrNull(at + step)?.takeIf { at >= 0 }?.let(onSelect)
+        }
+        current?.ask?.let { AskCard(it, canSend, model.caps?.send == true) { k -> session.key(w, k, it.id) } }
+        Composer(canSend && current != null, w, session, voice)
+    }
+}
+
+/** One 44 dp tab: the agent's glyph, the title for a screen reader, the open one as the inverted block, a dot when it needs you. */
+@Composable
+private fun Tab(s: PcSession, open: Boolean, onClick: () -> Unit) {
+    val needs = s.state == "needs"
+    Box(
+        Modifier
+            .size(44.dp)
+            .clip(RoundedCornerShape(14.dp))
+            .background(if (open) Brand.papel100 else Brand.noche800)
+            .selectable(selected = open, role = Role.Tab, onClick = onClick)
+            .semantics { contentDescription = s.title + if (needs) ", necesita atención" else "" },
+        contentAlignment = Alignment.Center,
+    ) {
+        LineIcon(agentGlyph(s.agent), if (open) Brand.noche900 else Brand.papel300, 20.dp)
+        if (needs) Box(Modifier.align(Alignment.TopEnd).offset((-4).dp, 4.dp).size(8.dp).testTag("needs-dot").clip(CircleShape).background(Brand.frontal400))
+    }
+}
+
+/** The one terminal of the screen: the tail of [lines] that fits, mono 12/16; a horizontal swipe asks for the next or previous session. */
+@Composable
+private fun Terminal(lines: List<String>?, modifier: Modifier, swiped: (Int) -> Unit) {
+    var drag by remember { mutableStateOf(0f) }
+    val reach = with(LocalDensity.current) { 64.dp.toPx() }
+    BoxWithConstraints(
+        modifier
+            .fillMaxWidth()
+            .testTag("terminal")
+            .clip(RoundedCornerShape(24.dp))
+            .background(Brand.noche950)
+            .border(1.dp, Brand.noche850, RoundedCornerShape(24.dp))
+            .pointerInput(Unit) {
+                detectHorizontalDragGestures(
+                    onDragStart = { drag = 0f },
+                    onDragEnd = { if (drag <= -reach) swiped(1) else if (drag >= reach) swiped(-1) },
+                ) { _, delta -> drag += delta }
+            }
+            .padding(16.dp),
+        contentAlignment = if (lines != null) Alignment.BottomStart else Alignment.Center,
+    ) {
+        if (lines == null) {
+            Text("Esperando el texto de la sesión…", style = Type.small)
+        } else {
+            val density = LocalDensity.current
+            val glyph = with(density) { Type.mono.fontSize.toPx() * 0.6f }
+            val rowPx = with(density) { Type.mono.lineHeight.toPx() }
+            val cols = (with(density) { (maxWidth - 32.dp).toPx() } / glyph).toInt().coerceAtLeast(1)
+            val fit = (with(density) { (maxHeight - 32.dp).toPx() } / rowPx).toInt().coerceAtLeast(1)
+            Text(tailRows(lines, cols, fit).joinToString("\n"), Modifier.fillMaxWidth(), style = Type.mono.copy(color = Ink.text), softWrap = false, overflow = TextOverflow.Clip)
+        }
+    }
+}
+
+/** The agent's question with one 48 dp button for each option it printed; each answers that very prompt once. */
+@Composable
+private fun AskCard(ask: Ask, canSend: Boolean, serverCanSend: Boolean, answer: (String) -> Unit) {
+    var answered by remember(ask.id) { mutableStateOf(false) }
+    var more by remember(ask.id) { mutableStateOf(false) }
+    val enabled = canSend && !answered
+    val shown = if (more) ask.opts else ask.opts.take(3)
+    Column(
+        Modifier.fillMaxWidth().testTag("ask-card").clip(RoundedCornerShape(24.dp)).border(1.dp, Brand.frontal400, RoundedCornerShape(24.dp)).background(Ink.surface).padding(16.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+            LineIcon(Glyph.NEEDS, Ink.accentText, 16.dp)
+            Text("Te necesita", style = Type.cota.copy(color = Ink.accentText))
+        }
+        if (ask.q.isNotEmpty()) Text(ask.q, style = Type.body)
+        if (ask.cmd.isNotEmpty()) Text(ask.cmd, style = Type.mono.copy(color = Ink.text), modifier = Modifier.fillMaxWidth().background(Brand.noche950, RoundedCornerShape(12.dp)).padding(12.dp))
+        shown.forEach { o ->
+            AskButton(o.label, enabled, if (serverCanSend) o.label else "${o.label}, requiere PC actualizado") { answered = true; answer(o.k) }
+        }
+        if (ask.opts.size > 3 && !more) AskButton("Más", true, "Más opciones") { more = true }
+    }
+}
+
+@Composable
+private fun AskButton(label: String, enabled: Boolean, description: String, onClick: () -> Unit) {
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .heightIn(min = 48.dp)
+            .clip(Round)
+            .border(1.dp, Ink.borderControl, Round)
+            .clickable(enabled = enabled, role = Role.Button, onClick = onClick)
+            .semantics { contentDescription = description }
+            .padding(horizontal = 16.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) { Text(label, style = Type.body.copy(color = if (enabled) Ink.text else Ink.textMuted), maxLines = 1, overflow = TextOverflow.Ellipsis) }
+}
+
+/** Esc, the message field and the mic; all go to window [w] by name, and none exists for Ctrl+C. */
+@Composable
+private fun Composer(enabled: Boolean, w: String, session: NativeSession, voice: VoicePort?) {
+    var text by remember { mutableStateOf("") }
+    val recording = voice?.note?.state?.collectAsState()?.value is VoiceState.Recording
+    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+        IconButton(Glyph.REPLY, "Interrumpir (Esc)", enabled) { session.key(w, "esc") }
+        BasicTextField(
+            text,
+            { text = it },
+            Modifier
+                .weight(1f)
+                .heightIn(min = 48.dp)
+                .testTag("composer")
+                .clip(Round)
+                .border(1.dp, Ink.borderControl, Round)
+                .padding(horizontal = 16.dp),
+            enabled = enabled,
+            textStyle = Type.body,
+            cursorBrush = SolidColor(Ink.text),
+            singleLine = true,
+            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
+            keyboardActions = KeyboardActions(onSend = { if (text.isNotEmpty()) { session.text(w, text); session.key(w, "enter"); text = "" } }),
+            decorationBox = { field ->
+                Box(Modifier.heightIn(min = 48.dp), contentAlignment = Alignment.CenterStart) {
+                    if (text.isEmpty()) Text("Mensaje", style = Type.body.copy(color = Ink.textMuted))
+                    field()
+                }
+            },
+        )
+        IconButton(Glyph.MIC, if (recording) "Enviar dictado" else "Dictar", enabled && voice != null, primary = true) {
+            val port = voice ?: return@IconButton
+            if (recording) port.note.send() else port.permission.ask { ok ->
+                if (!ok) port.say("Sin permiso de micrófono") else { port.note.aim = w; if (!port.note.record()) { port.note.aim = null; port.say("No se pudo abrir el micrófono") } }
+            }
+        }
+    }
+}
+
+@Composable
+private fun IconButton(glyph: String, description: String, enabled: Boolean, primary: Boolean = false, onClick: () -> Unit) {
+    Box(
+        Modifier
+            .size(48.dp)
+            .clip(Round)
+            .background(if (primary) Ink.text else Ink.surface)
+            .border(1.dp, Ink.borderControl, Round)
+            .clickable(enabled = enabled, role = Role.Button, onClick = onClick)
+            .semantics { contentDescription = description },
+        contentAlignment = Alignment.Center,
+    ) { LineIcon(glyph, if (primary) Ink.onPrimary else if (enabled) Ink.text else Ink.textMuted, 20.dp) }
+}

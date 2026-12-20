@@ -101,4 +101,27 @@ class VoiceTest {
         assertEquals(0, r.stop().size)
         AudioRecorder()
     }
+
+    @Test
+    fun `a note aimed at a window goes to that window and not the plain way, then the aim is gone`() {
+        val aimed = mutableListOf<Pair<String, Int>>()
+        note.sendTo = { w, wav -> aimed += w to wav.size }
+        note.aim = "0xabc:7"
+        note.record(); note.send()
+        assertEquals(listOf("0xabc:7" to 48), aimed)
+        assertEquals(emptyList<ByteArray>(), sent)
+        note.record(); note.send()
+        assertEquals("the next one is plain again", 1, sent.size)
+    }
+
+    @Test
+    fun `discarding drops the aim, and silence is sent nowhere`() {
+        note.aim = "0xabc:7"
+        note.record(); note.discard()
+        assertEquals(null, note.aim)
+        rec.pcm = ByteArray(0)
+        note.aim = "0xabc:7"
+        note.record(); note.send()
+        assertEquals(emptyList<ByteArray>(), sent)
+    }
 }
