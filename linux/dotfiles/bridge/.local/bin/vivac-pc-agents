@@ -1,0 +1,220 @@
+#!/usr/bin/env python3
+"""Which coding agent runs in a kitty window and what it is doing (docs/bridge.md).
+
+  vivac-pc-agents classify AGENT < screen.txt   print {"state","ask","last"} as JSON
+
+A module for vivac-pc-pad (loaded once with importlib) and a small CLI. Pure here: no
+kitty, no Hyprland. The rules are tables written from the screens in
+tests/fixtures/pc-agents; an agent release that changes its wording changes a table.
+
+agent_of(window): the agent is read from the first foreground process of a `kitty @ ls`
+window: the basename of cmdline[0], or of the first argument that is not a flag when
+cmdline[0] is an interpreter (node, python, bun, deno). claude, codex, codex-* and hermes
+match; anything else is "none". The window title is never used.
+
+classify(agent, text) -> (state, ask, last)
+  state  "needs" (a permission prompt), "working" (the interrupt hint or a background
+         wait), "turn" (the input prompt waits for you) or "" (unknown, never guessed)
+  ask    None, or {"id","q","cmd","opts":[{"k","label"}]}: q the question (120), cmd what is
+         being asked about (400), at most 4 options exactly as printed (k = the digit shown
+         beside the label, label 60), id = sha1(agent, q, cmd, labels) as 8 hex digits
+  last   the last line of the agent's own output (120), never the prompt box or status rows
+Order: needs, working, turn. needs wants a question in the last 20 lines with no idle input
+prompt after it, and either 2 options or a "cancel" hint (then there is no ask). working and
+turn look at the last 10 lines. Hermes has no rules yet (its prompt symbol, skin and locale
+are configurable): its state is always "".
+"""
+import hashlib
+import json
+import os
+import re
+import sys
+
+AGENTS = ("claude", "codex", "hermes")
+INTERPRETERS = {"node", "nodejs", "bun", "deno"}
+ANSI_RE = re.compile(r"\x1b\[[0-?]*[ -/]*[@-~]|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)|\x1b[@-Z\\-_]")
+Q_LINES, TAIL_LINES, CMD_LINES = 20, 10, 8
+Q_MAX, CMD_MAX, LAST_MAX, LABEL_MAX, OPTS_MAX = 120, 400, 120, 60, 4
+CLAUDE_BOX = re.compile(r"^[─━]{3,}$")
+
+
+def _rx(*patterns):
+    return [re.compile(p) for p in patterns]
+
+
+# Each table was written from the fixtures of that agent (never from memory):
+#   q       the question line (after the box borders are stripped)
+#   opt     a printed option: group 1 = the digit that selects it, group 2 = its label
+#   hint    a trailing "(y)" shortcut hint that is not part of the label
+#   cancel  a footer that shows a prompt is open even when no option could be read
+#   working / turn   what the last TAIL_LINES lines show while it works / waits
+#   idle_box  True: an idle prompt is a rule line followed by the prompt line
+#   cut     a row that starts a footer block (a wrapped recap): it and what follows are chrome
+#   chrome  rows that are not the agent's own words (borders, prompt, status, spinner)
+#   cmd     "before" (the panel body sits above the question) or "after" (below it)
+RULES = {
+    "claude": {
+        "q": _rx(r"^(?:Do you want|Would you like|Do you wish) .+\?$"),
+        "opt": re.compile(r"^(?:[❯›>]\s*)?(\d)\.\s+(.+)$"),
+        "hint": None,
+        "cancel": _rx(r"(?i)^esc to cancel"),
+        "working": _rx(r"esc to interrupt", r"^[✻✶✳✢✽·*∗]\s+Waiting for \d+ background"),
+        "turn": _rx(r"^❯(?!\s*\d+\.)"),
+        "idle_box": True,
+        "chrome": _rx(r"^[─━╭╰]", r"^❯", r"^⏵⏵", r"^\?\s+for shortcuts", r"[█░]{3,}",
+                      r"^[✻✶✳✢✽※]\s", r"^[\d,.]+k?\s+tokens$"),
+        "cut": _rx(r"^※\s"),
+        "cmd": "before",
+    },
+    "codex": {
+        "q": _rx(r"^(?:Would you like|Do you want) .+\?$"),
+        "opt": re.compile(r"^(?:[›❯>]\s*)?(\d)\.\s+(.+)$"),
+        "hint": re.compile(r"\s+\((?:[a-z]|esc)\)$"),
+        "cancel": _rx(r"(?i)^press enter to confirm"),
+        "working": _rx(r"esc to interrupt"),
+        "turn": _rx(r"^›(?!\s*\d+\.)"),
+        "idle_box": False,
+        "chrome": _rx(r"^›", r"^\?\s+for shortcuts", r"context left$", r"^•\s+Working\b", r"^Press enter", r"^⏎"),
+        "cmd": "after",
+    },
+    "hermes": {
+        "q": [], "opt": None, "hint": None, "cancel": [], "working": [], "turn": [], "idle_box": False,
+        "chrome": _rx(r"^❯", r"^[⠁-⣿]"),
+        "cmd": "before",
+    },
+}
+
+
+def agent_of(window):
+    """The agent running in one `kitty @ ls` window: "claude", "codex", "hermes" or "none"."""
+    fg = window.get("foreground_processes") if isinstance(window, dict) else None
+    if not isinstance(fg, list) or not fg or not isinstance(fg[0], dict):
+        return "none"
+    cmd = fg[0].get("cmdline")
+    if not isinstance(cmd, list) or not cmd or not all(isinstance(a, str) for a in cmd):
+        return "none"
+    name = _base(cmd[0])
+    if name in INTERPRETERS or re.fullmatch(r"python[0-9.]*", name):
+        rest = [a for a in cmd[1:] if not a.startswith("-")]
+        name = _base(rest[0]) if rest else ""
+    return name if name in AGENTS else ("codex" if name.startswith("codex-") else "none")
+
+
+def _base(arg):
+    return re.sub(r"\.(?:js|mjs|cjs|py)$", "", os.path.basename(arg))
+
+
+def _clean(text):
+    """The non-empty lines of a screen: no ANSI, NBSP as a space, panel borders stripped."""
+    out = []
+    for raw in (text or "").splitlines():
+        line = ANSI_RE.sub("", raw).replace("\u00a0", " ").rstrip()
+        stripped = line.strip()
+        if len(stripped) >= 2 and stripped[0] in "│┃" and stripped[-1] in "│┃":
+            line = stripped[1:-1]
+        elif stripped[:1] in ("│", "┃"):
+            line = stripped[1:]
+        line = line.strip()
+        if line:
+            out.append(line)
+    return out
+
+
+def _any(patterns, lines):
+    return any(p.search(l) for p in patterns for l in lines)
+
+
+def _idle_at(rules, lines, i):
+    """Is lines[i] where an idle input prompt starts?"""
+    if rules["idle_box"]:
+        return (CLAUDE_BOX.match(lines[i]) is not None and i + 1 < len(lines)
+                and any(p.match(lines[i + 1]) for p in rules["turn"]))
+    return any(p.match(lines[i]) for p in rules["turn"])
+
+
+def _squash(parts, limit):
+    return " ".join(" ".join(parts).split())[:limit]
+
+
+def _ask(agent, rules, lines, qi):
+    """The needs result for the question at lines[qi]: (ask or None), or False when it is not a prompt."""
+    after = lines[qi + 1:]
+    if any(_idle_at(rules, lines, i) for i in range(qi + 1, len(lines))):
+        return False
+    opts = []
+    first_opt = None
+    for n, line in enumerate(after):
+        m = rules["opt"].match(line) if rules["opt"] else None
+        if not m:
+            continue
+        first_opt = n if first_opt is None else first_opt
+        label = m.group(2).strip()
+        if rules["hint"]:
+            label = rules["hint"].sub("", label)
+        if len(opts) < OPTS_MAX:
+            opts.append({"k": m.group(1), "label": label[:LABEL_MAX]})
+    if len(opts) < 2:
+        return None if _any(rules["cancel"], after) else False
+    if rules["cmd"] == "after":
+        body = after[:first_opt]
+    else:
+        body = []
+        for line in reversed(lines[max(0, qi - CMD_LINES):qi]):
+            if line.startswith(("╭", "╰", "─", "━")):
+                body = body[:-1] if line.startswith("╭") and body else body
+                break
+            body.append(line)
+        body.reverse()
+    q = lines[qi][:Q_MAX]
+    cmd = _squash(body, CMD_MAX)
+    digest = hashlib.sha1("\x1f".join([agent, q, cmd] + [o["label"] for o in opts]).encode("utf-8")).hexdigest()[:8]
+    return {"id": digest, "q": q, "cmd": cmd, "opts": opts}
+
+
+def _last(rules, lines):
+    for i in range(len(lines) - 1, -1, -1):
+        if _idle_at(rules, lines, i):
+            lines = lines[:i]
+            break
+    for i in range(len(lines) - 1, -1, -1):
+        if _any(rules.get("cut", []), [lines[i]]):
+            lines = lines[:i]
+            break
+    for line in reversed(lines):
+        if not _any(rules["chrome"], [line]):
+            return line[:LAST_MAX]
+    return ""
+
+
+def classify(agent, text):
+    """(state, ask, last) for one agent's screen text. An unknown agent or screen is ("", None, "")."""
+    rules = RULES.get(agent)
+    lines = _clean(text)
+    if rules is None or not lines:
+        return "", None, ""
+    start = max(0, len(lines) - Q_LINES)
+    for qi in range(len(lines) - 1, start - 1, -1):
+        if any(p.match(lines[qi]) for p in rules["q"]):
+            ask = _ask(agent, rules, lines, qi)
+            if ask is not False:
+                return "needs", ask, lines[qi][:LAST_MAX]
+            break
+    tail = lines[-TAIL_LINES:]
+    if _any(rules["working"], tail):
+        return "working", None, _last(rules, lines)
+    if _any(rules["turn"], tail):
+        return "turn", None, _last(rules, lines)
+    return "", None, _last(rules, lines)
+
+
+def main(argv):
+    if len(argv) == 3 and argv[1] == "classify" and argv[2] in AGENTS:
+        state, ask, last = classify(argv[2], sys.stdin.buffer.read().decode("utf-8", "replace"))
+        print(json.dumps({"state": state, "ask": ask, "last": last}, ensure_ascii=False))
+        return 0
+    print(__doc__.split("\n\n")[0], file=sys.stderr)
+    return 2
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv))

@@ -4,7 +4,8 @@
 
 ✻ Worked for 39s · done 19:57
 
-※ recap: Goal: finish the settings screen. Tests pass; next is the shortcuts. (turn off recaps in /config)
+※ recap: Goal: finish the settings screen. Tests pass; next is the shortcuts and then
+  the final review pass. (turn off recaps in /config)
                                                                          268394 tokens
 ────────────────────────────────────────────────────────────
 ❯ 

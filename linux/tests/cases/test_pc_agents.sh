@@ -1,0 +1,123 @@
+#!/usr/bin/env bash
+set -Eeuo pipefail
+
+# The agent classifier of the phone's sessions page (vivac-pc-agents): which agent runs in a
+# kitty window (from `kitty @ ls`, never the title) and what it is doing (from the screen
+# text), checked against the fixtures in tests/fixtures/pc-agents. Pure: no kitty, no
+# Hyprland, no network, no graphical session.
+
+repo_root="${REPO_ROOT:-$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../.." && pwd -P)}"
+tool="$repo_root/dotfiles/bridge/.local/bin/vivac-pc-agents"
+fixtures="$repo_root/tests/fixtures/pc-agents"
+[[ -f "$tool" ]] || {
+	printf 'vivac-pc-agents is missing: %s\n' "$tool" >&2
+	exit 1
+}
+
+python3 -I - "$tool" "$fixtures" <<'PY'
+import glob, hashlib, importlib.machinery, importlib.util, json, os, re, subprocess, sys
+
+tool, fixtures = sys.argv[1:3]
+loader = importlib.machinery.SourceFileLoader("vivac_pc_agents", tool)
+spec = importlib.util.spec_from_loader("vivac_pc_agents", loader)
+mod = importlib.util.module_from_spec(spec)
+loader.exec_module(mod)
+
+fails = []
+def check(cond, msg):
+    if not cond:
+        fails.append(msg)
+
+def ask_id(agent, q, cmd, labels):
+    return hashlib.sha1("\x1f".join([agent, q, cmd, *labels]).encode()).hexdigest()[:8]
+
+KEY = re.compile(r"^([0-9a-z]|esc|enter)$")
+
+# --- every screen fixture equals its .expect.json -------------------------------------------
+screens = sorted(glob.glob(os.path.join(fixtures, "*.txt")))
+check(len(screens) >= 18, "expected at least 18 screen fixtures, found %d" % len(screens))
+ids = {}
+for path in screens:
+    name = os.path.basename(path)[:-4]
+    expect = json.load(open(os.path.join(fixtures, name + ".expect.json")))
+    check(expect.get("origin") in ("real-derived", "synthetic"), name + ": origin must be real-derived or synthetic")
+    text = open(path, encoding="utf-8").read()
+    state, ask, last = mod.classify(expect["agent"], text)
+    check(state == expect["state"], "%s: state %r != %r" % (name, state, expect["state"]))
+    check(last == expect["last"], "%s: last %r != %r" % (name, last, expect["last"]))
+    want = expect["ask"]
+    if want is None:
+        check(ask is None, "%s: ask must be None, got %r" % (name, ask))
+        continue
+    check(ask is not None, name + ": ask missing")
+    if ask is None:
+        continue
+    check(ask["q"] == want["q"], "%s: q %r != %r" % (name, ask["q"], want["q"]))
+    check(ask["cmd"] == want["cmd"], "%s: cmd %r != %r" % (name, ask["cmd"], want["cmd"]))
+    check(ask["opts"] == want["opts"], "%s: opts %r != %r" % (name, ask["opts"], want["opts"]))
+    check(all(KEY.match(o["k"]) for o in ask["opts"]), name + ": k outside the allowed pattern")
+    check(len(ask["opts"]) <= 4, name + ": more than 4 options")
+    check(re.fullmatch(r"[0-9a-f]{8}", ask["id"]) is not None, name + ": id is not 8 hex digits")
+    check(ask["id"] == ask_id(expect["agent"], ask["q"], ask["cmd"], [o["label"] for o in ask["opts"]]),
+          name + ": id is not sha1(agent, q, cmd, labels)[:8]")
+    ids[name] = ask["id"]
+
+# the same prompt keeps its id; different prompts do not share one
+check(len(set(ids.values())) == len(ids), "two different prompts share an ask.id: %r" % ids)
+bash = open(os.path.join(fixtures, "claude-bash-permission.txt"), encoding="utf-8").read()
+check(mod.classify("claude", bash)[1]["id"] == mod.classify("claude", bash)[1]["id"], "ask.id is not stable")
+
+# an ANSI-coloured copy of a screen classifies the same
+coloured = "\x1b[1;32m" + bash.replace("Do you want", "\x1b[0mDo you want") + "\x1b[0m"
+check(mod.classify("claude", coloured)[:2] == mod.classify("claude", bash)[:2], "ANSI codes change the result")
+
+# --- the decoy and unknown screens never become needs ---------------------------------------
+for name in ("claude-decoy", "claude-decoy-far", "claude-unknown", "hermes-idle", "hermes-working"):
+    text = open(os.path.join(fixtures, name + ".txt"), encoding="utf-8").read()
+    agent = json.load(open(os.path.join(fixtures, name + ".expect.json")))["agent"]
+    check(mod.classify(agent, text)[0] != "needs", name + " must not be needs")
+check(mod.classify("none", bash) == ("", None, ""), "agent none must classify to an empty state")
+check(mod.classify("claude", "")[0] == "", "empty screen must be unknown")
+
+# --- limits ---------------------------------------------------------------------------------
+many = "\n".join(
+    ["x" * 200, "y" * 200, "z" * 200, "Do you want to " + "q" * 200 + "?"] +
+    ["  %d. %s" % (i, "label" * 30) for i in range(1, 7)])
+state, ask, last = mod.classify("claude", many)
+check(state == "needs" and ask is not None, "long prompt must stay needs with an ask")
+if ask:
+    check(len(ask["q"]) <= 120 and len(ask["cmd"]) <= 400, "q/cmd limits")
+    check(len(ask["opts"]) == 4 and all(len(o["label"]) <= 60 for o in ask["opts"]), "option limits")
+check(len(last) <= 120, "last must be at most 120 characters")
+long_last = "y" * 300 + "\n" + "─" * 40 + "\n❯\u00a0\n" + "─" * 40
+check(len(mod.classify("claude", long_last)[2]) == 120, "last must be cut to 120")
+
+# --- agent_of over the kitty ls fixtures ----------------------------------------------------
+lists = sorted(glob.glob(os.path.join(fixtures, "ls-*.json")))
+lists = [p for p in lists if not p.endswith(".expect.json")]
+check(len(lists) == 4, "expected ls-claude/codex/hermes/shell, found %d" % len(lists))
+for path in lists:
+    name = os.path.basename(path)[:-5]
+    expect = json.load(open(os.path.join(fixtures, name + ".expect.json")))["agents"]
+    seen = {}
+    for osw in json.load(open(path)):
+        for tab in osw["tabs"]:
+            for w in tab["windows"]:
+                seen[str(w["id"])] = mod.agent_of(w)
+    check(seen == expect, "%s: agents %r != %r" % (name, seen, expect))
+check(mod.agent_of({}) == "none" and mod.agent_of({"foreground_processes": [{}]}) == "none", "agent_of on junk")
+check(mod.agent_of({"foreground_processes": [{"cmdline": "claude"}]}) == "none", "agent_of on a non-list cmdline")
+check(mod.agent_of({"title": "claude", "foreground_processes": [{"cmdline": ["bash"]}]}) == "none", "the title must not decide")
+
+# --- the CLI prints the same result as JSON ---------------------------------------------------
+r = subprocess.run([sys.executable, "-I", tool, "classify", "claude"], input=bash.encode(), capture_output=True)
+check(r.returncode == 0, "classify CLI failed: %r" % r.stderr[-200:])
+out = json.loads(r.stdout or b"{}")
+check(out.get("state") == "needs" and out.get("ask", {}).get("opts", [{}])[0].get("k") == "1", "classify CLI output: %r" % out)
+r = subprocess.run([sys.executable, "-I", tool, "classify", "emacs"], input=b"x", capture_output=True)
+check(r.returncode != 0, "classify CLI must refuse an unknown agent")
+
+if fails:
+    print("\n".join(fails), file=sys.stderr)
+    sys.exit(1)
+PY
