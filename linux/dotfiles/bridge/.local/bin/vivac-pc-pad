@@ -69,6 +69,11 @@ hermes, on every desktop >= 1 (w = "ADDR:KID", a, ws, agent, state needs|turn|wo
 ask), at most 24 and 16 KB, sent only when it changed. Polling runs only while someone is subscribed: 1 s while hot
 (10 s after a change, an s verb or a pin), else 5 s. "n pin W" / "n pin -" makes the PC send "n term {"w","l"}" (the
 screen of that one window, any desktop, at most 40 lines of 160 columns and 8 KiB) until unpinned.
+"s k W COMBO [ASKID]" presses one key (esc enter tab shift+tab up down left right backspace 0-9 a-z; never ctrl or
+super) and "s t W TEXT" types one line (4000 bytes, via stdin) into exactly that kitty window, after the PC has
+checked again that W is still a kitty window running an agent; with an ASKID the screen is read again and the key is
+pressed only if it still shows that prompt and the key is one of its options. Refused lines do nothing and never
+close the connection; with the link off all of them are ignored.
 
 a f|x|m ADDR [N] focuses, closes or moves a window (vivac-pc-windows checks it is
 one of the phone's); no reply, the result arrives as a delta. "i? ADDR" asks for
@@ -335,6 +340,8 @@ class Client(threading.Thread):
         self.feed_thread = None
         self.actq = queue.Queue(maxsize=16)  # "a" actions, run in order off the reader thread
         self.act_thread = None
+        self.sendq = queue.Queue(maxsize=16)  # "s k|t" jobs for one window, run in order off the reader thread
+        self.send_thread = None
         self.sess_sent = None  # the n sess text last queued for this client
         self.pin = None  # (W, Target) the phone pinned, or None
         self.term_sent = None  # the lines last sent as n term
@@ -679,10 +686,62 @@ class Client(threading.Thread):
         threading.Thread(target=work, daemon=True).start()
 
     def screen(self, rest, line):
-        if rest not in ("on", "off"):
+        if rest in ("on", "off"):
+            run_phone_screen(rest)
+        elif rest[:2] in ("k ", "t "):
+            self.targeted(rest, line)
+        else:
+            self.warn("s", line)
+
+    def targeted(self, rest, line):
+        """s k W COMBO [ASKID] / s t W TEXT: queued for the window's own worker; anything malformed is ignored."""
+        if AGENTS is None or link_is_off():
+            return
+        verb, _, args = rest.partition(" ")
+        w, _, tail = args.partition(" ")
+        if not AGENTS.W_RE.match(w):
             self.warn("s", line)
             return
-        run_phone_screen(rest)
+        if verb == "k":
+            f = tail.split(" ")
+            if len(f) not in (1, 2) or f[0] not in AGENTS.COMBOS or (len(f) == 2 and not AGENTS.ASKID_RE.match(f[1])):
+                self.warn("s", line)
+                return
+            job = ("k", w, f[0], f[1] if len(f) == 2 else None)
+        else:
+            if AGENTS.clean_line(tail) is None:
+                return
+            job = ("t", w, tail, None)
+        if self.send_thread is None:
+            self.send_thread = threading.Thread(target=self.send_writer, daemon=True)
+            self.send_thread.start()
+        try:
+            self.sendq.put_nowait(job)
+        except queue.Full:
+            log("too many pending sends; dropped %r" % line[:40])
+        FEED.touch()
+
+    def send_writer(self):
+        while True:
+            try:
+                kind, w, arg, askid = self.sendq.get(timeout=0.5)
+            except queue.Empty:
+                if self.closed.is_set():
+                    return
+                continue
+            if link_is_off():
+                continue
+            try:
+                target = AGENTS.resolve(w, hypr_json("clients"), kitty_socket, KITTY)
+                if target is None:
+                    log("refused %s for %s: not a kitty window running an agent" % (kind, w))
+                elif kind == "k":
+                    AGENTS.press(target, arg, askid)
+                else:
+                    AGENTS.send_text(target, arg)
+            except Exception as e:  # one bad job never stops the worker
+                log("send failed: %s" % e)
+            FEED.touch()
 
     def pin_window(self, w, line):
         """n pin W | n pin -: the window whose screen is sent as n term (any desktop; it need not run an agent)."""

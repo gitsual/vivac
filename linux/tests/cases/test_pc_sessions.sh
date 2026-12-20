@@ -6,7 +6,8 @@ set -Eeuo pipefail
 # The phone's sessions page, PC side (vivac-pc-pad + vivac-pc-agents), against a fake kitty
 # (logs argv and stdin, serves `@ ls` and `get-text --match` from files) and a fake hyprctl.
 # Checks the wire: n caps, n snap, n sess in that order; sessions on every desktop; polling only
-# while subscribed; n pin / n term. Nothing touches the live machine.
+# while subscribed; n pin / n term; and the targeted verbs s k and s t, which re-resolve the
+# window and re-read the screen before a key is sent. Nothing touches the live machine.
 
 repo_root="${REPO_ROOT:-$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../.." && pwd -P)}"
 bin="$repo_root/dotfiles/bridge/.local/bin"
@@ -179,6 +180,60 @@ if not any("Do you want to proceed?" in x for x in t["l"]): fail("term text: %r"
 a.send("n pin -"); a.pump(0.5); n = len(a.kind("term")); a.pump(1.0)
 if len(a.kind("term")) != n: fail("n term kept coming after n pin -")
 
+# 5. s k: only with the same prompt, one key, only to that window
+def drain(): time.sleep(0.8)
+def keys(): return [c for c in kcalls("send-key")]
+askid = ask["id"]
+p = Pad()
+p.send("s k 0xa1:2 1 %s" % askid); drain()
+want = "kitty @ --to unix:%s/run/kitty-7001 send-key --match id:2 1" % sb
+if keys() != [want]: fail("s k with the live prompt: %r" % keys())
+open(sb + "/calls", "w").close()
+for line in ["s k 0xa1:2 1 deadbeef",              # another prompt now
+             "s k 0xa1:1 1 %s" % askid,            # the window is not at that prompt
+             "s k 0xa1:2 9 %s" % askid,            # 9 is not one of its options
+             "s k 0xa1:2 1 XYZ",                   # malformed ASKID
+             "s k 0xa4:1 enter",                   # a shell
+             "s k 0xdead:99 1", "s k 0xa9:1 1",    # gone
+             "s k 0xa1:2 ctrl+c", "s k 0xa1:2 super+q", "s k 0xa1:2 f5", "s k 0xa1:2 1+1",
+             "s k bad 1", "s k 0xa1 1", "s k 0xa1:2", "s k"]:
+    p.send(line)
+drain()
+if keys(): fail("refused lines sent keys: %r" % keys())
+# no ASKID: the key goes straight to the named window (Esc is kitty's "escape")
+p.send("s k 0xa1:1 esc"); p.send("s k 0xa3:1 shift+tab"); drain()
+if keys() != ["kitty @ --to unix:%s/run/kitty-7001 send-key --match id:1 escape" % sb,
+              "kitty @ --to unix:%s/run/kitty-7003 send-key --match id:1 shift+tab" % sb]: fail("keys without ASKID: %r" % keys())
+# the prompt was answered meanwhile: the old ASKID must no longer press anything
+open(sb + "/calls", "w").close()
+screen(7001, 2, fixture("claude-idle")); time.sleep(0.3)
+p.send("s k 0xa1:2 1 %s" % askid); drain()
+if keys(): fail("a stale prompt was answered: %r" % keys())
+screen(7001, 2, fixture("claude-bash-permission"))
+# the agent exited: the window is now a shell
+ls(7001, win(1, CLAUDE), win(2, ["/bin/bash"])); open(sb + "/calls", "w").close()
+p.send("s k 0xa1:2 enter"); p.send("s t 0xa1:2 hi"); drain()
+if keys() or kcalls("send-text"): fail("sent to a window that no longer runs an agent")
+ls(7001, win(1, CLAUDE), win(2, CLAUDE))
+
+# 6. s t: bytes on stdin, never in argv, C0 stripped, at most 4000 bytes
+open(sb + "/calls", "w").close()
+evil = "$(touch x); rm -rf y `id`"
+p.send("s t 0xa1:1 " + evil); p.send("s t 0xa1:1 a\x01b\x1bc\x7fd"); p.send("s t 0xa1:1 ñ ok"); drain()
+c = calls()
+sent = [base64.b64decode(l.split(" ", 1)[1]).decode() for l in c if l.startswith("stdin ")]
+if sent != [evil, "abcd", "ñ ok"]: fail("stdin payloads: %r" % sent)
+argv = [l for l in c if l.startswith("kitty ")]
+texts = [l for l in argv if " send-text " in l]
+if len(texts) != 3 or any(not l.endswith(" send-text --match id:1 --stdin") for l in texts): fail("send-text argv: %r" % texts)
+if any("touch" in l or "ñ" in l or "rm -rf" in l for l in argv): fail("the text reached an argv: %r" % argv)
+open(sb + "/calls", "w").close()
+p.send("s t 0xa1:1 " + "x" * 4001); p.send("s t 0xa1:1 "); p.send("s t 0xa1:1 \x01\x02"); p.send("s t 0xa1:1 " + "y" * 4000); drain()
+sent = [base64.b64decode(l.split(" ", 1)[1]) for l in calls() if l.startswith("stdin ")]
+if sent != [b"y" * 4000]: fail("long/empty text: %r" % [len(x) for x in sent])
+p.send("p"); p.pump(0.5)
+if "pong" not in p.lines: fail("a refused s line closed the connection")
+
 # 7. n off: no more reads; the same for a pad that never said n on
 a.send("n off"); a.pump(0.6); open(sb + "/calls", "w").close()
 a.pump(1.2)
@@ -186,11 +241,11 @@ if [c for c in calls() if " get-text " in c or " ls" in c]: fail("kitty polled a
 a.send("n pin 0xa1:2"); a.pump(0.8)
 if len(a.kind("term")) != n: fail("n term after n off")
 
-# 8. the link off: nothing runs
+# 8. the link off: every s verb is refused
 subprocess.run([tool, "link", "off"], check=True, stdout=subprocess.DEVNULL)
 time.sleep(0.5); open(sb + "/calls", "w").close()
 q = Pad()
-q.send("n pin 0xa1:1"); q.pump(0.8)
+q.send("s k 0xa1:1 esc"); q.send("s t 0xa1:1 hi"); q.send("n pin 0xa1:1"); q.pump(0.8)
 if calls(): fail("a verb ran with the link off: %r" % calls())
 subprocess.run([tool, "link", "on"], check=True, stdout=subprocess.DEVNULL)
 print("sessions ok")

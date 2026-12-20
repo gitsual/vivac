@@ -39,11 +39,15 @@ Q_LINES, TAIL_LINES, CMD_LINES = 20, 10, 8
 Q_MAX, CMD_MAX, LAST_MAX, LABEL_MAX, OPTS_MAX = 120, 400, 120, 60, 4
 CLAUDE_BOX = re.compile(r"^[─━]{3,}$")
 KITTY = os.environ.get("VIVAC_KITTY") or "kitty"
-READ_TIMEOUT = 0.8
+READ_TIMEOUT, SEND_TIMEOUT = 0.8, 5.0
 MAX_READS, MAX_SESS, SESS_BYTES, LS_TTL, LAST_EVERY = 12, 24, 16 * 1024, 5.0, 3.0
-TITLE_MAX, DIR_MAX = 80, 80
+TITLE_MAX, DIR_MAX, TEXT_MAX = 80, 80, 4000
 W_RE = re.compile(r"^(0x[0-9a-f]{1,16}):([0-9]{1,9})$")
-
+ASKID_RE = re.compile(r"^[0-9a-f]{8}$")
+# The keys the phone may press: no ctrl, no super, nothing that is not on this list. kitty names Esc "escape".
+COMBOS = {"esc": "escape", "enter": "enter", "tab": "tab", "shift+tab": "shift+tab", "up": "up", "down": "down",
+          "left": "left", "right": "right", "backspace": "backspace"}
+COMBOS.update({c: c for c in "0123456789abcdefghijklmnopqrstuvwxyz"})
 
 
 def _rx(*patterns):
@@ -369,6 +373,32 @@ def resolve(w, clients, kitty_socket, kitty=None, need_agent=True):
 
 def read_screen(target):
     return _screen(target.path, target.kid, target.kitty)
+
+
+def clean_line(text):
+    """One line for a window: C0 controls and DEL stripped; None when empty or over TEXT_MAX bytes."""
+    line = "".join(ch for ch in text if ch >= " " and ch != "\x7f")
+    return line if line and len(line.encode("utf-8")) <= TEXT_MAX else None
+
+
+def send_text(target, text):
+    """The bytes go through stdin, so kitty does no escape interpretation and the text is never in argv."""
+    line = clean_line(text)
+    return line is not None and _kitty(target.path, ["send-text", "--match", "id:%d" % target.kid, "--stdin"],
+                                       target.kitty, line.encode("utf-8"), SEND_TIMEOUT) is not None
+
+
+def press(target, combo, askid=None):
+    """One key to that window. With an ASKID the screen is read again first and the key is pressed only when it
+    still shows the same prompt (state needs, same ask.id) and the key is one of its options."""
+    if combo not in COMBOS or (askid is not None and not ASKID_RE.match(askid)):
+        return False
+    if askid is not None:
+        state, ask, _ = classify(target.agent, read_screen(target) or "")
+        if state != "needs" or not ask or ask["id"] != askid or combo not in {o["k"] for o in ask["opts"]}:
+            return False
+    return _kitty(target.path, ["send-key", "--match", "id:%d" % target.kid, COMBOS[combo]], target.kitty,
+                  timeout=SEND_TIMEOUT) is not None
 
 
 def main(argv):
