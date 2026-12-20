@@ -63,6 +63,31 @@ object Glyph {
     const val TENT = "M3 20L12 4l9 16z M12 20v-6"
     const val LADERA = "M3 20l6-10 3 5 3-4 6 9z M9 10V6"
     const val PETATE = "M6 8h12l-1 12H7z M9 8V6a3 3 0 0 1 6 0v2 M9 13h6"
+
+    // The ux pass: agents, states, places and actions, copied from the design's icon sheet (ux.py).
+    const val CLAUDE = "M12 3v18 M3 12h18 M5.6 5.6l12.8 12.8 M18.4 5.6L5.6 18.4"
+    const val CODEX = "M12 3l7.8 4.5v9L12 21l-7.8-4.5v-9z M9 9.5l2.5 2.5L9 14.5 M13 15h2.5"
+    const val HERMES = "M12 3v18 M12 7C10 4.5 6 4.5 3 6c2.5 2 6 2.5 9 1 M12 7c2-2.5 6-2.5 9-1-2.5 2-6 2.5-9 1 M9 11.5c0 1.6 6 1.6 6 3.2S9 16.3 9 18"
+    const val NEEDS = "M8 13V6.5a1.5 1.5 0 0 1 3 0V11 M11 10.5V4.5a1.5 1.5 0 0 1 3 0V11 M14 10.5V6a1.5 1.5 0 0 1 3 0v8a7 7 0 0 1-12.6 4.2L2.8 15.5a1.6 1.6 0 0 1 2.6-1.9L8 16"
+    const val TURN = "M4 17l6-6-6-6 M12 19h8"
+    const val WORKING = "M6 3h12 M6 21h12 M7 3c0 5 10 5 10 9s-10 4-10 9 M17 3c0 5-10 5-10 9s10 4 10 9"
+    const val LISTEN = "M12 11.5v1 M8.5 8.5a5 5 0 0 0 0 7 M15.5 8.5a5 5 0 0 1 0 7 M5.6 5.6a9 9 0 0 0 0 12.8 M18.4 5.6a9 9 0 0 1 0 12.8"
+    const val RESUME = "M4 12a8 8 0 1 0 2.3-5.7 M4 4v4h4"
+    const val PHONE = "M7 3h10v18H7z M11 18h2"
+    const val PC = "M3 4h18v12H3z M8 20h8 M12 16v4"
+    const val GPU = "M2 7h20v10H2z M9 12a3 3 0 1 0 6 0a3 3 0 1 0-6 0 M5 17v3 M8 17v3"
+    const val NOWIFI = "M2 9a15 15 0 0 1 6-3.4 M13.5 5.1A15 15 0 0 1 22 9 M8.5 16a5 5 0 0 1 7 0 M12 19.5h.01 M3 3l18 18"
+    const val FOLDER = "M3 6h6l2 2h10v11H3z"
+    const val BACK = "M15 5l-7 7 7 7"
+    const val CHEV = "M9 5l7 7-7 7"
+    const val MORE = "M5 12h.01 M12 12h.01 M19 12h.01"
+    const val MIC = "M9 6a3 3 0 0 1 6 0v5a3 3 0 0 1-6 0z M5 11a7 7 0 0 0 14 0 M12 18v3"
+    const val CHECK_ALL = "M2 12l5 5 9-10 M11 16l1 1 9-10"
+    const val PAD = "M4 4h16v12H4z M4 12h16 M12 12v4"
+    const val SWAP = "M4 8h14 M14 4l4 4-4 4 M20 16H6 M10 12l-4 4 4 4"
+    const val CLOCK = "M3.5 12a8.5 8.5 0 1 0 17 0a8.5 8.5 0 1 0-17 0 M12 7v5l3.5 2"
+    /** The camp as the page rail draws it: the tent with its door open (the older [TENT] stays for the camp's own use). */
+    const val CAMP = "M2 20h20 M4 20L12 6l8 14 M12 6l-1.5-2.5 M12 6l1.5-2.5 M9 20l3-6 3 6"
 }
 
 @Composable
