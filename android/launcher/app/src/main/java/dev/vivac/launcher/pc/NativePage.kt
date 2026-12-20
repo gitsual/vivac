@@ -73,6 +73,9 @@ fun NativePage(
     online: Boolean = true,
     /** Whether the computer link is switched on (the "Ordenador" switch). */
     link: Boolean = true,
+    /** What was seen the last time the computer answered, shown greyed while it does not. */
+    lastSeen: LastSeen? = null,
+    zone: java.time.ZoneId = java.time.ZoneId.systemDefault(),
 ) {
     val sessions = if (online) model.shownSessions() else emptyList()
     val groups = SessionModel.group(sessions)
@@ -100,6 +103,14 @@ fun NativePage(
                 Column(Modifier.fillMaxWidth().padding(24.dp), verticalArrangement = Arrangement.spacedBy(6.dp), horizontalAlignment = Alignment.CenterHorizontally) {
                     Text(if (link) "Buscando el ordenador…" else "Conexión con el ordenador apagada", style = Type.section, textAlign = TextAlign.Center)
                     if (!link) Text("Enciende «Ordenador» arriba para volver a conectar.", style = Type.small, textAlign = TextAlign.Center)
+                }
+                if (lastSeen == null) Text("Sin sesiones guardadas", style = Type.small)
+                else {
+                    Text("Vistas por última vez ${lastSeen.clock(zone)}", style = Type.cota)
+                    lastSeen.sessions.groupBy { it.ws }.toSortedMap().forEach { (ws, list) ->
+                        Text("Escritorio $ws", style = Type.cota, modifier = Modifier.padding(top = 4.dp))
+                        list.forEach { SessionRow(it.agent, it.title, null, "", {}, offline = true) }
+                    }
                 }
             } else {
                 if (screenOn) SessionRow("none", "Pantalla del móvil", null, "", { setScreen?.invoke(false) }, mirror = true)

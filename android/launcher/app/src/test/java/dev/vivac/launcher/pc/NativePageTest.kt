@@ -35,6 +35,7 @@ class NativePageTest {
     private var link by mutableStateOf(true)
     private var online by mutableStateOf(true)
     private var screenOn by mutableStateOf(false)
+    private var seen by mutableStateOf<LastSeen?>(null)
     private val views = listOf(PageView.Pad, PageView.Native, PageView.Camp)
 
     private fun snap(set: Int = 11): Workspaces {
@@ -76,6 +77,8 @@ class NativePageTest {
             setLink = if (withBar) ({ asked += "link $it"; link = it }) else null,
             online = online,
             link = link,
+            lastSeen = seen,
+            zone = java.time.ZoneOffset.UTC,
         )
     }
 
@@ -240,6 +243,45 @@ class NativePageTest {
         assertEquals("disabled: nothing was sent", emptyList<String>(), calls + asked)
         compose.onNodeWithContentDescription("Conexión con el ordenador").performClick()
         assertEquals(listOf("link true"), asked)
+    }
+
+    @Test
+    fun `S10 offline it shows the last list greyed, the time, no state words, and a tap goes nowhere`() {
+        online = false
+        seen = LastSeen((10 * 60 + 42) * 60_000L, listOf(SeenSession("claude", "api", 12, "~/proj"), SeenSession("codex", "web", 3, "")))
+        show()
+        compose.onNodeWithText("Buscando el ordenador…").assertIsDisplayed()
+        compose.onNodeWithText("Buscando…").assertIsDisplayed()
+        compose.onNodeWithText("Vistas por última vez 10:42").assertIsDisplayed()
+        compose.onNodeWithText("Escritorio 12").assertIsDisplayed()
+        compose.onNodeWithText("Escritorio 3").assertIsDisplayed()
+        compose.onAllNodesWithText("sin conexión").assertCountEquals(2)
+        listOf("Te necesita", "Tu turno", "Trabajando", "Escuchando").forEach { compose.onAllNodesWithText(it).assertCountEquals(0) }
+        compose.onNodeWithText("api").performClick()
+        assertEquals(emptyList<String>(), calls)
+    }
+
+    @Test
+    fun `S12 never connected it still says it is looking and that nothing was saved`() {
+        online = false
+        show()
+        compose.onNodeWithText("Buscando el ordenador…").assertIsDisplayed()
+        compose.onNodeWithText("Sin sesiones guardadas").assertIsDisplayed()
+        compose.onAllNodesWithTag("session-row").assertCountEquals(0)
+    }
+
+    @Test
+    fun `S13 the live list replaces the stored one as the computer answers`() {
+        online = false
+        seen = LastSeen(0, listOf(SeenSession("claude", "old", 12, "")))
+        show()
+        compose.onNodeWithText("old").assertIsDisplayed()
+        online = true
+        live = withSessions(entry("0xabc:7", 12, "claude", "turn", "fresh"))
+        compose.waitForIdle()
+        compose.onNodeWithText("fresh").assertIsDisplayed()
+        compose.onAllNodesWithText("old").assertCountEquals(0)
+        compose.onAllNodesWithText("Sin sesiones guardadas").assertCountEquals(0)
     }
 
     @Test

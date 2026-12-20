@@ -95,6 +95,9 @@ fun LauncherApp(
     // The computer's workspaces: asked for only while their page is in view and the computer answers.
     val started = androidx.lifecycle.compose.LocalLifecycleOwner.current.lifecycle.currentStateFlow.collectAsState().value
         .isAtLeast(androidx.lifecycle.Lifecycle.State.STARTED)
+    val appContext = androidx.compose.ui.platform.LocalContext.current
+    val lastSeenStore = remember(appContext) { dev.vivac.launcher.pc.LastSeenStore(appContext.getSharedPreferences("vivac.pc", android.content.Context.MODE_PRIVATE)) }
+    var lastSeen by remember(lastSeenStore) { androidx.compose.runtime.mutableStateOf(lastSeenStore.read()) }
     val nativeSession = remember(pc) { pc?.let { link -> dev.vivac.launcher.pc.NativeSession(sendVoice = link::voiceTo, send = link::send) } }
     if (pc != null && nativeSession != null) {
         androidx.compose.runtime.LaunchedEffect(nativeSession) { pc.nativeLines.collect { nativeSession.hear(it) } }
@@ -102,6 +105,13 @@ fun LauncherApp(
         androidx.compose.runtime.LaunchedEffect(nativeSession) { nativeSession.follow(pc) }
         val nativeInView = started && launcher.page == Launcher.NATIVE_PAGE && launcher.screen == Screen.CAMPAMENTO
         androidx.compose.runtime.LaunchedEffect(nativeSession, nativeInView) { nativeSession.setVisible(nativeInView) }
+        // The sessions are kept (titles only) as they change and as the computer goes away, to show greyed while it is.
+        androidx.compose.runtime.LaunchedEffect(nativeSession, lastSeenStore) {
+            nativeSession.model.collect { m -> if (!m.fallback && lastSeenStore.save(m.sessions)) lastSeen = lastSeenStore.read() }
+        }
+        androidx.compose.runtime.LaunchedEffect(nativeSession, pcOnline != null) {
+            if (pcOnline == null && lastSeenStore.save(nativeSession.model.value.sessions, force = true)) lastSeen = lastSeenStore.read()
+        }
         // A note aimed at a window (the session screen's mic) goes through the session, which refuses it without `caps.send`.
         androidx.compose.runtime.LaunchedEffect(nativeSession, voice) { voice?.sendTo = nativeSession::voice }
     }
@@ -126,6 +136,7 @@ fun LauncherApp(
             setLink = launcher::setPcLinkEnabled,
             online = pcOnline != null,
             link = launcher.pcLinkEnabled,
+            lastSeen = lastSeen,
         )
     }) else null
     BackHandler(enabled = launcher.canGoBack) { launcher.back() }

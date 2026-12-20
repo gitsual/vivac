@@ -2084,4 +2084,36 @@ class LauncherAppTest {
         compose.waitForIdle()
         compose.onNodeWithTag("pushed-screen").assertDoesNotExist()
     }
+
+    @Test
+    fun `when the computer goes away the last sessions stay on the page, greyed and with the time, and are kept for next time`() {
+        val caps = """n caps {"v":1,"sess":1,"send":1}"""
+        val snap = """n snap {"set":11,"shown":11,"focus":"","ws":[""" + (11..20).joinToString(",") { """{"id":$it,"windows":[]}""" } + "]}"
+        val sess = """n sess {"s":[{"w":"0xabc:7","a":"0xabc","ws":3,"agent":"claude","state":"needs","title":"api","last":"SECRET","dir":"~/p"}]}"""
+        val link = dev.vivac.launcher.pc.PcLink(
+            object : dev.vivac.launcher.pc.PairingStore {
+                override fun load() = dev.vivac.launcher.pc.Pairing("t0k", "arch", null, 8223)
+                override fun save(p: dev.vivac.launcher.pc.Pairing) = Unit
+            },
+            { _, _, _ -> dev.vivac.launcher.pc.FakeConn("OK arch").apply { onNativeOn = listOf(caps, snap, sess) } },
+            backoff = dev.vivac.launcher.pc.Backoff(unitMs = 1), keepAliveMs = 50,
+        )
+        launcher = Launcher(FakeSource(listOf(termux, maps, settings)), store, actions, widgets).also { it.refresh() }
+        compose.setContent { LauncherApp(launcher, "mar 17 nov · 15:48", facts, actions, views, pc = link) }
+        compose.waitUntil(5000) { launcher.pcPage }
+        compose.runOnUiThread { launcher.showPage(Launcher.NATIVE_PAGE) }
+        compose.mainClock.advanceTimeBy(2_000)
+        compose.waitForIdle()
+        compose.waitUntil(5000) { compose.onAllNodesWithText("Te necesita").fetchSemanticsNodes().isNotEmpty() }
+        compose.onNodeWithContentDescription("Conexión con el ordenador").performClick()
+        compose.waitUntil(5000) { link.state.value is dev.vivac.launcher.pc.PcState.Offline }
+        compose.mainClock.advanceTimeBy(2_000)
+        compose.waitForIdle()
+        compose.waitUntil(5000) { compose.onAllNodesWithText("sin conexión").fetchSemanticsNodes().isNotEmpty() }
+        compose.onNodeWithText("api").assertIsDisplayed()
+        compose.onAllNodesWithText("Te necesita").assertCountEquals(0)
+        val raw = androidx.test.core.app.ApplicationProvider.getApplicationContext<android.content.Context>().getSharedPreferences("vivac.pc", android.content.Context.MODE_PRIVATE).getString("lastSeen", "")!!
+        assertTrue(raw.contains("api"))
+        assertFalse(raw.contains("SECRET"))
+    }
 }

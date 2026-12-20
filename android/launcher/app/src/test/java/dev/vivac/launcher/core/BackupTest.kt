@@ -38,4 +38,13 @@ class BackupTest {
         assertTrue(Backup.restore("vivac-campamento 1\nnope\nunknown=x\ndock=q", to))
         assertEquals(mapOf("dock" to "q"), to.values)
     }
+
+    @Test
+    fun `the computer's last seen sessions are never part of a copy`() {
+        val text = Backup.export(FakeStore(mutableMapOf("dock" to "a", "lastSeen" to """{"at":1,"s":[]}""")))
+        assertFalse(text.contains("lastSeen"))
+        val to = FakeStore(mutableMapOf())
+        assertTrue(Backup.restore(text + "lastSeen=" + java.net.URLEncoder.encode("""{"at":2,"s":[]}""", "UTF-8") + "\n", to))
+        assertEquals(null, to.values["lastSeen"])
+    }
 }
