@@ -65,12 +65,16 @@ printf 'stt %s\n' "$(stat -c %s "${*: -1}")" >>"$CALLS"
 sleep "$(cat "$FK/stt-sleep" 2>/dev/null || echo 0.8)"
 printf '  hola   desde la voz\n'
 FAKE
+printf '#!/usr/bin/env bash\n' | tee "$sandbox/bin/claude" "$sandbox/bin/codex" >/dev/null
 chmod +x "$sandbox/bin"/*
+mkdir -p "$sandbox/home/other" "$sandbox/home/extra" "$sandbox/home/zzz" "$sandbox/home/.config/vivac"
+ln -s /usr "$sandbox/home/escape"
 port="$(python3 -c 'import socket; s=socket.socket(); s.bind(("127.0.0.1",0)); print(s.getsockname()[1])')"
 export HYPR_STATE="$sandbox/hypr" FK="$sandbox/fk" CALLS="$sandbox/calls" HOME="$sandbox/home"
 export HYPRCTL="$sandbox/bin/hyprctl-fake" VIVAC_KITTY="$sandbox/bin/kitty-fake" ADB="$sandbox/bin/adb"
 export XDG_RUNTIME_DIR="$sandbox/run" XDG_STATE_HOME="$sandbox/state" HYPRLAND_INSTANCE_SIGNATURE=fakesig
 export VIVAC_PAD_PORT="$port" VIVAC_PAD_BIND=127.0.0.1 VIVAC_PAD_SINK="$sandbox/sink" VIVAC_PAD_WATCH=30
+export PATH="$sandbox/bin:$PATH" VIVAC_PAD_LAUNCH_EVERY=1.5
 export VIVAC_PAD_STT="$sandbox/bin/stt" VIVAC_PAD_LISTEN_MAX=1.5
 export VIVAC_PAD_SESS_EVERY=0.4 VIVAC_PAD_SESS_FAST=0.15 VIVAC_PAD_TEXT_EVERY=0.3
 screen_port="$(python3 -c 'import socket; s=socket.socket(); s.bind(("127.0.0.1",0)); print(s.getsockname()[1])')"
@@ -166,7 +170,7 @@ a.wait(lambda l: l.startswith("n sess "))
 kinds = [l.split(" ", 2)[1] for l in a.lines]
 if kinds[:3] != ["caps", "snap", "sess"]: fail("order after n on: %r" % kinds)
 caps = jn(a.lines[0])
-if caps != {"v": 1, "sess": 1, "send": 1, "dirs": 0, "launch": []}: fail("caps: %r" % caps)
+if caps != {"v": 1, "sess": 1, "send": 1, "dirs": 1, "launch": ["claude", "codex"]}: fail("caps: %r" % caps)
 sess = jn(a.kind("sess")[0])["s"]
 by = {x["w"]: x for x in sess}
 if sorted(by) != ["0xa1:1", "0xa1:2", "0xa3:1"]: fail("sessions (shell and non-kitty must be absent): %r" % sorted(by))
@@ -291,6 +295,38 @@ p = Pad(); p.send("s v 0xa1:1 99999999999"); p.send("p"); p.pump(0.5)
 if "pong" in p.lines: fail("an s v over the cap must end the stream")
 p = Pad()
 
+# 6c. n dirs / s new: the folder list only when asked, frozen per client; one closed launch argv
+cfg = home + "/.config/vivac/pc-dirs"
+def launches(): return [c for c in calls() if c.startswith("kitty --detach")]
+put(cfg, "~/proj\n~/missing\n/etc\n~/escape\n~/extra\n~/proj/../proj\n\n")
+open(sb + "/calls", "w").close()
+a.send("s new codex 0"); p.send("s new codex 0"); time.sleep(0.6)
+if launches(): fail("launched without a prior n dirs request: %r" % launches())
+if a.kind("dirs"): fail("an unsolicited n dirs")
+a.send("n dirs")
+d = jn(a.wait(lambda l: l.startswith("n dirs ")))["d"]
+if d != [{"i": 0, "label": "~/other"}, {"i": 1, "label": "~/proj"}, {"i": 2, "label": "~/extra"}]: fail("dirs: %r" % d)
+# the list changes after the request: s new still resolves against what the phone saw (S16b)
+put(cfg, "~/zzz\n")
+for line in ["s new bash 0", "s new claude 99", "s new claude ../x", "s new claude -1", "s new claude 01", "s new claude 0 extra",
+             "s new claude", "s new codex 0;touch x", "s new Codex 0", "s new  codex 0", "s new codex 3"]:
+    a.send(line)
+p.send("s new codex 0")  # another client that never asked
+time.sleep(0.6)
+if launches(): fail("a refused s new launched: %r" % launches())
+a.send("s new codex 0"); a.send("s new claude 1"); time.sleep(0.6)  # the second is inside the rate window
+if launches() != ["kitty --detach --directory %s/other %s/bin/codex" % (home, sb)]: fail("launch argv: %r" % launches())
+time.sleep(1.2)
+a.send("s new claude 2"); time.sleep(0.6)
+if launches()[1:] != ["kitty --detach --directory %s/extra %s/bin/claude" % (home, sb)]: fail("second launch: %r" % launches())
+if os.path.exists(sb + "/x") or os.path.exists("x"): fail("a shell ran the argument")
+n2 = len(a.lines)
+a.send("n dirs")
+d = jn(a.wait_after(n2, lambda l: l.startswith("n dirs ")))["d"]
+if d != [{"i": 0, "label": "~/other"}, {"i": 1, "label": "~/proj"}, {"i": 2, "label": "~/zzz"}]: fail("dirs after the change: %r" % d)
+if len(a.kind("dirs")) != 2: fail("one n dirs per request: %d" % len(a.kind("dirs")))
+put(cfg, "")
+
 # 7. n off: no more reads; the same for a pad that never said n on
 a.send("n off"); a.pump(0.6); open(sb + "/calls", "w").close()
 a.pump(1.2)
@@ -302,7 +338,7 @@ if len(a.kind("term")) != n: fail("n term after n off")
 subprocess.run([tool, "link", "off"], check=True, stdout=subprocess.DEVNULL)
 time.sleep(0.5); open(sb + "/calls", "w").close()
 q = Pad()
-q.send("s k 0xa1:1 esc"); q.send("s t 0xa1:1 hi"); q.send("n pin 0xa1:1"); q.pump(0.8)
+q.send("s k 0xa1:1 esc"); q.send("s t 0xa1:1 hi"); q.send("n pin 0xa1:1"); q.send("n dirs"); q.send("s new codex 0"); q.pump(0.8)
 if calls(): fail("a verb ran with the link off: %r" % calls())
 subprocess.run([tool, "link", "on"], check=True, stdout=subprocess.DEVNULL)
 print("sessions ok")

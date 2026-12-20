@@ -69,7 +69,10 @@ hermes, on every desktop >= 1 (w = "ADDR:KID", a, ws, agent, state needs|turn|wo
 ask), at most 24 and 16 KB, sent only when it changed. Polling runs only while someone is subscribed: 1 s while hot
 (10 s after a change, an s verb or a pin), else 5 s. "n pin W" / "n pin -" makes the PC send "n term {"w","l"}" (the
 screen of that one window, any desktop, at most 40 lines of 160 columns and 8 KiB) until unpinned.
-"s k W COMBO [ASKID]" presses one key (esc enter tab shift+tab up down left right backspace 0-9 a-z; never ctrl or
+"n dirs" asks for the folders a new session may start in; the answer "n dirs {"d":[{"i","label"}]}" (at most 12:
+the cwd of the live agent windows, then ~/.config/vivac/pc-dirs, each under $HOME) is frozen for that client until its
+next request, and "s new AGENT IDX" (AGENT claude or codex, IDX in that list, one per 5 s) runs kitty --detach
+--directory <that folder> <the agent> as an argv list. "s k W COMBO [ASKID]" presses one key (esc enter tab shift+tab up down left right backspace 0-9 a-z; never ctrl or
 super) and "s t W TEXT" types one line (4000 bytes, via stdin) into exactly that kitty window, after the PC has
 checked again that W is still a kitty window running an agent; with an ASKID the screen is read again and the key is
 pressed only if it still shows that prompt and the key is one of its options. "s v W N" + N bytes of WAV is
@@ -309,7 +312,10 @@ def load_agents():
 
 
 AGENTS = load_agents()
-CAPS = {"v": 1, "sess": 1, "send": 1, "dirs": 0, "launch": []}
+AGENT_BIN = AGENTS.agent_bins() if AGENTS else {}  # the closed map of what "s new" may run
+CAPS = {"v": 1, "sess": 1, "send": 1, "dirs": 1, "launch": sorted(AGENT_BIN)}
+LAUNCH_EVERY = float(os.environ.get("VIVAC_PAD_LAUNCH_EVERY", "5"))  # at most one launch per client in this time
+PC_DIRS = os.path.expanduser("~/.config/vivac/pc-dirs")
 
 CLIENTS = set()
 CLIENTS_LOCK = threading.Lock()
@@ -349,6 +355,8 @@ class Client(threading.Thread):
         self.sess_sent = None  # the n sess text last queued for this client
         self.pin = None  # (W, Target) the phone pinned, or None
         self.term_sent = None  # the lines last sent as n term
+        self.dirs_frozen = None  # [full path] the phone saw in its last "n dirs" answer; "s new" indexes into it
+        self.launched_at = None  # monotonic time of this client's last launch
 
     def send(self, data):
         """Every write after OK. Bounded: no progress for SEND_TIMEOUT drops the client."""
@@ -551,6 +559,8 @@ class Client(threading.Thread):
                 FEED.unsubscribe(self)
             elif rest.startswith("ws "):
                 self.view_ws(rest[3:], line)
+            elif rest == "dirs":
+                self.send_dirs()
             elif rest.startswith("pin "):
                 self.pin_window(rest[4:], line)
             elif rest == "swap":
@@ -698,6 +708,8 @@ class Client(threading.Thread):
             run_phone_screen(rest)
         elif rest[:2] in ("k ", "t "):
             self.targeted(rest, line)
+        elif rest.startswith("new "):
+            self.launch_new(rest[4:], line)
         else:
             self.warn("s", line)
 
@@ -750,6 +762,29 @@ class Client(threading.Thread):
             except Exception as e:  # one bad job never stops the worker
                 log("send failed: %s" % e)
             FEED.touch()
+
+    def send_dirs(self):
+        """n dirs: answer with the folder list and freeze it for this client (only ever in answer to the request)."""
+        if AGENTS is None or link_is_off():
+            return
+        scanner = FEED.scanner
+        found = AGENTS.dirs(list(scanner.cwds) if scanner else [], PC_DIRS)
+        self.dirs_frozen = [d for d, _ in found]
+        self.send(encode_n("dirs", {"d": [{"i": i, "label": label} for i, (_, label) in enumerate(found)]}))
+
+    def launch_new(self, rest, line):
+        """s new AGENT IDX: kitty --detach --directory <frozen dirs[IDX]> <agent binary>, once per LAUNCH_EVERY."""
+        f = rest.split(" ")
+        if len(f) != 2 or f[0] not in AGENT_BIN or not re.fullmatch(r"0|[1-9][0-9]?", f[1]):
+            self.warn("s", line)
+            return
+        if link_is_off() or not self.dirs_frozen or int(f[1]) >= len(self.dirs_frozen):
+            return
+        now = time.monotonic()
+        if self.launched_at is not None and now - self.launched_at < LAUNCH_EVERY:
+            return
+        if AGENTS.launch(KITTY, AGENT_BIN[f[0]], self.dirs_frozen[int(f[1])]):
+            self.launched_at = now
 
     def pin_window(self, w, line):
         """n pin W | n pin -: the window whose screen is sent as n term (any desktop; it need not run an agent)."""
