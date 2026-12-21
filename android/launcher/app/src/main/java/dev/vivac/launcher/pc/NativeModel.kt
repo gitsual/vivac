@@ -130,17 +130,24 @@ fun promptSplit(line: String): Pair<String, String> =
 
 /**
  * The rows a card of [cols] by [rows] shows for a terminal's [lines]: each line soft-wrapped to [cols] (trailing spaces dropped,
- * a blank line kept as one row), then the LAST [rows] of them, so the newest output and the prompt with what is typed stay in view.
+ * a blank line kept as one row, a separator cut to one row), then the LAST [rows] of them, so the newest output and the prompt with what is typed stay in view.
  */
 fun tailRows(lines: List<String>, cols: Int, rows: Int): List<String> {
     if (rows <= 0) return emptyList()
     val width = cols.coerceAtLeast(1)
     val wrapped = lines.flatMap { line ->
         val text = line.trimEnd()
-        if (text.isEmpty()) listOf("") else wrapWords(text, width)
+        when {
+            text.isEmpty() -> listOf("")
+            RULE.matches(text) -> listOf(text.take(width))
+            else -> wrapWords(text, width)
+        }
     }
     return wrapped.takeLast(rows)
 }
+
+/** A separator row of a TUI (Claude's prompt box): drawn once at the card's width, never wrapped into several rows. */
+private val RULE = Regex("[─━═]{3,}")
 
 /** [text] in rows of at most [width]: a row ends at its last space (dropped) when it has one past its indentation, else it is cut. */
 private fun wrapWords(text: String, width: Int): List<String> {

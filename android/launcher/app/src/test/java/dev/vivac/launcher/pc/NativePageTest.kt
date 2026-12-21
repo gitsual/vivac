@@ -310,6 +310,13 @@ class NativePageTest {
     }
 
     @Test
+    fun `tailRows shows a separator wider than the card as one row`() {
+        assertEquals(listOf("────", ">"), tailRows(listOf("─".repeat(208), ">"), 4, 10))
+        assertEquals(listOf("━━━"), tailRows(listOf("━".repeat(9)), 3, 10))
+        assertEquals("a short one is kept as it is", listOf("──"), tailRows(listOf("──"), 4, 10))
+    }
+
+    @Test
     fun `tailRows breaks at a space so no word is split across rows`() {
         assertEquals(listOf("y búsqueda", "por una"), tailRows(listOf("y búsqueda por una"), 11, 10))
         assertEquals("the space at the break is dropped, never starts a row", listOf("ab cd", "ef"), tailRows(listOf("ab cd ef"), 5, 10))
