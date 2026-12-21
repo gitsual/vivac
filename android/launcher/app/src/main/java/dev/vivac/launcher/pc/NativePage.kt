@@ -91,7 +91,6 @@ fun NativePage(
         modifier.fillMaxSize().verticalScroll(rememberScrollState()),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        PageRail(views, PageView.Native, if (needs) setOf(PageView.Native) else emptySet(), showPage)
         PageHeader(
             "Ordenador", "escritorios ${model.set}–${model.set + 9}",
             HeaderAction(Glyph.SWAP, "Ver $other: cambiar los juegos de escritorios", enabled = online, onClick = onSwap),

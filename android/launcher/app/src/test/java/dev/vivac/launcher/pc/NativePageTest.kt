@@ -162,16 +162,11 @@ class NativePageTest {
     }
 
     @Test
-    fun `the rail shows the real pages, this one current, with the needs dot only when a session needs you`() {
-        show(withSessions(entry("0x1:1", 12, "claude", "turn", "api")))
-        compose.onAllNodesWithTag("rail-cell").assertCountEquals(3)
-        compose.onNodeWithContentDescription("Página Ordenador").assertIsDisplayed()
-        compose.onAllNodesWithTag("needs-dot", useUnmergedTree = true).assertCountEquals(0)
-        live = withSessions(entry("0x1:1", 12, "claude", "needs", "api"))
-        compose.waitForIdle()
-        compose.onNodeWithContentDescription("Página Ordenador, necesita atención").assertIsDisplayed()
-        compose.onNodeWithContentDescription("Página Inicio").performClick()
-        assertEquals(listOf("page 0"), calls)
+    fun `the page has no rail of pages on top, the swipe is the way across`() {
+        show(withSessions(entry("0x1:1", 12, "claude", "needs", "api")))
+        compose.onAllNodesWithTag("rail-cell").assertCountEquals(0)
+        compose.onNodeWithContentDescription("Página Inicio").assertDoesNotExist()
+        compose.onNodeWithText("escritorios 11–20").assertIsDisplayed()
     }
 
     @Test
