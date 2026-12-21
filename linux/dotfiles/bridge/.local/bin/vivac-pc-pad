@@ -873,7 +873,7 @@ class Client(threading.Thread):
         items = [{"i": i, "fecha": str(x.get("fecha", ""))[:19], "kind": "auto" if x.get("kind") == "auto" else "manual",
                   "windows": x.get("windows") if isinstance(x.get("windows"), int) else 0, "default": x.get("default") is True}
                  for i, x in enumerate(found)]
-        self.send(encode_n("snaps", {"s": items}))
+        self.send(encode_n("snaps", {"s": items, "power": power_verbs()}))
 
     def power(self, word):
         method, verb, save = POWER[word]

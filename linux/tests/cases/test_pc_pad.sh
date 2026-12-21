@@ -1119,7 +1119,8 @@ def wait(pred, what):
 c.handle("h snaps")
 line = f.readline()
 if not line.startswith(b"n snaps "): fail("no n snaps: %r" % line)
-got = json.loads(line[8:])["s"]
+msg = json.loads(line[8:]); got = msg["s"]
+if msg.get("power") != ["off", "reboot", "suspend"]: fail("n snaps must carry the power words: %r" % msg)
 if [x["i"] for x in got] != [0, 1] or "path" in got[0] or got[0]["windows"] != 6 or got[1]["kind"] != "auto" or got[0]["default"] is not True:
     fail("snaps: %r" % got)
 c.handle("h load 1")
