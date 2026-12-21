@@ -278,17 +278,41 @@ def key_events(combo):
     return mods, keys
 
 
+def _listening(path):
+    """Whether someone accepts on the unix socket at path (a socket file outlives the process that made it)."""
+    s = socket.socket(socket.AF_UNIX)
+    s.settimeout(0.3)
+    try:
+        s.connect(path)
+        return True
+    except OSError:
+        return False
+    finally:
+        s.close()
+
+
+def _runtime_dir():
+    return os.environ.get("XDG_RUNTIME_DIR") or "/run/user/%d" % os.getuid()
+
+
 def wayland_env():
+    """os.environ with a WAYLAND_DISPLAY someone listens on. The service keeps the value of the compositor it started
+    under, and after Hyprland restarts that socket is dead; a live one replaces it. No live socket: left as it was."""
     env = dict(os.environ)
-    run = env.get("XDG_RUNTIME_DIR") or "/run/user/%d" % os.getuid()
+    run = _runtime_dir()
     env.setdefault("XDG_RUNTIME_DIR", run)
-    if not env.get("WAYLAND_DISPLAY"):
-        try:
-            socks = sorted(n for n in os.listdir(run) if n.startswith("wayland-") and not n.endswith(".lock"))
-        except OSError:
-            socks = []
-        if socks:
-            env["WAYLAND_DISPLAY"] = socks[0]
+    cur = env.get("WAYLAND_DISPLAY", "")
+    if cur and _listening(os.path.join(run, cur)):
+        return env
+    try:
+        socks = sorted(n for n in os.listdir(run) if re.fullmatch(r"wayland-[0-9]+", n))
+    except OSError:
+        socks = []
+    live = [n for n in socks if _listening(os.path.join(run, n))]
+    if live:
+        env["WAYLAND_DISPLAY"] = live[0]
+    elif not cur and socks:
+        env["WAYLAND_DISPLAY"] = socks[0]
     return env
 
 
@@ -452,7 +476,7 @@ class Client(threading.Thread):
                 continue
             try:
                 subprocess.run(argv, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
-                               stderr=subprocess.DEVNULL, timeout=ACTION_TIMEOUT, check=False)
+                               stderr=subprocess.DEVNULL, timeout=ACTION_TIMEOUT, check=False, env=hypr_env())
             except (OSError, subprocess.SubprocessError) as e:
                 log("%s %s failed: %s" % (argv[0], argv[1], e))
 
@@ -692,7 +716,7 @@ class Client(threading.Thread):
             data = b""
             if not link_is_off() and self.images.acquire(blocking=False):
                 try:
-                    r = subprocess.run([PC_WINDOWS, "capture", addr], stdin=subprocess.DEVNULL, capture_output=True, timeout=10)
+                    r = subprocess.run([PC_WINDOWS, "capture", addr], stdin=subprocess.DEVNULL, capture_output=True, timeout=10, env=hypr_env())
                     if r.returncode == 0 and 0 < len(r.stdout) <= IMAGE_MAX:
                         data = r.stdout
                 except (OSError, subprocess.SubprocessError) as e:
@@ -852,9 +876,36 @@ class Client(threading.Thread):
 
 # --- The native workspaces feed ---------------------------------------------------------------------
 
+def hypr_signature():
+    """The running Hyprland's instance signature: the environment's while its .socket.sock listens, else the newest
+    folder under $XDG_RUNTIME_DIR/hypr whose socket does (the service outlives a Hyprland restart, its environment
+    does not follow). No live instance at all: the environment's, as it was."""
+    sig = os.environ.get("HYPRLAND_INSTANCE_SIGNATURE", "")
+    base = os.path.join(_runtime_dir(), "hypr")
+    ok = lambda d: re.fullmatch(r"[A-Za-z0-9_.-]+", d) and _listening(os.path.join(base, d, ".socket.sock"))
+    if sig and ok(sig):
+        return sig
+    try:
+        names = os.listdir(base)
+    except OSError:
+        return sig
+    live = [d for d in names if ok(d)]
+    return max(live, key=lambda d: os.path.getmtime(os.path.join(base, d))) if live else sig
+
+
+def hypr_env():
+    """The environment for whatever talks to Hyprland (hyprctl, vivac-pc-windows and its grim): its live instance and
+    Wayland socket."""
+    env = wayland_env()
+    sig = hypr_signature()
+    if sig:
+        env["HYPRLAND_INSTANCE_SIGNATURE"] = sig
+    return env
+
+
 def hypr_json(*args):
     try:
-        r = subprocess.run([HYPRCTL, "-j", *args], capture_output=True, text=True, timeout=5)
+        r = subprocess.run([HYPRCTL, "-j", *args], capture_output=True, text=True, timeout=5, env=hypr_env())
         return json.loads(r.stdout) if r.returncode == 0 else None
     except (OSError, subprocess.SubprocessError, ValueError):
         return None
@@ -919,8 +970,8 @@ def current_model():
 
 
 def hypr_socket2():
-    run = os.environ.get("XDG_RUNTIME_DIR") or "/run/user/%d" % os.getuid()
-    sig = os.environ.get("HYPRLAND_INSTANCE_SIGNATURE", "")
+    run = _runtime_dir()
+    sig = hypr_signature()
     if re.fullmatch(r"[A-Za-z0-9_.-]+", sig):
         return os.path.join(run, "hypr", sig, ".socket2.sock")
     found = sorted((p for p in (os.path.join(run, "hypr", d, ".socket2.sock") for d in os.listdir(os.path.join(run, "hypr")))

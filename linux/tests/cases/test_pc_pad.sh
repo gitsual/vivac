@@ -1011,5 +1011,45 @@ if b"n meta {}" not in data: fail("the healthy client missed lines")
 print("feed stall ok")
 PY
 
+# Hyprland restarted under the running service: its HYPRLAND_INSTANCE_SIGNATURE and WAYLAND_DISPLAY name dead
+# sockets. hyprctl and socket2 follow the instance whose .socket.sock listens, wtype the live Wayland socket.
+python3 - "$tool" "$sandbox" <<'PY' || fail "Hyprland restart scenario failed"
+import importlib.machinery, importlib.util, json, os, socket, stat, sys
+loader = importlib.machinery.SourceFileLoader("pad", sys.argv[1])
+spec = importlib.util.spec_from_loader("pad", loader)
+pad = importlib.util.module_from_spec(spec); loader.exec_module(pad)
+def fail(m): print("FAIL: " + m); sys.exit(1)
+rt = os.path.join(sys.argv[2], "rt-hypr"); os.makedirs(os.path.join(rt, "hypr"))
+def inst(sig, alive):
+    d = os.path.join(rt, "hypr", sig); os.makedirs(d)
+    s = socket.socket(socket.AF_UNIX); s.bind(os.path.join(d, ".socket.sock"))
+    s2 = socket.socket(socket.AF_UNIX); s2.bind(os.path.join(d, ".socket2.sock"))
+    if alive: s.listen(64); s2.listen(64); return s, s2
+    s.close(); s2.close(); return None
+old = inst("old_1", False); later = inst("zzz_dead", False); live = inst("live_2", True)
+os.environ.update(XDG_RUNTIME_DIR=rt, HYPRLAND_INSTANCE_SIGNATURE="old_1")
+got = pad.hypr_signature()
+if got != "live_2": fail("stale signature kept: %r" % got)
+if pad.hypr_socket2() != os.path.join(rt, "hypr", "live_2", ".socket2.sock"): fail("socket2 on the dead instance: %r" % pad.hypr_socket2())
+os.environ["HYPRLAND_INSTANCE_SIGNATURE"] = "live_2"
+if pad.hypr_signature() != "live_2": fail("a live signature must stay")
+os.environ["HYPRLAND_INSTANCE_SIGNATURE"] = "old_1"
+fake = os.path.join(sys.argv[2], "bin", "hyprctl-sig")
+open(fake, "w").write('#!/usr/bin/env bash\nprintf \'{"sig":"%s"}\\n\' "$HYPRLAND_INSTANCE_SIGNATURE"\n')
+os.chmod(fake, 0o755)
+pad.HYPRCTL = fake
+if (pad.hypr_json("version") or {}).get("sig") != "live_2": fail("hyprctl ran with the dead signature: %r" % pad.hypr_json("version"))
+live[0].close(); live[1].close()
+os.environ["HYPRLAND_INSTANCE_SIGNATURE"] = "old_1"
+if pad.hypr_signature() != "old_1": fail("with no live instance the value must be left alone")
+# wtype's Wayland socket
+deadw = socket.socket(socket.AF_UNIX); deadw.bind(os.path.join(rt, "wayland-1")); deadw.close()
+livew = socket.socket(socket.AF_UNIX); livew.bind(os.path.join(rt, "wayland-2")); livew.listen(64)
+os.environ["WAYLAND_DISPLAY"] = "wayland-1"
+if pad.wayland_env().get("WAYLAND_DISPLAY") != "wayland-2": fail("wtype would use the dead Wayland socket: %r" % pad.wayland_env().get("WAYLAND_DISPLAY"))
+if pad.hypr_env().get("WAYLAND_DISPLAY") != "wayland-2": fail("vivac-pc-windows (grim) would get the dead Wayland socket")
+print("hyprland restart ok")
+PY
+
 kill -0 "$server" 2>/dev/null || fail "server died"
 echo "ok: vivac-pc-pad"
