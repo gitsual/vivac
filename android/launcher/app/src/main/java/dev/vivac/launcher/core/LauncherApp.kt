@@ -141,6 +141,20 @@ fun LauncherApp(
             lastSeen = lastSeen,
         )
     }) else null
+    // The puesto, right of the workspaces: how the phone reaches the computer, there whenever vivac has a computer link.
+    val puestoPage: (@Composable (Modifier) -> Unit)? = pc?.let { link -> { m ->
+        val net by link.network.collectAsState(initial = dev.vivac.launcher.pc.NetSnapshot())
+        // The pairing changes only when the computer pushes it over the cable; read again as the state moves.
+        val pairing = remember(pcState) { link.pairing() }
+        dev.vivac.launcher.pc.PuestoPage(
+            dev.vivac.launcher.pc.PuestoModel.of(net, status.tailscale, pairing, launcher.pcLinkEnabled, launcher.tsOnCell, pcState),
+            link = launcher.pcLinkEnabled,
+            setLink = launcher::setPcLinkEnabled,
+            tsOnCell = launcher.tsOnCell,
+            setTsOnCell = launcher::setTsOnCell,
+            modifier = m,
+        )
+    } }
     BackHandler(enabled = launcher.canGoBack) { launcher.back() }
     // The phone's notices, for the shade and for vivac's chats widgets.
     val noNoticesHere = remember { kotlinx.coroutines.flow.MutableStateFlow(emptyList<dev.vivac.launcher.avisos.Aviso>()) }
@@ -214,6 +228,7 @@ fun LauncherApp(
             // With the Ordenador page the touchpad opens from it; a page of its own only when that page is not there.
             pad = pcOnline?.takeIf { nativePage == null }?.let { online -> { m -> dev.vivac.launcher.pc.PadScreen(online, { line -> pc?.send(line) }, { launcher.showPage(0) }, m, voicePort, screenAsked, setScreen, launcher::setPcLinkEnabled) } },
             native = nativePage,
+            puesto = puestoPage,
             onStack = launcher::stackOn,
             onUnstack = launcher::unstack,
             onRemoveWidget = launcher::removeWidget,

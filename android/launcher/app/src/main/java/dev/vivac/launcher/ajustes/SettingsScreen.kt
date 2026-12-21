@@ -244,7 +244,7 @@ private fun Section(title: String) {
 }
 
 @Composable
-private fun Toggle(title: String, detail: String, on: Boolean, onClick: () -> Unit) {
+internal fun Toggle(title: String, detail: String, on: Boolean, onClick: () -> Unit) {
     Row(
         Modifier
             .fillMaxWidth()

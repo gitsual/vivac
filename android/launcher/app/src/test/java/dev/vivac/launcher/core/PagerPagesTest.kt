@@ -62,6 +62,18 @@ class PagerPagesTest {
     }
 
     @Test
+    fun `puesto sits directly left of the camp, the workspaces left of it`() {
+        val p = PagerPages(pad = false, native = true, puesto = true, shown = 2)
+        assertEquals(listOf(PageView.Native, PageView.Puesto, PageView.Camp, PageView.Ladera(1)), (0 until 4).map(p::viewAt))
+        assertEquals(listOf(Launcher.NATIVE_PAGE, Launcher.PUESTO_PAGE, 0, 1), (0 until 4).map(p::pageAt))
+        assertEquals(1, p.indexOf(Launcher.PUESTO_PAGE))
+        assertEquals(2, p.campIndex)
+        assertFalse("no dock on puesto", p.showsDock(p.indexOf(Launcher.PUESTO_PAGE)))
+        assertEquals(0, PagerPages(pad = false, puesto = true, shown = 1).indexOf(Launcher.PUESTO_PAGE))
+        assertEquals("not shown: the camp", 0, PagerPages(pad = false, shown = 1).indexOf(Launcher.PUESTO_PAGE))
+    }
+
+    @Test
     fun `views lists the pages the rail shows, in pager order, without the laderas`() {
         assertEquals(listOf(PageView.Pad, PageView.Native, PageView.Camp), PagerPages(pad = true, native = true, shown = 3).views)
         assertEquals(listOf(PageView.Native, PageView.Camp), PagerPages(pad = false, native = true, shown = 3).views)

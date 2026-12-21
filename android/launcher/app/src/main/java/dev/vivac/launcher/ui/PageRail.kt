@@ -39,6 +39,7 @@ enum class RailPage(val named: String, val glyph: String, val page: Int) {
 fun PageView.railPage(): RailPage? = when (this) {
     PageView.Pad -> RailPage.PAD
     PageView.Native -> RailPage.PC
+    PageView.Puesto -> null
     PageView.Camp -> RailPage.CAMP
     is PageView.Ladera -> null
 }

@@ -78,6 +78,12 @@ class PcLink(
 ) {
     private val live = MutableStateFlow<PcState>(PcState.Offline)
     val state: StateFlow<PcState> = live.asStateFlow()
+
+    /** What the phone is connected to, now and each time it changes (the puesto shows it). */
+    val network: kotlinx.coroutines.flow.Flow<NetSnapshot> get() = net.changes
+
+    /** What the computer gave the phone when it was paired; null, never paired. */
+    fun pairing(): Pairing? = store.load()
     private val connections = MutableStateFlow(0)
     /**
      * Counts every successful open. [state] is conflated: a quick reconnect can look like "online the whole time", yet

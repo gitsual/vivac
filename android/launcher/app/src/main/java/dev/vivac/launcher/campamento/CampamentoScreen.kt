@@ -171,6 +171,8 @@ fun CampamentoScreen(
     pad: (@Composable (Modifier) -> Unit)? = null,
     /** The computer's workspaces 11-20, between the touchpad and the camp ([dev.vivac.launcher.core.Launcher.NATIVE_PAGE]), while the computer answers. */
     native: (@Composable (Modifier) -> Unit)? = null,
+    /** The puesto, directly left of the camp ([dev.vivac.launcher.core.Launcher.PUESTO_PAGE]): how the phone reaches the computer. */
+    puesto: (@Composable (Modifier) -> Unit)? = null,
 ) {
     drag.locked = locked
     val dp = LocalDensity.current.density
@@ -186,7 +188,7 @@ fun CampamentoScreen(
     val currentPage by rememberUpdatedState(page)
     // Every ladera in use, and one more past the last, empty, to start a new one.
     val shownPages = board.pages + 1
-    val layout = dev.vivac.launcher.core.PagerPages(pad = pad != null, native = native != null, shown = shownPages)
+    val layout = dev.vivac.launcher.core.PagerPages(pad = pad != null, native = native != null, puesto = puesto != null, shown = shownPages)
     val pageCount by rememberUpdatedState(shownPages)
     // Holding a carried thing at the left or right edge for a moment turns the page, once per visit to the edge.
     LaunchedEffect(drag.held) {
@@ -242,7 +244,7 @@ fun CampamentoScreen(
             }
             // A new pager when the computer's touchpad or workspaces comes or goes: both sit left of the camp, so either
             // shifts the camp's index, and a fresh pager keeps the camp in its place on screen.
-            val pager = androidx.compose.runtime.key(pad != null, native != null) { rememberPagerState(initialPage = layout.indexOf(page)) { layout.count } }
+            val pager = androidx.compose.runtime.key(pad != null, native != null, puesto != null) { rememberPagerState(initialPage = layout.indexOf(page)) { layout.count } }
             // The launcher decides the page (home, a widget sent elsewhere); a swipe tells it where you went.
             LaunchedEffect(page, pager) { layout.indexOf(page).let { if (pager.currentPage != it) pager.animateScrollToPage(it) } }
             // Only where a swipe settles: the first value is where the pager already was, and on its way to a page
@@ -274,7 +276,8 @@ fun CampamentoScreen(
             ) { index ->
                 val view = layout.viewAt(index)
                 val p = (view as? dev.vivac.launcher.core.PageView.Ladera)?.page ?: if (view == dev.vivac.launcher.core.PageView.Camp) 0 else -1
-                if (view == dev.vivac.launcher.core.PageView.Native && native != null) Box(Modifier.fillMaxSize().onGloballyPositioned { nativeArea = it.boundsInRoot() }) {
+                if (view == dev.vivac.launcher.core.PageView.Puesto && puesto != null) puesto(Modifier.fillMaxSize())
+                else if (view == dev.vivac.launcher.core.PageView.Native && native != null) Box(Modifier.fillMaxSize().onGloballyPositioned { nativeArea = it.boundsInRoot() }) {
                     androidx.compose.runtime.DisposableEffect(Unit) { onDispose { nativeArea = null } }
                     native(Modifier.fillMaxSize())
                 } else

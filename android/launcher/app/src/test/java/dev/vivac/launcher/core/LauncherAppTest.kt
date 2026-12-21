@@ -1926,7 +1926,7 @@ class LauncherAppTest {
     }
 
     @Test
-    fun `the workspaces page sits between the touchpad and the camp while the computer answers, takes its touches, and Back comes home`() {
+    fun `the workspaces page sits left of the puesto while the computer answers, takes its touches, and Back comes home`() {
         val pcLine = dev.vivac.launcher.pc.PcLink(
             object : dev.vivac.launcher.pc.PairingStore {
                 override fun load() = dev.vivac.launcher.pc.Pairing("t0k", "arch", null, 8223)
@@ -1953,7 +1953,17 @@ class LauncherAppTest {
         compose.waitForIdle()
         assertEquals(0, launcher.page)
         compose.onNodeWithTag("native").assertDoesNotExist()
-        // A swipe from the camp lands on it (no screen page between).
+        // A swipe from the camp lands on the puesto, the next one on the workspaces.
+        compose.onRoot().performTouchInput { swipe(Offset(width * 0.2f, centerY), Offset(width * 0.8f, centerY), 250) }
+        compose.mainClock.advanceTimeBy(2_000)
+        compose.waitForIdle()
+        assertEquals(Launcher.PUESTO_PAGE, launcher.page)
+        compose.onNodeWithText("Puesto").assertIsDisplayed()
+        // Its switch is the same setting as the one in Ajustes.
+        assertEquals(false, launcher.tsOnCell)
+        compose.onNodeWithText("Tailscale con datos móviles").performClick()
+        compose.waitForIdle()
+        assertEquals(true, launcher.tsOnCell)
         compose.onRoot().performTouchInput { swipe(Offset(width * 0.2f, centerY), Offset(width * 0.8f, centerY), 250) }
         compose.mainClock.advanceTimeBy(2_000)
         compose.waitForIdle()

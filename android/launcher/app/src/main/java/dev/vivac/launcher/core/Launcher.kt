@@ -1373,6 +1373,7 @@ class Launcher(
     fun showPage(page: Int) {
         this.page = when (page) {
             NATIVE_PAGE -> NATIVE_PAGE
+            PUESTO_PAGE -> PUESTO_PAGE
             else -> page.coerceIn(if (pcPage) -1 else 0, board.pages)
         }
     }
@@ -1565,6 +1566,8 @@ class Launcher(
          * rule for laderas (page > 0) leaves it out and Back from it goes home as from the touchpad; not -1, the touchpad.
          */
         const val NATIVE_PAGE = -3
+        /** The puesto: how the phone reaches the computer, directly left of the camp. */
+        const val PUESTO_PAGE = -2
         const val KEY_DOCK = "dock"
         const val KEY_PINNED = "pinned"
         const val KEY_HIDDEN = "hidden"
