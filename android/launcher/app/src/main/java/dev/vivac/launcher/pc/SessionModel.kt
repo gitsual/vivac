@@ -50,6 +50,25 @@ data class Term(val w: String, val lines: List<String>, val input: String? = nul
 /** One folder the computer offers (`n dirs`): [i] is what an order names, [label] what the person reads. */
 data class Dir(val i: Int, val label: String)
 
+/** One saved session of the computer (a `sesiones` photo), named by its index in the list the computer last sent. */
+data class Snap(val i: Int, val fecha: String, val auto: Boolean, val windows: Int, val default: Boolean) {
+    /** "21 dic, 23:26 · 6 ventanas · la de siempre": what a person reads, never the file. */
+    fun label(): String {
+        val m = Regex("""^\d{4}-(\d{2})-(\d{2})T(\d{2}):(\d{2})""").find(fecha)
+        val day = m?.let { val (mo, dd, hh, mi) = it.destructured; "${dd.toInt()} ${MONTHS.getOrElse(mo.toInt() - 1) { "?" }}, $hh:$mi" } ?: fecha
+        val count = if (windows == 1) "1 ventana" else "$windows ventanas"
+        val kind = if (default) "la de siempre" else if (auto) "automática" else "guardada a mano"
+        return "$day · $count · $kind"
+    }
+
+    private companion object {
+        val MONTHS = listOf("ene", "feb", "mar", "abr", "may", "jun", "jul", "ago", "sep", "oct", "nov", "dic")
+    }
+}
+
+/** What the computer offers about itself: its saved sessions and the power words it allows now. */
+data class PcHost(val snaps: List<Snap>, val power: List<String>)
+
 /**
  * The wire's session messages, parsed with their limits: lengths and counts are cut, a key that does not look like one is
  * dropped, and anything that makes no sense gives null (the caller keeps what it had).
@@ -126,6 +145,20 @@ object SessionModel {
         val input = if (o.has("in") && !o.isNull("in")) o.optString("in", "").take(MAX_INPUT) else null
         val foot = o.optJSONArray("foot")?.let { f -> (0 until minOf(f.length(), MAX_FOOT)).map { termGlyphs(f.optString(it, "").take(MAX_TERM_COLS)) } }.orEmpty()
         Term(w, all.drop(from), input, foot)
+    }
+
+    /** `n snaps {"s":[...],"power":[...]}`; power words the phone does not know are dropped. */
+    fun host(json: String): PcHost? = guarded {
+        if (json.length > MAX_LINE) return@guarded null
+        val o = JSONObject(json)
+        val list = o.optJSONArray("s") ?: return@guarded null
+        val snaps = (0 until minOf(list.length(), 20)).mapNotNull { n ->
+            val e = list.optJSONObject(n) ?: return@mapNotNull null
+            val i = e.optInt("i", -1).takeIf { it in 0..99 } ?: return@mapNotNull null
+            Snap(i, e.optString("fecha", "").take(19), e.optString("kind") == "auto", e.optInt("windows", 0).coerceIn(0, 999), e.optBoolean("default", false))
+        }
+        val power = o.optJSONArray("power")?.let { a -> (0 until a.length()).mapNotNull { (a.opt(it) as? String)?.takeIf { w -> w in Pad.POWER } } }.orEmpty()
+        PcHost(snaps, power)
     }
 
     fun dirs(json: String): List<Dir>? = guarded {

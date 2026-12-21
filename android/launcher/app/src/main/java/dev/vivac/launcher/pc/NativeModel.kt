@@ -29,6 +29,8 @@ data class Workspaces(
     val term: Term? = null,
     /** The folders the computer offered, after being asked; null before. */
     val dirs: List<Dir>? = null,
+    /** The computer's saved sessions and power words, after being asked; null before. */
+    val host: PcHost? = null,
 ) {
     /** Whether the phone runs without the computer's session feed: no `caps`, or caps that do not say `sess`. */
     val fallback: Boolean get() = caps?.sess != true
@@ -61,6 +63,7 @@ data class Workspaces(
             "sess" -> SessionModel.sessions(json)?.let { copy(sessions = it) } ?: this
             "term" -> SessionModel.term(json)?.let { copy(term = it) } ?: this
             "dirs" -> SessionModel.dirs(json)?.let { copy(dirs = it) } ?: this
+            "snaps" -> SessionModel.host(json)?.let { copy(host = it) } ?: this
             else -> this
         }
     } catch (_: JSONException) {

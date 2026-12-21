@@ -51,7 +51,7 @@ class NativeSession(
     /** What the computer said on a line that is gone (its capabilities, its pinned text, its folders) is no longer true; the sessions stay as the last list. */
     private fun forgetComputer() {
         toldPin = null
-        live.value = live.value.copy(caps = null, term = null, dirs = null)
+        live.value = live.value.copy(caps = null, term = null, dirs = null, host = null)
     }
 
     private fun tell() {
@@ -86,6 +86,19 @@ class NativeSession(
     }
 
     private fun can(allowed: (Caps) -> Boolean): Boolean = online && live.value.caps?.let(allowed) == true
+
+    /** Asks for the saved sessions and power words: needs no subscription (the puesto is not the workspaces page). */
+    @Synchronized fun requestHost() { if (online) send(Pad.snapsRequest()) }
+
+    @Synchronized fun saveSnap() { if (online && live.value.host != null) send(Pad.snapSave()) }
+
+    @Synchronized fun loadSnap(i: Int) {
+        if (online && live.value.host?.snaps?.any { it.i == i } == true) Pad.snapLoad(i)?.let(send)
+    }
+
+    @Synchronized fun power(word: String) {
+        if (online && live.value.host?.power?.contains(word) == true) Pad.power(word)?.let(send)
+    }
 
     /** Asks for the folder list, if the computer says it keeps one. */
     @Synchronized fun requestDirs() { if (can { it.dirs }) send(Pad.dirsRequest()) }

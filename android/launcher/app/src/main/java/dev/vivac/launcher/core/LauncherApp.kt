@@ -141,6 +141,12 @@ fun LauncherApp(
             lastSeen = lastSeen,
         )
     }) else null
+    // The computer's saved sessions and power words: asked each time the puesto comes into view with the computer there.
+    val hostModel = nativeSession?.model?.collectAsState()?.value
+    val puestoInView = started && launcher.page == Launcher.PUESTO_PAGE && launcher.screen == Screen.CAMPAMENTO
+    if (nativeSession != null) androidx.compose.runtime.LaunchedEffect(nativeSession, puestoInView, pcOnline != null) {
+        if (puestoInView && pcOnline != null) nativeSession.requestHost()
+    }
     // The puesto, right of the workspaces: how the phone reaches the computer, there whenever vivac has a computer link.
     val puestoPage: (@Composable (Modifier) -> Unit)? = pc?.let { link -> { m ->
         val net by link.network.collectAsState(initial = dev.vivac.launcher.pc.NetSnapshot())
@@ -153,6 +159,10 @@ fun LauncherApp(
             tsOnCell = launcher.tsOnCell,
             setTsOnCell = launcher::setTsOnCell,
             modifier = m,
+            host = hostModel?.host,
+            onSave = { nativeSession?.saveSnap() },
+            onLoad = { nativeSession?.loadSnap(it) },
+            onPower = { nativeSession?.power(it) },
         )
     } }
     BackHandler(enabled = launcher.canGoBack) { launcher.back() }

@@ -75,6 +75,15 @@ object Pad {
     /** Asks for the folder list; the answer is one `n dirs` line. */
     fun dirsRequest() = "n dirs"
 
+    /** The computer's saved sessions (and its power words, on the same answer). */
+    fun snapsRequest() = "h snaps"
+    fun snapSave() = "h save"
+    /** Restores the [i]th saved session of the last list. */
+    fun snapLoad(i: Int): String? = if (i in 0..99) "h load $i" else null
+    /** Switches the computer off, restarts it or suspends it. */
+    fun power(word: String): String? = if (word in POWER) "h power $word" else null
+    val POWER = listOf("off", "reboot", "suspend")
+
     /** One key to that window only, never the focused one, with the id of the prompt it answers when it answers one. */
     fun key(w: String, combo: String, askId: String? = null): String? {
         if (!WINDOW.matches(w) || !COMBO.matches(combo)) return null

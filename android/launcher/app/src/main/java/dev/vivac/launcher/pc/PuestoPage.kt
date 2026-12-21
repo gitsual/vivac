@@ -10,6 +10,15 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.clickable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.selected
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -45,7 +54,14 @@ fun PuestoPage(
     tsOnCell: Boolean,
     setTsOnCell: (Boolean) -> Unit,
     modifier: Modifier = Modifier,
+    /** The computer's saved sessions and power words; null (not answered, or an old computer), neither section shows. */
+    host: PcHost? = null,
+    onSave: () -> Unit = {},
+    onLoad: (Int) -> Unit = {},
+    onPower: (String) -> Unit = {},
 ) {
+    // One thing asked at a time: a session to load ("load:I") or a power word ("power:W"); a second tap does it.
+    var asking by remember { mutableStateOf<String?>(null) }
     Column(modifier.fillMaxSize().verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         PageHeader("Puesto", "del móvil al ordenador")
         model.warning?.let { Warning(it) }
@@ -64,6 +80,99 @@ fun PuestoPage(
             "Buscar el ordenador por Tailscale también con datos móviles, que gasta datos. Apagado, solo por Wi-Fi o cable.",
             tsOnCell,
         ) { setTsOnCell(!tsOnCell) }
+        if (host != null) {
+            Section("Sesiones del ordenador")
+            Button("Guardar sesión ahora", onClick = onSave)
+            if (host.snaps.isEmpty()) Text("No hay sesiones guardadas.", style = Type.small)
+            host.snaps.forEach { snap ->
+                val key = "load:${snap.i}"
+                Choice(snap.label(), selected = asking == key) { asking = if (asking == key) null else key }
+                if (asking == key) Confirm(
+                    "Abre en el ordenador las ventanas de esa sesión, además de las que ya hay.",
+                    "Cargar esta sesión",
+                    { asking = null; onLoad(snap.i) },
+                ) { asking = null }
+            }
+            if (host.power.isNotEmpty()) {
+                Section("Energía del ordenador")
+                host.power.forEach { word ->
+                    val (name, yes, note) = POWER_TEXT.getValue(word)
+                    val key = "power:$word"
+                    Choice(name, selected = asking == key) { asking = if (asking == key) null else key }
+                    if (asking == key) Confirm(note, yes, { asking = null; onPower(word) }) { asking = null }
+                }
+            }
+        }
+    }
+}
+
+/** For each power word: its button, the button that does it, and what it means for the phone. */
+private val POWER_TEXT = mapOf(
+    "off" to Triple("Apagar", "Sí, apagar", "Guarda la sesión y apaga el ordenador. No podrás volver a encenderlo desde el móvil."),
+    "reboot" to Triple("Reiniciar", "Sí, reiniciar", "Guarda la sesión y reinicia el ordenador. Vuelve solo en un par de minutos."),
+    "suspend" to Triple("Suspender", "Sí, suspender", "Suspende el ordenador. No podrás volver a despertarlo desde el móvil."),
+)
+
+@Composable
+private fun Section(title: String) {
+    Text(title, style = Type.cota, modifier = Modifier.padding(top = 10.dp).semantics { heading() })
+}
+
+@Composable
+private fun Button(title: String, onClick: () -> Unit) {
+    Box(
+        Modifier
+            .fillMaxWidth()
+            .heightIn(min = 52.dp)
+            .clip(RoundedCornerShape(16.dp))
+            .background(Ink.surface)
+            .clickable(role = Role.Button, onClick = onClick)
+            .padding(horizontal = 14.dp),
+        contentAlignment = Alignment.CenterStart,
+    ) { Text(title, style = Type.body.copy(color = Ink.accentText)) }
+}
+
+/** A row that asks before acting: selected, it is outlined and its confirmation shows under it. */
+@Composable
+private fun Choice(title: String, selected: Boolean, onClick: () -> Unit) {
+    Box(
+        Modifier
+            .fillMaxWidth()
+            .heightIn(min = 52.dp)
+            .clip(RoundedCornerShape(16.dp))
+            .background(Ink.surface)
+            .border(1.5.dp, if (selected) Ink.primary else Ink.surface, RoundedCornerShape(16.dp))
+            .clickable(role = Role.Button, onClick = onClick)
+            .semantics { this.selected = selected }
+            .padding(horizontal = 14.dp),
+        contentAlignment = Alignment.CenterStart,
+    ) { Text(title, style = Type.body) }
+}
+
+@Composable
+private fun Confirm(note: String, yes: String, onYes: () -> Unit, onNo: () -> Unit) {
+    Column(Modifier.fillMaxWidth().padding(start = 14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Text(note, style = Type.small)
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text(
+                yes,
+                style = Type.body.copy(color = Ink.deep),
+                modifier = Modifier
+                    .clip(RoundedCornerShape(999.dp))
+                    .background(Ink.primary)
+                    .clickable(role = Role.Button, onClick = onYes)
+                    .padding(horizontal = 16.dp, vertical = 10.dp),
+            )
+            Text(
+                "Cancelar",
+                style = Type.body,
+                modifier = Modifier
+                    .clip(RoundedCornerShape(999.dp))
+                    .border(1.5.dp, Ink.borderControl, RoundedCornerShape(999.dp))
+                    .clickable(role = Role.Button, onClick = onNo)
+                    .padding(horizontal = 16.dp, vertical = 10.dp),
+            )
+        }
     }
 }
 
