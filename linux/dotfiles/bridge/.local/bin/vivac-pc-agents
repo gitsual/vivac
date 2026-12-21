@@ -29,6 +29,7 @@ import json
 import os
 import re
 import shutil
+import socket
 import subprocess
 import sys
 import time
@@ -74,8 +75,10 @@ RULES = {
         "working": _rx(r"esc to interrupt", r"^[✻✶✳✢✽·*∗]\s+Waiting for \d+ background"),
         "turn": _rx(r"^❯(?!\s*\d+\.)"),
         "idle_box": True,
-        "chrome": _rx(r"^[─━╭╰]", r"^❯", r"^⏵⏵", r"^\?\s+for shortcuts", r"[█░]{3,}",
-                      r"^[✻✶✳✢✽※]\s", r"^[\d,.]+k?\s+tokens$"),
+        "chrome": _rx(r"^[─━╭╰]", r"^❯", r"^⏵⏵", r"^⏸", r"^\?\s+for shortcuts", r"[█░]{3,}",
+                      r"^[✻✶✳✢✽※]\s", r"^[\d,.]+k?\s+tokens$",
+                      r"^[\u2580-\u259f]",  # the logo's block elements (its last row has no run of █)
+                      r"^[◐◑◒◓○●]\s+\w+\s+·\s+/effort$"),
         "cut": _rx(r"^※\s"),
         "cmd": "before",
     },
@@ -145,8 +148,11 @@ def _idle_at(rules, lines, i):
     return any(p.match(lines[i]) for p in rules["turn"])
 
 
+RULE_LINE = re.compile(r"^[\u2500-\u257f]{3,}$")  # a row of box-drawing only (╌╌╌, ┄┄┄): a separator, not text
+
+
 def _squash(parts, limit):
-    return " ".join(" ".join(parts).split())[:limit]
+    return " ".join(" ".join(p for p in parts if not RULE_LINE.match(p)).split())[:limit]
 
 
 def _ask(agent, rules, lines, qi):
@@ -378,6 +384,37 @@ def dirs(cwds, config, home=None, limit=12):
     return out
 
 
+def _listening(path):
+    s = socket.socket(socket.AF_UNIX)
+    s.settimeout(0.3)
+    try:
+        s.connect(path)
+        return True
+    except OSError:
+        return False
+    finally:
+        s.close()
+
+
+def wayland_env(env=None):
+    """A copy of env whose WAYLAND_DISPLAY names a socket someone listens on. A user service can inherit the value of
+    an older compositor (the systemd environment is not refreshed when Hyprland restarts), and kitty then dies without
+    a window. A live value, no runtime dir or no live socket at all leaves it alone."""
+    env = dict(os.environ if env is None else env)
+    rt, cur = env.get("XDG_RUNTIME_DIR"), env.get("WAYLAND_DISPLAY")
+    if not rt or (cur and _listening(os.path.join(rt, cur))):
+        return env
+    try:
+        names = sorted(n for n in os.listdir(rt) if re.fullmatch(r"wayland-[0-9]+", n))
+    except OSError:
+        return env
+    for n in names:
+        if _listening(os.path.join(rt, n)):
+            env["WAYLAND_DISPLAY"] = n
+            break
+    return env
+
+
 def launch(kitty, binary, directory, home=None):
     """kitty --detach --directory DIR AGENT as an argv list (no shell), when DIR is still a directory under $HOME."""
     home = os.path.realpath(home if home is not None else os.path.expanduser("~"))
@@ -385,8 +422,9 @@ def launch(kitty, binary, directory, home=None):
     if not (real == home or real.startswith(home + os.sep)) or not os.path.isdir(real):
         return False
     try:
+        # stderr is inherited (the service's journal): a kitty that cannot open a window says why there
         subprocess.Popen([kitty, "--detach", "--directory", real, binary], stdin=subprocess.DEVNULL,
-                         stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
+                         stdout=subprocess.DEVNULL, env=wayland_env(), start_new_session=True)
     except OSError:
         return False
     return True

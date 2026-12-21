@@ -785,6 +785,8 @@ class Client(threading.Thread):
             return
         if AGENTS.launch(KITTY, AGENT_BIN[f[0]], self.dirs_frozen[int(f[1])]):
             self.launched_at = now
+        else:
+            log("s new %s: launch refused or failed" % f[0])
 
     def pin_window(self, w, line):
         """n pin W | n pin -: the window whose screen is sent as n term (any desktop; it need not run an agent)."""

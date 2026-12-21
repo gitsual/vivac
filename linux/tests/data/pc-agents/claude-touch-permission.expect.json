@@ -1,0 +1,28 @@
+{
+ "origin": "real-derived",
+ "agent": "claude",
+ "state": "needs",
+ "last": "Do you want to proceed?",
+ "ask": {
+  "q": "Do you want to proceed?",
+  "cmd": "Bash command touch b.txt Create empty file b.txt touch b.txt",
+  "opts": [
+   {
+    "k": "1",
+    "label": "Yes"
+   },
+   {
+    "k": "2",
+    "label": "Yes, and always allow access to /home/lorty/vivac-prueba fro"
+   },
+   {
+    "k": "3",
+    "label": "Yes, and switch to auto mode · auto mode handles these promp"
+   },
+   {
+    "k": "4",
+    "label": "No"
+   }
+  ]
+ }
+}

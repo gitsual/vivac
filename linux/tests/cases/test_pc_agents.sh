@@ -117,6 +117,21 @@ check(out.get("state") == "needs" and out.get("ask", {}).get("opts", [{}])[0].ge
 r = subprocess.run([sys.executable, "-I", tool, "classify", "emacs"], input=b"x", capture_output=True)
 check(r.returncode != 0, "classify CLI must refuse an unknown agent")
 
+# --- a new session opens on the live Wayland socket, not a stale one ---------------------------
+import socket, tempfile
+rt = tempfile.mkdtemp()
+dead = socket.socket(socket.AF_UNIX); dead.bind(os.path.join(rt, "wayland-2")); dead.close()  # a file nobody listens on
+live = socket.socket(socket.AF_UNIX); live.bind(os.path.join(rt, "wayland-1")); live.listen(1)
+env = mod.wayland_env({"XDG_RUNTIME_DIR": rt, "WAYLAND_DISPLAY": "wayland-2", "PATH": "/x"})
+check(env.get("WAYLAND_DISPLAY") == "wayland-1", "stale WAYLAND_DISPLAY not replaced: %r" % env.get("WAYLAND_DISPLAY"))
+check(env.get("PATH") == "/x", "wayland_env must keep the rest of the environment")
+env = mod.wayland_env({"XDG_RUNTIME_DIR": rt, "WAYLAND_DISPLAY": "wayland-1"})
+check(env.get("WAYLAND_DISPLAY") == "wayland-1", "a live WAYLAND_DISPLAY must stay")
+live.close()
+env = mod.wayland_env({"XDG_RUNTIME_DIR": rt, "WAYLAND_DISPLAY": "wayland-2"})
+check(env.get("WAYLAND_DISPLAY") == "wayland-2", "with no live socket the value must be left alone: %r" % env)
+check(mod.wayland_env({"WAYLAND_DISPLAY": "wayland-9"}).get("WAYLAND_DISPLAY") == "wayland-9", "no XDG_RUNTIME_DIR: left alone")
+
 if fails:
     print("\n".join(fails), file=sys.stderr)
     sys.exit(1)

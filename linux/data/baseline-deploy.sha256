@@ -15,8 +15,8 @@ d41c8a7443dca0a4871539a652020666549f453c6d6c10f10e49661e132d687b  dotfiles/audio
 cd7f3a00fef835c822d8cc3db2fa85a447431c0f78a96349f392ceb322e41177  dotfiles/bridge/.config/systemd/user/vivac-mouse.service
 0010d65e52afa0cf18466918f3af3dd7d478e504580c39646b092020a3a8cca3  dotfiles/bridge/.config/systemd/user/vivac-pc-pad.service
 74f3b9db915ace4424c88a523c35965b8ad3ad215deec1e9024e681fde761d69  dotfiles/bridge/.config/systemd/user/vivac-phone-ssh.service
-75e822556ed31c84a38c93eabce4702d156ba87b8648f4a04dea3d75c0c9e53f  dotfiles/bridge/.local/bin/__pycache__/vivac-pc-agentscpython-311.pyc
-68a9308dc93256922a0c88109fd9308fa102c6c6c038eff756260bdd65fad60e  dotfiles/bridge/.local/bin/__pycache__/vivac-pc-padcpython-311.pyc
+f1662f44967b5613e9b6b462bada9b0829fe748f0cfee2e2c1f97e7cfc5e19bb  dotfiles/bridge/.local/bin/__pycache__/vivac-pc-agentscpython-311.pyc
+a89a41f2333bfbae2f8d8d8e687fbaea09598f2ebf92b133892b99567894bc71  dotfiles/bridge/.local/bin/__pycache__/vivac-pc-padcpython-311.pyc
 5a358276f8df8db104346516e4925d6cebf219434379875259e937c1f82e7c77  dotfiles/bridge/.local/bin/vivac-bridge
 085c2a11464dac78cd539b858f67d9dfa7fe262722b7ac89c02cd56e5eef54c1  dotfiles/bridge/.local/bin/vivac-bt-sync
 0f52e24a87149a37819272b9669ae47db02fc9fe57d47ce1f84558ecd4e8091a  dotfiles/bridge/.local/bin/vivac-drop
@@ -24,8 +24,8 @@ a6e7674979d2751e40c52a0b0f984bfe601ac21438eaeb4831fc078a48abc23f  dotfiles/bridg
 5284f27d93bbbf730ed9bc3b53ebbf021528505ef46f630e6068445f83af00a1  dotfiles/bridge/.local/bin/vivac-link
 7bd7a30ecb9076f1290b8e93567e8a01439dae0b549fec9473d985d24890e070  dotfiles/bridge/.local/bin/vivac-localsend
 901374e5bfed46f823646709ca31f47ec31f91fbc06945a430079dfed778c978  dotfiles/bridge/.local/bin/vivac-mouse
-d4da8f6b1deb2cbcbb8e58d72e521f47dcbb0817d7a5053099af553e250af585  dotfiles/bridge/.local/bin/vivac-pc-agents
-71f548d46ab26a424618827d911e00f6378366c8372cf116c12a8386c5341446  dotfiles/bridge/.local/bin/vivac-pc-pad
+622bcf12902084016000e9f1b2e489307e5f740cf74713c70b7780941fced039  dotfiles/bridge/.local/bin/vivac-pc-agents
+64481ef85396cb4da9e244ba5efb76a568a0367cf15c4b23caaf55b213cb3f35  dotfiles/bridge/.local/bin/vivac-pc-pad
 571ddb3fb409427291901d2cfd4168cce5fb5dcbac4aac0f515506227803d556  dotfiles/bridge/.local/bin/vivac-pc-windows
 3e236351ab946d96290d6ee9fcdb8f9bf7afc2917f4bf001914d72361cfeef7a  dotfiles/bridge/.local/bin/vivac-phone
 d8693d4cfe2ee4a6ddae2aee5cdfbd02b886ed4aa92630653d0191cb5391d182  dotfiles/bridge/.local/bin/vivac-phone-pull
@@ -44,7 +44,7 @@ afd161d932eb95dce3f44aced85f64f656913fd02d332d5a3048b4356080b7d6  dotfiles/hypr/
 7e9935040c68504651ed755dc07a143e4ee66ab0a930b7f8394214844a465ee5  dotfiles/hypr/.config/hypr/scripts/dispatch.sh
 da121733a866112fe0a40725b4fe7a2854574a766dac030b9762234a1da67e54  dotfiles/hypr/.config/hypr/scripts/help-pane.sh
 584b11b7333d31a8b07c2ea778646c772c8f74f8d6c5bd5660ab86073fcf6bbc  dotfiles/hypr/.config/hypr/scripts/screenshot.sh
-6f836bf5dc67b769fb225d02de638ca0772ff2c57b9738e7636d59acec59083d  dotfiles/hypr/.config/hypr/scripts/wallpaper.sh
+8a96cc861aebb64f9e290302651387af22a1f5f1c75a6a51e10841ac5c50f780  dotfiles/hypr/.config/hypr/scripts/wallpaper.sh
 1712a7380c41319f6ea1c8b1a28e0cbefe089fbf9fbfdc123abf14d0813dde66  dotfiles/hypr/.config/hypr/scripts/ws-set.sh
 f1ce5d4583b4dd05ca9aa205a08d51178cd5c1f157908d5e44df018214c99bc0  dotfiles/hypr/.local/share/wallpapers/bad-romance.png
 84c153bec9b04be56acee77a7dc34f24cf1dbb5d2c897e06b8f94abc985c954b  dotfiles/hypr/.local/share/wallpapers/bad-romance.svg
