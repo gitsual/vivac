@@ -69,16 +69,18 @@ fun NewSessionScreen(model: Workspaces, session: NativeSession, online: Boolean,
             Text("Nueva sesión", style = Type.figure)
             Text("desde la página Ordenador", style = Type.cota)
         }
-        Text("Agente", style = Type.cota)
+        Text("Dónde se procesa", style = Type.cota)
+        PendingButton("En el móvil", Glyph.PHONE)
+        Option("En el ordenador", Glyph.PC, on = true, enabled = true, pending = false) { }
+        Text("Con qué", style = Type.cota)
         Choice.entries.forEach { c ->
             Option(c.named, agentGlyph(c.wire), c == agent, enabled = !c.launchable || c.wire in launch, pending = !c.launchable) { chosen = c }
         }
-        Text("Carpeta", style = Type.cota)
-        if (dirs.isEmpty()) Text("Esperando las carpetas del ordenador…", style = Type.small)
-        dirs.forEach { d -> Option(d.label, Glyph.FOLDER, d.i == dir, enabled = true, pending = false) { folder = d.i } }
-        PendingButton("En el móvil", Glyph.PHONE)
         PendingButton("Hermes + qwen4-35b-a3b", Glyph.HERMES)
         PendingButton("GPU del ordenador", Glyph.GPU)
+        Text("Carpeta del PC", style = Type.cota)
+        if (dirs.isEmpty()) Text("Esperando las carpetas del ordenador…", style = Type.small)
+        dirs.forEach { d -> Option(d.label, Glyph.FOLDER, d.i == dir, enabled = true, pending = false) { folder = d.i } }
         val label = "Abrir ${agent.named} en el ordenador"
         Row(
             Modifier

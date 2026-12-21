@@ -120,6 +120,15 @@ class NewSessionScreenTest {
     }
 
     @Test
+    fun `where it runs comes first, with the computer chosen, then what runs and the computer's folder`() {
+        show()
+        compose.onNodeWithText("En el ordenador").assertIsSelected()
+        val top = { text: String -> compose.onNodeWithText(text).fetchSemanticsNode().boundsInRoot.top }
+        val order = listOf("Dónde se procesa", "En el ordenador", "Con qué", "Claude Code", "Carpeta del PC", "~/m2/a")
+        assertEquals(order, order.sortedBy(top))
+    }
+
+    @Test
     fun `back goes back`() {
         show()
         compose.onNodeWithContentDescription("Volver").performClick()
