@@ -13,6 +13,8 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -87,10 +89,20 @@ fun PcSessionScreen(
             if (current != null) Text(listOf(current.agent, "Escritorio ${current.ws}", current.dir).filter { it.isNotEmpty() }.joinToString(" · "), style = Type.cota)
         }
         if (online && model.caps?.send != true) Text("Requiere PC actualizado", style = Type.small)
-        Terminal(model.term?.takeIf { it.w == w }?.lines, Modifier.weight(1f)) { step ->
-            tabs.getOrNull(at + step)?.takeIf { at >= 0 }?.let(onSelect)
+        // The terminal and the question share what is left, so the composer keeps its row even with the keyboard up.
+        BoxWithConstraints(Modifier.weight(1f)) {
+            val askMax = maxHeight * 0.7f
+            Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Terminal(model.term?.takeIf { it.w == w }?.lines, Modifier.weight(1f)) { step ->
+                    tabs.getOrNull(at + step)?.takeIf { at >= 0 }?.let(onSelect)
+                }
+                current?.ask?.let {
+                    Box(Modifier.heightIn(max = askMax).verticalScroll(rememberScrollState())) {
+                        AskCard(it, canSend, model.caps?.send == true) { k -> session.key(w, k, it.id) }
+                    }
+                }
+            }
         }
-        current?.ask?.let { AskCard(it, canSend, model.caps?.send == true) { k -> session.key(w, k, it.id) } }
         Composer(canSend && current != null, w, session, voice)
     }
 }
@@ -163,7 +175,7 @@ private fun AskCard(ask: Ask, canSend: Boolean, serverCanSend: Boolean, answer: 
             Text("Te necesita", style = Type.cota.copy(color = Ink.accentText))
         }
         if (ask.q.isNotEmpty()) Text(ask.q, style = Type.body)
-        if (ask.cmd.isNotEmpty()) Text(ask.cmd, style = Type.mono.copy(color = Ink.text), modifier = Modifier.fillMaxWidth().background(Brand.noche950, RoundedCornerShape(12.dp)).padding(12.dp))
+        if (ask.cmd.isNotEmpty()) Text(ask.cmd, style = Type.mono.copy(color = Ink.text), maxLines = 4, overflow = TextOverflow.Ellipsis, modifier = Modifier.fillMaxWidth().background(Brand.noche950, RoundedCornerShape(12.dp)).padding(12.dp))
         shown.forEach { o ->
             AskButton(o.label, enabled, if (serverCanSend) o.label else "${o.label}, requiere PC actualizado") { answered = true; answer(o.k) }
         }

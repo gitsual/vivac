@@ -1,5 +1,6 @@
 package dev.vivac.launcher.pc
 
+import androidx.compose.foundation.layout.size
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -59,6 +60,27 @@ class PcSessionScreenTest {
         compose.setContent {
             PcSessionScreen(model, w, session, online, onSelect = { picked += it.w }, onBack = { backs++ }, voice = null)
         }
+    }
+
+    @Test
+    fun `with little height left, as with the keyboard up, the composer and the first answer still fit`() {
+        val long = ""","ask":{"id":"a1b2c3d4","q":"Run this?","cmd":"${"touch b.txt ".repeat(40)}","opts":[{"k":"1","label":"Yes"},{"k":"2","label":"Yes, always"},{"k":"3","label":"Auto"},{"k":"4","label":"No"}]}"""
+        session.setOnline(true); session.setVisible(true)
+        session.hear("caps {\"v\":1,\"sess\":1,\"send\":1}")
+        session.hear("sess {\"s\":[${entry(w, "needs", "api", long)}]}")
+        model = session.model.value
+        compose.setContent {
+            androidx.compose.foundation.layout.Box(androidx.compose.ui.Modifier.size(400.dp, 420.dp)) {
+                PcSessionScreen(model, w, session, online, onSelect = {}, onBack = {}, voice = null)
+            }
+        }
+        val limit = with(compose.density) { 420.dp.toPx() }
+        val bottom = { node: androidx.compose.ui.test.SemanticsNodeInteraction -> node.fetchSemanticsNode().let { it.positionInRoot.y + it.size.height } }
+        org.junit.Assert.assertTrue("the composer is pushed below the screen", bottom(compose.onNodeWithText("Mensaje")) <= limit)
+        org.junit.Assert.assertTrue("the dictate button is pushed below the screen", bottom(compose.onNodeWithContentDescription("Dictar")) <= limit)
+        compose.onNodeWithTag("composer").assertHeightIsAtLeast(48.dp)
+        compose.onNodeWithContentDescription("Dictar").assertHeightIsAtLeast(44.dp)
+        compose.onNodeWithText("Yes").assertHeightIsAtLeast(16.dp)
     }
 
     @Test
