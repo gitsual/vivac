@@ -68,10 +68,21 @@ if $stale && [[ -x "$repo/scripts/make-wallpaper.sh" ]]; then
 	"$repo/scripts/make-wallpaper.sh" --theme "$theme" --out "$wallpapers" >/dev/null 2>&1 || true
 fi
 # A theme with no drawing of its own is still a usable desktop; a missing file
-# handed to swaybg is not.
-[[ -f "$image" ]] || image="$wallpapers/bad-romance.png"
+# handed to swaybg is not.[[ -f "$image" ]] || image="$wallpapers/bad-romance.png"
 
-pkill -x swaybg >/dev/null 2>&1 || true
+# Replace only this session's swaybg. A nested Hyprland runs this script too,
+# and a bare pkill took the outer session's wallpaper with it: closing the
+# nested one left the outer desktop wearing Hyprland's default.
+if [[ -n "${WAYLAND_DISPLAY:-}" ]]; then
+	while IFS= read -r pid; do
+		while IFS= read -r -d '' var; do
+			if [[ "$var" == "WAYLAND_DISPLAY=$WAYLAND_DISPLAY" ]]; then
+				kill "$pid" 2>/dev/null || true
+				break
+			fi
+		done <"/proc/$pid/environ" 2>/dev/null || true
+	done < <(pgrep -u "$UID" -x swaybg 2>/dev/null || true)
+fi
 # swaybg outlives this script, so it must not inherit the lock: a waiting
 # instance would block on it for the rest of the session.
 exec 9>&-

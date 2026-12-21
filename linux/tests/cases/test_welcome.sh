@@ -135,7 +135,8 @@ grep -Fq 'apply-theme.sh --theme' "$wizard" ||
 # months while the call it guarded never ran even once.
 grep -Fq 'scripts/wallpaper.sh' "$repo_root/scripts/apply-theme.sh" ||
 	fail 'applying a theme never reaches the wallpaper script'
-grep -Fq 'pkill -x swaybg' "$repo_root/dotfiles/hypr/.config/hypr/scripts/wallpaper.sh" ||
+# shellcheck disable=SC2016 # the literal text, not an expansion
+grep -Fq 'pgrep -u "$UID" -x swaybg' "$repo_root/dotfiles/hypr/.config/hypr/scripts/wallpaper.sh" ||
 	fail 'applying a theme cannot replace the running wallpaper'
 
 # Applying a palette everywhere was measured at 529-989 ms in the VM. Running
