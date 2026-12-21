@@ -226,6 +226,48 @@ def classify(agent, text):
     return "", None, _last(rules, lines)
 
 
+TOKENS_LINE = re.compile(r"^[\d,.]+k?\s+tokens$")  # the context count Claude prints right above its prompt box
+INPUT_LINES = 12  # a taller box is not the input prompt
+INPUT_MAX = 4000
+
+
+def split_term(agent, lines):
+    """Pure. (output, input, foot) for the cleaned screen lines of one window: the agent's output above its idle prompt
+    box (no box, no token count), the text typed in that box (wrapped rows joined by a space; None when there is no
+    box, which is also the answer for agents without a boxed prompt), and the status rows under it (stripped)."""
+    rules = RULES.get(agent)
+    whole = (list(lines), None, [])
+    if not rules or not rules["idle_box"]:
+        return whole
+    end = next((j for j in range(len(lines) - 1, 0, -1) if CLAUDE_BOX.match(lines[j])), None)
+    if end is None:
+        return whole
+    start = next((i for i in range(end - 1, -1, -1) if CLAUDE_BOX.match(lines[i])), None)
+    if start is None or end - start - 1 < 1 or end - start - 1 > INPUT_LINES or not any(p.match(lines[start + 1]) for p in rules["turn"]):
+        return whole
+    box = lines[start + 1:end]
+    rows = [box[0][1:].lstrip(" \u00a0")] + [b[2:] if b.startswith("  ") else b.strip() for b in box[1:]]
+    typed = " ".join(r for r in rows if r)[:INPUT_MAX] if any(rows) else ""
+    body = list(lines[:start])
+    while body and TOKENS_LINE.match(body[-1].strip()):
+        body.pop()
+    return body, typed, [l.strip() for l in lines[end + 1:] if l.strip()]
+
+
+EDIT_MAX = 4000  # backspaces in one edit
+
+
+def edit_bytes(n, text):
+    """Pure. One edit of a prompt as the bytes typed: N backspaces (DEL) then TEXT; None when malformed or empty."""
+    if not isinstance(n, int) or n < 0 or n > EDIT_MAX:
+        return None
+    if text and clean_line(text) != text:
+        return None
+    if n == 0 and not text:
+        return None
+    return b"\x7f" * n + text.encode("utf-8")
+
+
 # --- kitty and the windows (I/O) -----------------------------------------------------------------
 
 def _kitty(path, args, kitty=None, stdin=None, timeout=READ_TIMEOUT):
@@ -471,6 +513,13 @@ def send_text(target, text):
     line = clean_line(text)
     return line is not None and _kitty(target.path, ["send-text", "--match", "id:%d" % target.kid, "--stdin"],
                                        target.kitty, line.encode("utf-8"), SEND_TIMEOUT) is not None
+
+
+def edit(target, n, text):
+    """N backspaces then TEXT into that window's prompt, through stdin as one write (no shell, no argv)."""
+    data = edit_bytes(n, text)
+    return data is not None and _kitty(target.path, ["send-text", "--match", "id:%d" % target.kid, "--stdin"],
+                                       target.kitty, data, SEND_TIMEOUT) is not None
 
 
 def press(target, combo, askid=None):

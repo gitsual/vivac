@@ -68,12 +68,14 @@ sends "n caps {...}" FIRST, then "n snap", then "n sess {"s":[...]}": every kitt
 hermes, on every desktop >= 1 (w = "ADDR:KID", a, ws, agent, state needs|turn|working|listen|"", title, last, dir,
 ask), at most 24 and 16 KB, sent only when it changed. Polling runs only while someone is subscribed: 1 s while hot
 (10 s after a change, an s verb or a pin), else 5 s. "n pin W" / "n pin -" makes the PC send "n term {"w","l"}" (the
-screen of that one window, any desktop, at most 40 lines of 320 columns and 16 KiB) until unpinned.
+screen of that one window, any desktop, at most 40 lines of 320 columns and 16 KiB) until unpinned; for an agent with a
+boxed prompt (claude) "l" is its output only, "in" what is typed in the prompt and "foot" the status rows under it.
 "n dirs" asks for the folders a new session may start in; the answer "n dirs {"d":[{"i","label"}]}" (at most 12:
 the cwd of the live agent windows, then ~/.config/vivac/pc-dirs, each under $HOME) is frozen for that client until its
 next request, and "s new AGENT IDX" (AGENT claude or codex, IDX in that list, one per 5 s) runs kitty --detach
 --directory <that folder> <the agent> as an argv list. "s k W COMBO [ASKID]" presses one key (esc enter tab shift+tab up down left right backspace 0-9 a-z; never ctrl or
-super) and "s t W TEXT" types one line (4000 bytes, via stdin) into exactly that kitty window, after the PC has
+super), "s t W TEXT" types one line (4000 bytes, via stdin) and "s e W N TEXT" (caps.edit) erases N characters then
+types TEXT, one write, so the phone's message field and the prompt stay the same, into exactly that kitty window, after the PC has
 checked again that W is still a kitty window running an agent; with an ASKID the screen is read again and the key is
 pressed only if it still shows that prompt and the key is one of its options. "s v W N" + N bytes of WAV is
 transcribed here and typed into W; W's state is "listen" meanwhile (60 s at most). Refused lines do nothing and
@@ -313,7 +315,7 @@ def load_agents():
 
 AGENTS = load_agents()
 AGENT_BIN = AGENTS.agent_bins() if AGENTS else {}  # the closed map of what "s new" may run
-CAPS = {"v": 1, "sess": 1, "send": 1, "dirs": 1, "launch": sorted(AGENT_BIN)}
+CAPS = {"v": 1, "sess": 1, "send": 1, "dirs": 1, "edit": 1, "launch": sorted(AGENT_BIN)}
 LAUNCH_EVERY = float(os.environ.get("VIVAC_PAD_LAUNCH_EVERY", "5"))  # at most one launch per client in this time
 PC_DIRS = os.path.expanduser("~/.config/vivac/pc-dirs")
 
@@ -706,7 +708,7 @@ class Client(threading.Thread):
     def screen(self, rest, line):
         if rest in ("on", "off"):
             run_phone_screen(rest)
-        elif rest[:2] in ("k ", "t "):
+        elif rest[:2] in ("k ", "t ", "e "):
             self.targeted(rest, line)
         elif rest.startswith("new "):
             self.launch_new(rest[4:], line)
@@ -714,7 +716,7 @@ class Client(threading.Thread):
             self.warn("s", line)
 
     def targeted(self, rest, line):
-        """s k W COMBO [ASKID] / s t W TEXT: queued for the window's own worker; anything malformed is ignored."""
+        """s k W COMBO [ASKID] / s t W TEXT / s e W N TEXT: queued for the window's own worker; anything malformed is ignored."""
         if AGENTS is None or link_is_off():
             return
         verb, _, args = rest.partition(" ")
@@ -728,6 +730,12 @@ class Client(threading.Thread):
                 self.warn("s", line)
                 return
             job = ("k", w, f[0], f[1] if len(f) == 2 else None)
+        elif verb == "e":
+            count, _, text = tail.partition(" ")
+            if not re.fullmatch(r"0|[1-9][0-9]{0,4}", count) or AGENTS.edit_bytes(int(count), text) is None:
+                self.warn("s", line)
+                return
+            job = ("e", w, (int(count), text), None)
         else:
             if AGENTS.clean_line(tail) is None:
                 return
@@ -757,6 +765,8 @@ class Client(threading.Thread):
                     log("refused %s for %s: not a kitty window running an agent" % (kind, w))
                 elif kind == "k":
                     AGENTS.press(target, arg, askid)
+                elif kind == "e":
+                    AGENTS.edit(target, *arg)
                 else:
                     AGENTS.send_text(target, arg)
             except Exception as e:  # one bad job never stops the worker
@@ -1162,14 +1172,22 @@ class HyprFeed:
         for client, (w, target) in pinned:
             if w not in seen:
                 raw = AGENTS.read_screen(target)
-                seen[w] = None if raw is None else clean_text(raw, TERM_LINES, TERM_COLS, TERM_BYTES)
-            lines = seen[w]
-            if lines is None:
+                lines = None if raw is None else clean_text(raw, TERM_LINES, TERM_COLS, TERM_BYTES)
+                if lines is None:
+                    seen[w] = None
+                else:
+                    # The agent's output, then what is typed in its prompt and its status rows on their own.
+                    body, typed, foot = AGENTS.split_term(target.agent, lines)
+                    seen[w] = {"w": w, "l": body}
+                    if typed is not None:
+                        seen[w].update({"in": typed, "foot": foot})
+            frame = seen[w]
+            if frame is None:
                 continue
             with self.lock:
-                if client in self.subs and client.pin and client.pin[0] == w and client.term_sent != lines and not link_is_off():
-                    client.term_sent = lines
-                    self.write(client, [encode_n("term", {"w": w, "l": lines})])
+                if client in self.subs and client.pin and client.pin[0] == w and client.term_sent != frame and not link_is_off():
+                    client.term_sent = frame
+                    self.write(client, [encode_n("term", frame)])
                     self.hot_until = time.monotonic() + TEXT_HOT
 
     def sweep_text(self, stop):

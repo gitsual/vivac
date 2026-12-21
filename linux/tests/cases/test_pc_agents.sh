@@ -132,6 +132,30 @@ env = mod.wayland_env({"XDG_RUNTIME_DIR": rt, "WAYLAND_DISPLAY": "wayland-2"})
 check(env.get("WAYLAND_DISPLAY") == "wayland-2", "with no live socket the value must be left alone: %r" % env)
 check(mod.wayland_env({"WAYLAND_DISPLAY": "wayland-9"}).get("WAYLAND_DISPLAY") == "wayland-9", "no XDG_RUNTIME_DIR: left alone")
 
+# --- the terminal split: output above, the typed prompt, the status rows below ------------------
+rule = "\u2500" * 60
+idle = [l for l in open(os.path.join(fixtures, "claude-idle.txt"), encoding="utf-8").read().splitlines() if l.strip()]
+idle = [l.rstrip() for l in idle]
+body, typed, foot = mod.split_term("claude", idle)
+check(typed == "", "an empty prompt is an empty input: %r" % typed)
+check(body and "tokens" not in body[-1] and not any(l.startswith(rule[:3]) for l in body[-3:]), "the token count and the box are not output: %r" % body[-3:])
+check(body[-1].endswith("(turn off recaps in /config)"), "the output ends where the agent's words end: %r" % body[-1])
+check(foot == ["Opus 5.5 \u2502 proj \u2588\u2588\u2588\u2588\u2588\u2588\u2588\u2588\u2591\u2591 80%", "\u23f5\u23f5 bypass permissions on (shift+tab to cycle)"], "status rows: %r" % foot)
+lines = ["\u25cf done", rule, "\u276f\u00a0hola que tal esto es", "  una prueba larga", rule, "  Opus 5.5"]
+check(mod.split_term("claude", lines) == (["\u25cf done"], "hola que tal esto es una prueba larga", ["Opus 5.5"]), "a wrapped prompt is one input: %r" % (mod.split_term("claude", lines),))
+menu = ["Do you want to proceed?", rule, "\u276f 1. Yes", "  2. No", rule]
+check(mod.split_term("claude", menu) == (menu, None, []), "a permission menu is not an input box")
+check(mod.split_term("claude", ["a", "b"]) == (["a", "b"], None, []), "no box: all output, no input")
+check(mod.split_term("codex", ["\u203a hi"]) == (["\u203a hi"], None, []), "codex has no input split yet")
+
+# --- an edit: N backspaces then the text, as one write -------------------------------------------
+check(mod.edit_bytes(3, "ab") == b"\x7f\x7f\x7fab", "edit bytes: %r" % mod.edit_bytes(3, "ab"))
+check(mod.edit_bytes(0, "\u00f1 x ") == "\u00f1 x ".encode(), "spaces and accents kept")
+check(mod.edit_bytes(2, "") == b"\x7f\x7f", "deleting only")
+check(mod.edit_bytes(-1, "a") is None and mod.edit_bytes(mod.EDIT_MAX + 1, "") is None, "a bad count is refused")
+check(mod.edit_bytes(0, "a\x1bb") is None and mod.edit_bytes(0, "a\nb") is None, "control characters are refused")
+check(mod.edit_bytes(0, "") is None, "an empty edit is nothing to send")
+
 if fails:
     print("\n".join(fails), file=sys.stderr)
     sys.exit(1)

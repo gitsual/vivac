@@ -15,8 +15,8 @@ d41c8a7443dca0a4871539a652020666549f453c6d6c10f10e49661e132d687b  dotfiles/audio
 cd7f3a00fef835c822d8cc3db2fa85a447431c0f78a96349f392ceb322e41177  dotfiles/bridge/.config/systemd/user/vivac-mouse.service
 0010d65e52afa0cf18466918f3af3dd7d478e504580c39646b092020a3a8cca3  dotfiles/bridge/.config/systemd/user/vivac-pc-pad.service
 74f3b9db915ace4424c88a523c35965b8ad3ad215deec1e9024e681fde761d69  dotfiles/bridge/.config/systemd/user/vivac-phone-ssh.service
-2a77f1bc07cafdc03a3db621d9f3401f0c81c9d4ab816fc608a5849029bb2a0c  dotfiles/bridge/.local/bin/__pycache__/vivac-pc-agentscpython-311.pyc
-3e91226183ce80fba53fec7599ea78356da38b73e5d03f9bb3c41214682f52cb  dotfiles/bridge/.local/bin/__pycache__/vivac-pc-padcpython-311.pyc
+9fb78d433af99944939f5bb23f1a3511637506319472ae8f1559545795ce66f7  dotfiles/bridge/.local/bin/__pycache__/vivac-pc-agentscpython-311.pyc
+eb39d15ffbbeb2e88fc06c9ecffff3066d04352ea5307d3db7ac4d004904eb60  dotfiles/bridge/.local/bin/__pycache__/vivac-pc-padcpython-311.pyc
 5a358276f8df8db104346516e4925d6cebf219434379875259e937c1f82e7c77  dotfiles/bridge/.local/bin/vivac-bridge
 085c2a11464dac78cd539b858f67d9dfa7fe262722b7ac89c02cd56e5eef54c1  dotfiles/bridge/.local/bin/vivac-bt-sync
 0f52e24a87149a37819272b9669ae47db02fc9fe57d47ce1f84558ecd4e8091a  dotfiles/bridge/.local/bin/vivac-drop
@@ -24,8 +24,8 @@ a6e7674979d2751e40c52a0b0f984bfe601ac21438eaeb4831fc078a48abc23f  dotfiles/bridg
 5284f27d93bbbf730ed9bc3b53ebbf021528505ef46f630e6068445f83af00a1  dotfiles/bridge/.local/bin/vivac-link
 7bd7a30ecb9076f1290b8e93567e8a01439dae0b549fec9473d985d24890e070  dotfiles/bridge/.local/bin/vivac-localsend
 901374e5bfed46f823646709ca31f47ec31f91fbc06945a430079dfed778c978  dotfiles/bridge/.local/bin/vivac-mouse
-622bcf12902084016000e9f1b2e489307e5f740cf74713c70b7780941fced039  dotfiles/bridge/.local/bin/vivac-pc-agents
-c3de473ba4f8e61f94f04dcc898a7243668c93af191aacc3be1f2e8e8cdd80d5  dotfiles/bridge/.local/bin/vivac-pc-pad
+f2d5c2d9e51d619d0a0f1208632816d2f9fb4af44556a0af09dafd98f8af0de6  dotfiles/bridge/.local/bin/vivac-pc-agents
+c1620db1c08c3d2f76bd64f75e09e9ca1eca4ab4020119e289b3d5bde7358fa0  dotfiles/bridge/.local/bin/vivac-pc-pad
 571ddb3fb409427291901d2cfd4168cce5fb5dcbac4aac0f515506227803d556  dotfiles/bridge/.local/bin/vivac-pc-windows
 3e236351ab946d96290d6ee9fcdb8f9bf7afc2917f4bf001914d72361cfeef7a  dotfiles/bridge/.local/bin/vivac-phone
 d8693d4cfe2ee4a6ddae2aee5cdfbd02b886ed4aa92630653d0191cb5391d182  dotfiles/bridge/.local/bin/vivac-phone-pull

@@ -170,7 +170,7 @@ a.wait(lambda l: l.startswith("n sess "))
 kinds = [l.split(" ", 2)[1] for l in a.lines]
 if kinds[:3] != ["caps", "snap", "sess"]: fail("order after n on: %r" % kinds)
 caps = jn(a.lines[0])
-if caps != {"v": 1, "sess": 1, "send": 1, "dirs": 1, "launch": ["claude", "codex"]}: fail("caps: %r" % caps)
+if caps != {"v": 1, "sess": 1, "send": 1, "dirs": 1, "edit": 1, "launch": ["claude", "codex"]}: fail("caps: %r" % caps)
 sess = jn(a.kind("sess")[0])["s"]
 by = {x["w"]: x for x in sess}
 if sorted(by) != ["0xa1:1", "0xa1:2", "0xa3:1"]: fail("sessions (shell and non-kitty must be absent): %r" % sorted(by))
@@ -203,6 +203,14 @@ a.send("n pin 0xa1:2")
 t = jn(a.wait(lambda l: l.startswith("n term ") and '"0xa1:2"' in l))
 if len(t["l"]) > 40 or any(len(x) > 320 for x in t["l"]) or len(json.dumps(t).encode()) > 16384 + 64: fail("term limits")
 if not any("Do you want to proceed?" in x for x in t["l"]): fail("term text: %r" % t["l"])
+if "in" in t: fail("a permission screen has no input: %r" % t.get("in"))
+# an idle claude: the output without the box and token count, the typed prompt as "in", the status rows as "foot"
+screen(7001, 1, fixture("claude-idle"))
+a.send("n pin 0xa1:1")
+t = jn(a.wait(lambda l: l.startswith("n term ") and '"0xa1:1"' in l and '"in"' in l))
+if t["in"] != "" or not any("Opus 5.5" in x for x in t["foot"]): fail("input/foot: %r" % {k: t[k] for k in ("in", "foot")})
+if any("tokens" in x or x.startswith("\u2500\u2500\u2500") or x.startswith("\u276f") for x in t["l"]): fail("chrome left in the output: %r" % t["l"][-3:])
+a.send("n pin 0xa1:2"); a.wait(lambda l: l.startswith("n term ") and '"0xa1:2"' in l)
 a.send("n pin -"); a.pump(0.5); n = len(a.kind("term")); a.pump(1.0)
 if len(a.kind("term")) != n: fail("n term kept coming after n pin -")
 
@@ -259,6 +267,16 @@ sent = [base64.b64decode(l.split(" ", 1)[1]) for l in calls() if l.startswith("s
 if sent != [b"y" * 4000]: fail("long/empty text: %r" % [len(x) for x in sent])
 p.send("p"); p.pump(0.5)
 if "pong" not in p.lines: fail("a refused s line closed the connection")
+
+# 6a. s e W N TEXT: N backspaces then the text, one stdin write; anything malformed is dropped
+open(sb + "/calls", "w").close()
+p.send("s e 0xa1:1 3 ab"); p.send("s e 0xa1:1 0  x "); p.send("s e 0xa1:1 2 ")
+p.send("s e 0xa1:1 -1 a"); p.send("s e 0xa1:1 x a"); p.send("s e 0xa1:1 0 "); p.send("s e 0xa1:1 0 a\x1bb"); p.send("s e 0xa1:1 99999 a"); drain()
+sent = [base64.b64decode(l.split(" ", 1)[1]) for l in calls() if l.startswith("stdin ")]
+if sent != [b"\x7f\x7f\x7fab", b" x ", b"\x7f\x7f"]: fail("s e payloads: %r" % sent)
+if any(" send-text " in l and not l.endswith(" send-text --match id:1 --stdin") for l in calls() if l.startswith("kitty ")): fail("s e argv: %r" % calls())
+p.send("p"); p.pump(0.5)
+if p.lines.count("pong") < 2: fail("a refused s e closed the connection")
 
 # 6b. s v W N + WAV: transcribed on the PC and typed into W only; W is "listen" meanwhile (60 s at most)
 wav = b"RIFF" + (36).to_bytes(4, "little") + b"WAVEfmt " + b"\0" * 28
