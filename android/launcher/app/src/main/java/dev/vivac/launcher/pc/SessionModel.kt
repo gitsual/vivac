@@ -49,6 +49,14 @@ data class Dir(val i: Int, val label: String)
  * The wire's session messages, parsed with their limits: lengths and counts are cut, a key that does not look like one is
  * dropped, and anything that makes no sense gives null (the caller keeps what it had).
  */
+/**
+ * The symbols Claude and Codex print that neither JetBrains Mono nor the phone's fonts have (checked against the Pixel's
+ * /system/fonts on 2026-12-21: they drew as boxes), each swapped for one of the same width that the mono face has.
+ */
+private val GLYPHS = mapOf('⏵' to '▶', '⏸' to '▌', '⎿' to '└', '✻' to '*', '✶' to '*', '✳' to '*', '✢' to '*', '✽' to '*', '◐' to '●', '⧉' to '□')
+
+fun termGlyphs(text: String): String = if (text.none { it in GLYPHS }) text else String(CharArray(text.length) { GLYPHS[text[it]] ?: text[it] })
+
 object SessionModel {
     private val WINDOW = Regex("^0x[0-9a-f]{1,16}:[0-9]{1,9}$")
     private val KEY = Regex("^([0-9a-z]|esc|enter)$")
@@ -84,7 +92,7 @@ object SessionModel {
         val state = o.optString("state", "").takeIf { it in STATES } ?: ""
         return PcSession(
             w, w.substringBefore(':'), w.substringAfter(':').toInt(), o.optInt("ws", 0), agent, state,
-            o.optString("title", "").take(80), o.optString("last", "").take(120), o.optString("dir", "").take(80), ask(o.optJSONObject("ask")),
+            o.optString("title", "").take(80), termGlyphs(o.optString("last", "").take(120)), o.optString("dir", "").take(80), ask(o.optJSONObject("ask")),
         )
     }
 
@@ -94,9 +102,9 @@ object SessionModel {
         val list = o.optJSONArray("opts") ?: return null
         val opts = (0 until list.length()).mapNotNull { i ->
             val e = list.optJSONObject(i)
-            e?.optString("k", "")?.takeIf { KEY.matches(it) }?.let { AskOption(it, e.optString("label", "").take(60)) }
+            e?.optString("k", "")?.takeIf { KEY.matches(it) }?.let { AskOption(it, termGlyphs(e.optString("label", "").take(60))) }
         }.take(4)
-        return if (ASK_ID.matches(id) && opts.isNotEmpty()) Ask(id, o.optString("q", "").take(120), o.optString("cmd", "").take(400), opts) else null
+        return if (ASK_ID.matches(id) && opts.isNotEmpty()) Ask(id, termGlyphs(o.optString("q", "").take(120)), termGlyphs(o.optString("cmd", "").take(400)), opts) else null
     }
 
     fun term(json: String): Term? = guarded {
@@ -104,7 +112,7 @@ object SessionModel {
         val w = o.optString("w", "")
         val list = o.optJSONArray("l")
         if (!WINDOW.matches(w) || list == null) return@guarded null
-        val all = (0 until list.length()).map { list.optString(it, "").take(MAX_TERM_COLS) }.takeLast(MAX_TERM_LINES)
+        val all = (0 until list.length()).map { termGlyphs(list.optString(it, "").take(MAX_TERM_COLS)) }.takeLast(MAX_TERM_LINES)
         var size = all.sumOf { it.length }
         var from = 0
         while (size > MAX_TERM_CHARS && from < all.size) size -= all[from++].length

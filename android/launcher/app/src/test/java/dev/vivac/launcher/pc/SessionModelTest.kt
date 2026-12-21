@@ -30,6 +30,18 @@ class SessionModelTest {
     }
 
     @Test
+    fun `symbols the phone has no glyph for become ones of the same width that it has`() {
+        assertEquals("▶▶ bypass ▌ manual └ Running * Working * * * * ● medium □", termGlyphs("⏵⏵ bypass ⏸ manual ⎿ Running ✻ Working ✶ ✳ ✢ ✽ ◐ medium ⧉"))
+        assertEquals("plain text, ※ and ○ stay", "plain ※ ○", termGlyphs("plain ※ ○"))
+        val t = SessionModel.term("""{"w":"0xabc:7","l":["⏵⏵ bypass permissions on","⎿  Running…"]}""")!!
+        assertEquals(listOf("▶▶ bypass permissions on", "└  Running…"), t.lines)
+        val ask = ""","ask":{"id":"a1b2c3d4","q":"✻ Run it?","cmd":"⎿ ls","opts":[{"k":"1","label":"⏵ Yes"}]}"""
+        val s = SessionModel.sessions(sess(entry(state = "needs", ask = ask).replace("\"last\":\"hi\"", "\"last\":\"✻ Worked\"")))!!.single()
+        assertEquals("* Worked", s.last)
+        assertEquals(Ask("a1b2c3d4", "* Run it?", "└ ls", listOf(AskOption("1", "▶ Yes"))), s.ask)
+    }
+
+    @Test
     fun `a session is read with every field and its ask`() {
         val ask = ""","ask":{"id":"a1b2c3d4","q":"Run it?","cmd":"ls -la","opts":[{"k":"1","label":"Sí"},{"k":"esc","label":"No"}]}"""
         val s = SessionModel.sessions(sess(entry(state = "needs", ask = ask)))!!.single()
