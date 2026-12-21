@@ -170,7 +170,9 @@ a.wait(lambda l: l.startswith("n sess "))
 kinds = [l.split(" ", 2)[1] for l in a.lines]
 if kinds[:3] != ["caps", "snap", "sess"]: fail("order after n on: %r" % kinds)
 caps = jn(a.lines[0])
-if caps != {"v": 1, "sess": 1, "send": 1, "dirs": 1, "edit": 1, "launch": ["claude", "codex"]}: fail("caps: %r" % caps)
+power = caps.pop("power", None)
+if caps != {"v": 1, "sess": 1, "send": 1, "dirs": 1, "edit": 1, "launch": ["claude", "codex"], "snaps": 1}: fail("caps: %r" % caps)
+if not isinstance(power, list) or not set(power) <= {"off", "reboot", "suspend"}: fail("caps power: %r" % power)
 sess = jn(a.kind("sess")[0])["s"]
 by = {x["w"]: x for x in sess}
 if sorted(by) != ["0xa1:1", "0xa1:2", "0xa3:1"]: fail("sessions (shell and non-kitty must be absent): %r" % sorted(by))

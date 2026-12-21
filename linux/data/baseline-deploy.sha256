@@ -15,8 +15,8 @@ d41c8a7443dca0a4871539a652020666549f453c6d6c10f10e49661e132d687b  dotfiles/audio
 cd7f3a00fef835c822d8cc3db2fa85a447431c0f78a96349f392ceb322e41177  dotfiles/bridge/.config/systemd/user/vivac-mouse.service
 0010d65e52afa0cf18466918f3af3dd7d478e504580c39646b092020a3a8cca3  dotfiles/bridge/.config/systemd/user/vivac-pc-pad.service
 74f3b9db915ace4424c88a523c35965b8ad3ad215deec1e9024e681fde761d69  dotfiles/bridge/.config/systemd/user/vivac-phone-ssh.service
-3475505b3499fb79d71dd277914c4d1fffacd42c07db9a4d6dbc98e2977a1848  dotfiles/bridge/.local/bin/__pycache__/vivac-pc-agentscpython-311.pyc
-8689d20067229ab07a747357da68ddbbc164be59372852aeb838778ebf1f99db  dotfiles/bridge/.local/bin/__pycache__/vivac-pc-padcpython-311.pyc
+95f38242be4838685e91199b8ec3b451f4732de587bc2626fc7f003e69bb44d2  dotfiles/bridge/.local/bin/__pycache__/vivac-pc-agentscpython-311.pyc
+f5401ed07ef065256a051fc9785f4dded7d7831b20129985729bdcb394df6598  dotfiles/bridge/.local/bin/__pycache__/vivac-pc-padcpython-311.pyc
 5a358276f8df8db104346516e4925d6cebf219434379875259e937c1f82e7c77  dotfiles/bridge/.local/bin/vivac-bridge
 085c2a11464dac78cd539b858f67d9dfa7fe262722b7ac89c02cd56e5eef54c1  dotfiles/bridge/.local/bin/vivac-bt-sync
 0f52e24a87149a37819272b9669ae47db02fc9fe57d47ce1f84558ecd4e8091a  dotfiles/bridge/.local/bin/vivac-drop
@@ -25,7 +25,7 @@ a6e7674979d2751e40c52a0b0f984bfe601ac21438eaeb4831fc078a48abc23f  dotfiles/bridg
 7bd7a30ecb9076f1290b8e93567e8a01439dae0b549fec9473d985d24890e070  dotfiles/bridge/.local/bin/vivac-localsend
 901374e5bfed46f823646709ca31f47ec31f91fbc06945a430079dfed778c978  dotfiles/bridge/.local/bin/vivac-mouse
 fb9636e729c2627bbed6d7dd443e74ce12229c1e5b15f1bbaaa4c8293e14078b  dotfiles/bridge/.local/bin/vivac-pc-agents
-ff53373a36d8faf7412eca85e8813e71b194518395624ed0705d64220c1155f4  dotfiles/bridge/.local/bin/vivac-pc-pad
+a2a18f7e2911afb059b10a57dc9ca48b0d9d80b7e6818a981ade19f99c2690a6  dotfiles/bridge/.local/bin/vivac-pc-pad
 571ddb3fb409427291901d2cfd4168cce5fb5dcbac4aac0f515506227803d556  dotfiles/bridge/.local/bin/vivac-pc-windows
 3e236351ab946d96290d6ee9fcdb8f9bf7afc2917f4bf001914d72361cfeef7a  dotfiles/bridge/.local/bin/vivac-phone
 d8693d4cfe2ee4a6ddae2aee5cdfbd02b886ed4aa92630653d0191cb5391d182  dotfiles/bridge/.local/bin/vivac-phone-pull
@@ -92,7 +92,7 @@ a7f6d6e31fa8111b724b1b06d46311866ea490845b7377797fca481072550e6d  dotfiles/secur
 25c572c4b4f84a8342bd763e4429f6f3c5025f3fef2c3ec77232eb71aab30012  dotfiles/waybar/.config/waybar/scripts/net-wired.sh
 6688b4714fa5be29c249fbc72567e3de67c908df0a8daa3c0e8afdc5a24f7c95  dotfiles/waybar/.config/waybar/scripts/net-wireless.sh
 5b59a676a223d5cbe5a2a35b522b3bf0827d2725872c5fe7fcf15148d8456766  dotfiles/waybar/.config/waybar/scripts/update-system.sh
-2564607748218ec4cd73c79ea5dbdf6879821107934ca40088cd1c2a490a7a78  dotfiles/waybar/.config/waybar/scripts/waybar-keep.sh
+b129a167a6231c3778e44c4d2a57ffcc48caa60c4d8e3ad329f626dcde37485c  dotfiles/waybar/.config/waybar/scripts/waybar-keep.sh
 e0fb5d6a6c646cf0254970fa33e482e708cdbb83b49e2be841d85f95d42ca722  dotfiles/waybar/.config/waybar/scripts/ws-go.sh
 f0a7e0c0e480f5df8bd3a437aa77a170ec92176c2c76937d5ca9ce49406888cd  dotfiles/waybar/.config/waybar/scripts/ws-refresh.sh
 a2dcd4901b9d44a88d2c96a40b24d970285a69cfc8575427ef5e594da488e4df  dotfiles/waybar/.config/waybar/scripts/ws-render.sh

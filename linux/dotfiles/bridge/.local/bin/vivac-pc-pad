@@ -340,7 +340,31 @@ def load_agents():
 
 AGENTS = load_agents()
 AGENT_BIN = AGENTS.agent_bins() if AGENTS else {}  # the closed map of what "s new" may run
-CAPS = {"v": 1, "sess": 1, "send": 1, "dirs": 1, "edit": 1, "launch": sorted(AGENT_BIN)}
+CAPS = {"v": 1, "sess": 1, "send": 1, "dirs": 1, "edit": 1, "launch": sorted(AGENT_BIN), "snaps": 1}
+SESIONES = os.environ.get("VIVAC_SESIONES") or shutil.which("sesiones") or os.path.expanduser("~/bin/sesiones")
+SYSTEMCTL = os.environ.get("VIVAC_SYSTEMCTL") or "systemctl"
+BUSCTL = os.environ.get("VIVAC_BUSCTL") or "busctl"
+# The phone's word -> (logind's Can* method, systemctl verb, whether the session is saved first)
+POWER = {"off": ("CanPowerOff", "poweroff", True), "reboot": ("CanReboot", "reboot", True), "suspend": ("CanSuspend", "suspend", False)}
+SNAPS_MAX = 20
+
+
+def power_verbs():
+    """The power words logind allows right now, in POWER's order (hibernation needs a disk swap this PC may lack)."""
+    out = []
+    for word, (method, _, _) in POWER.items():
+        try:
+            r = subprocess.run([BUSCTL, "call", "org.freedesktop.login1", "/org/freedesktop/login1",
+                                "org.freedesktop.login1.Manager", method], capture_output=True, text=True, timeout=5)
+        except (OSError, subprocess.SubprocessError):
+            continue
+        if r.returncode == 0 and r.stdout.split()[-1:] in (['"yes"'], ['"challenge"']):
+            out.append(word)
+    return out
+
+
+def caps():
+    return dict(CAPS, power=power_verbs())
 LAUNCH_EVERY = float(os.environ.get("VIVAC_PAD_LAUNCH_EVERY", "5"))  # at most one launch per client in this time
 PC_DIRS = os.path.expanduser("~/.config/vivac/pc-dirs")
 
@@ -384,6 +408,7 @@ class Client(threading.Thread):
         self.term_sent = None  # the lines last sent as n term
         self.dirs_frozen = None  # [full path] the phone saw in its last "n dirs" answer; "s new" indexes into it
         self.launched_at = None  # monotonic time of this client's last launch
+        self.snaps_frozen = []  # the photo paths of the last "n snaps" sent, by index
 
     def send(self, data):
         """Every write after OK. Bounded: no progress for SEND_TIMEOUT drops the client."""
@@ -598,6 +623,8 @@ class Client(threading.Thread):
                 self.warn(cmd, line)
         elif cmd == "a":
             self.action(rest, line)
+        elif cmd == "h":
+            self.host(rest, line)
         elif cmd == "i?":
             self.picture(rest, line)
         elif cmd == "L":
@@ -806,6 +833,57 @@ class Client(threading.Thread):
         found = AGENTS.dirs(list(scanner.cwds) if scanner else [], PC_DIRS)
         self.dirs_frozen = [d for d, _ in found]
         self.send(encode_n("dirs", {"d": [{"i": i, "label": label} for i, (_, label) in enumerate(found)]}))
+
+    def host(self, rest, line):
+        """h snaps | h save | h load N | h power off|reboot|suspend: the saved sessions (sesiones) and the power of
+        this computer. The phone names a photo by its index in the last list it got, never by path."""
+        if link_is_off():
+            return
+        f = rest.split(" ")
+        if f == ["snaps"]:
+            threading.Thread(target=self.send_snaps, daemon=True).start()
+        elif f == ["save"]:
+            threading.Thread(target=lambda: (self.run_host([SESIONES, "guardar"], 30), self.send_snaps()), daemon=True).start()
+        elif len(f) == 2 and f[0] == "load" and re.fullmatch(r"0|[1-9][0-9]?", f[1]) and int(f[1]) < len(self.snaps_frozen):
+            path = self.snaps_frozen[int(f[1])]
+            threading.Thread(target=self.run_host, args=([SESIONES, "restaurar", "--foto", path], 300), daemon=True).start()
+        elif len(f) == 2 and f[0] == "power" and f[1] in POWER:
+            threading.Thread(target=self.power, args=(f[1],), daemon=True).start()
+        else:
+            self.warn("h", line)
+
+    def run_host(self, argv, timeout):
+        try:
+            r = subprocess.run(argv, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE,
+                               timeout=timeout, env=hypr_env())
+            if r.returncode != 0:
+                log("%s %s: exit %d %s" % (argv[0], argv[1], r.returncode, r.stderr.decode("utf-8", "replace")[-200:]))
+            return r.returncode == 0
+        except (OSError, subprocess.SubprocessError) as e:
+            log("%s %s failed: %s" % (argv[0], argv[1], e))
+            return False
+
+    def send_snaps(self):
+        try:
+            out = subprocess.run([SESIONES, "lista"], stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=15).stdout
+            found = [x for x in json.loads(out or "[]") if isinstance(x, dict) and isinstance(x.get("path"), str)][:SNAPS_MAX]
+        except (OSError, subprocess.SubprocessError, ValueError):
+            found = []
+        self.snaps_frozen = [x["path"] for x in found]
+        items = [{"i": i, "fecha": str(x.get("fecha", ""))[:19], "kind": "auto" if x.get("kind") == "auto" else "manual",
+                  "windows": x.get("windows") if isinstance(x.get("windows"), int) else 0, "default": x.get("default") is True}
+                 for i, x in enumerate(found)]
+        self.send(encode_n("snaps", {"s": items}))
+
+    def power(self, word):
+        method, verb, save = POWER[word]
+        if word not in power_verbs() or link_is_off():
+            log("h power %s: not allowed now" % word)
+            return
+        if save:
+            self.run_host([SESIONES, "guardar"], 30)  # the photo restores after the boot; not saved, it goes on anyway
+        log("h power %s from the phone" % word)
+        self.run_host([SYSTEMCTL, verb], 30)
 
     def launch_new(self, rest, line):
         """s new AGENT IDX: kitty --detach --directory <frozen dirs[IDX]> <agent binary>, once per LAUNCH_EVERY."""
@@ -1078,7 +1156,7 @@ class HyprFeed:
             client.feed = self
             client.feed_on = True
             if AGENTS is not None:
-                self.write(client, [encode_n("caps", CAPS)])  # before the snapshot: the phone must know first
+                self.write(client, [encode_n("caps", caps())])  # before the snapshot: the phone must know first
                 self.sess_wake.set()
             if self.model is not None:
                 self.write(client, [encode_n("snap", self.model)])

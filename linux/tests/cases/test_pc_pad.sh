@@ -1084,5 +1084,70 @@ if calls: fail("an expired wait must not accept: %r" % calls)
 print("trust ok")
 PY
 
+# Saved sessions and power from the phone: h snaps lists the photos (no paths, an index), h save takes one,
+# h load N restores the Nth listed, h power VERB saves first (off, reboot) and asks systemctl, only for what
+# logind allows. Fakes only: nothing here may reach the real sesiones or systemctl.
+python3 - "$tool" "$sandbox" <<'PY' || fail "sessions and power scenario failed"
+import importlib.machinery, importlib.util, json, os, socket, sys, time
+loader = importlib.machinery.SourceFileLoader("pad", sys.argv[1])
+spec = importlib.util.spec_from_loader("pad", loader)
+pad = importlib.util.module_from_spec(spec); loader.exec_module(pad)
+def fail(m): print("FAIL: " + m); sys.exit(1)
+sb = sys.argv[2]; log = os.path.join(sb, "host-calls"); open(log, "w").close()
+def fake(name, body):
+    path = os.path.join(sb, "bin", name)
+    open(path, "w").write("#!/usr/bin/env bash\nprintf '%s %s\\n' " + name + " \"$*\" >>" + log + "\n" + body)
+    os.chmod(path, 0o755); return path
+LIST = [{"path": "/home/u/.sesiones/sesion-1.json", "file": "sesion-1.json", "fecha": "2026-12-21T23:26:46", "kind": "manual", "windows": 6, "previous_boot": False, "default": True},
+        {"path": "/home/u/.sesiones/auto-2.json", "file": "auto-2.json", "fecha": "2026-12-21T20:00:00", "kind": "auto", "windows": 3, "previous_boot": True, "default": False}]
+pad.SESIONES = fake("sesiones", "[[ $1 == lista ]] && printf '%s\\n' '" + json.dumps(LIST) + "'\nexit 0\n")
+pad.SYSTEMCTL = fake("systemctl", "exit 0\n")
+pad.BUSCTL = fake("busctl", '[[ "$*" == *CanHibernate* ]] && { echo \'s "na"\'; exit 0; }\necho \'s "yes"\'\n')
+pad.link_is_off = lambda: False
+caps = pad.caps()
+if caps.get("power") != ["off", "reboot", "suspend"] or caps.get("snaps") != 1: fail("caps: %r" % caps)
+a, b = socket.socketpair(); b.settimeout(5)
+c = pad.Client(a, ("x", 0), "t", None)
+f = b.makefile("rb")
+def calls(): return open(log).read().splitlines()
+def wait(pred, what):
+    end = time.time() + 5
+    while time.time() < end:
+        if pred(): return
+        time.sleep(0.05)
+    fail(what + ": %r" % calls())
+c.handle("h snaps")
+line = f.readline()
+if not line.startswith(b"n snaps "): fail("no n snaps: %r" % line)
+got = json.loads(line[8:])["s"]
+if [x["i"] for x in got] != [0, 1] or "path" in got[0] or got[0]["windows"] != 6 or got[1]["kind"] != "auto" or got[0]["default"] is not True:
+    fail("snaps: %r" % got)
+c.handle("h load 1")
+wait(lambda: "sesiones restaurar --foto /home/u/.sesiones/auto-2.json" in calls(), "load 1 must restore the second photo")
+open(log, "w").close()
+for bad in ("h load 9", "h load -1", "h load ../x", "h load 01", "h power hibernate", "h power halt", "h nope"):
+    c.handle(bad)
+time.sleep(0.5)
+if [l for l in calls() if not l.startswith("busctl")]: fail("refused lines ran something: %r" % calls())
+c.handle("h save")
+wait(lambda: "sesiones guardar" in calls(), "save")
+line = f.readline()
+if not line.startswith(b"n snaps "): fail("save must send the list again: %r" % line)
+open(log, "w").close()
+c.handle("h power reboot")
+wait(lambda: "systemctl reboot" in calls(), "reboot")
+cl = [l for l in calls() if not l.startswith("busctl")]
+if cl[:1] != ["sesiones guardar"] or cl.index("systemctl reboot") < 1: fail("reboot must save first: %r" % cl)
+open(log, "w").close()
+c.handle("h power suspend")
+wait(lambda: "systemctl suspend" in calls(), "suspend")
+pad.link_is_off = lambda: True
+open(log, "w").close()
+c.handle("h power off"); c.handle("h save")
+time.sleep(0.5)
+if [l for l in calls() if not l.startswith("busctl")]: fail("link off: nothing may run: %r" % calls())
+print("sessions and power ok")
+PY
+
 kill -0 "$server" 2>/dev/null || fail "server died"
 echo "ok: vivac-pc-pad"
