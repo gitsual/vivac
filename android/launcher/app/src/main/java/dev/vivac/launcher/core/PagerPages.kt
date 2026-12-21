@@ -28,6 +28,9 @@ data class PagerPages(val pad: Boolean, val shown: Int, val native: Boolean = fa
     /** The pager index of the camp: how many of the computer's pages sit left of it. */
     val campIndex: Int get() = camp
 
+    /** Whether the dock shows at pager [index]: on the camp and the laderas, not on the computer's pages (they need the room). */
+    fun showsDock(index: Int): Boolean = index >= camp
+
     /** The pager index for the launcher's [page]; a page not shown falls on the camp, one past the end on the last. */
     fun indexOf(page: Int): Int = when {
         page == Launcher.NATIVE_PAGE -> before.indexOf(PageView.Native).takeIf { it >= 0 } ?: camp

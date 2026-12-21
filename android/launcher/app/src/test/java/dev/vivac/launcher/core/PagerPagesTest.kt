@@ -1,11 +1,23 @@
 package dev.vivac.launcher.core
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Assert.assertFalse
 import org.junit.Test
 
 class PagerPagesTest {
     private val pad = -1
     private val native = Launcher.NATIVE_PAGE
+
+    @Test
+    fun `the dock shows on the camp and the laderas, never on the computer's pages`() {
+        val p = PagerPages(pad = true, native = true, shown = 3)
+        assertFalse(p.showsDock(p.indexOf(-1)))
+        assertFalse(p.showsDock(p.indexOf(Launcher.NATIVE_PAGE)))
+        assertTrue(p.showsDock(p.indexOf(0)))
+        assertTrue(p.showsDock(p.indexOf(2)))
+        assertTrue("no computer pages: the camp still has it", PagerPages(pad = false, shown = 2).showsDock(0))
+    }
 
     @Test
     fun `camp and laderas alone map one to one`() {

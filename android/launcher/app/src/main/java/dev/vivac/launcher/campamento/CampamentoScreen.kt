@@ -367,7 +367,7 @@ fun CampamentoScreen(
                             PageDots(layout.count, layout.indexOf(page), layout.campIndex)
                         }
                         // Names do not fit a rail: icons only (TalkBack still reads the names).
-                        androidx.compose.runtime.CompositionLocalProvider(dev.vivac.launcher.theme.LocalLabels provides false) {
+                        if (layout.showsDock(pager.currentPage)) androidx.compose.runtime.CompositionLocalProvider(dev.vivac.launcher.theme.LocalLabels provides false) {
                             DockRail(apps, home, onOpenApp, onAppMenu, drag, drop, Modifier.fillMaxHeight().padding(top = 14.dp, bottom = 12.dp))
                         }
                     }
@@ -377,7 +377,7 @@ fun CampamentoScreen(
                     header()
                     pages(Modifier.weight(1f))
                     PageDots(layout.count, layout.indexOf(page), layout.campIndex)
-                    DockCard(apps, home, onOpenApp, onAppMenu, drag, drop)
+                    if (layout.showsDock(pager.currentPage)) DockCard(apps, home, onOpenApp, onAppMenu, drag, drop)
                 }
             }
         }
