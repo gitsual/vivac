@@ -58,6 +58,8 @@ fun NativePage(
     onNewSession: () -> Unit,
     /** Opens the screen of the computer's other windows (desktops, move, close). */
     onOthers: () -> Unit,
+    /** Opens the computer's touchpad and keyboard; null (no touchpad), no button. */
+    onTouchpad: (() -> Unit)? = null,
     modifier: Modifier = Modifier,
     /** The way to the computer ("USB", "Wi‑Fi", "Tailscale"); null, no route. */
     route: String? = null,
@@ -95,6 +97,7 @@ fun NativePage(
             HeaderAction(Glyph.SWAP, "Ver $other: cambiar los juegos de escritorios", enabled = online, onClick = onSwap),
         )
         if (route != null || !link || switches.isNotEmpty()) LinkBar(if (online) Glyph.WIFI else Glyph.NOWIFI, routeText, switches)
+        if (onTouchpad != null) TouchpadButton(onTouchpad)
         Column(Modifier.alpha(if (online) 1f else 0.4f), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             if (!online) {
                 Column(Modifier.fillMaxWidth().padding(24.dp), verticalArrangement = Arrangement.spacedBy(6.dp), horizontalAlignment = Alignment.CenterHorizontally) {
@@ -136,6 +139,26 @@ fun NativePage(
             }
             PendingButton("Ir a las sesiones del móvil", Glyph.PHONE)
         }
+    }
+}
+
+@Composable
+private fun TouchpadButton(open: () -> Unit) {
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .heightIn(min = 48.dp)
+            .clip(RoundedCornerShape(16.dp))
+            .border(1.dp, Ink.borderControl, RoundedCornerShape(16.dp))
+            .clickable(role = Role.Button, onClick = open)
+            .semantics { contentDescription = "Touchpad y teclado del ordenador" }
+            .padding(horizontal = 16.dp),
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        LineIcon(Glyph.PAD, Ink.text, 20.dp)
+        Text("Touchpad", style = Type.body, modifier = Modifier.weight(1f))
+        LineIcon(Glyph.CHEV, Ink.textMuted, 20.dp)
     }
 }
 

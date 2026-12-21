@@ -8,6 +8,8 @@ sealed interface OrdenadorScreen {
     /** The computer's other windows: desktop pills, window cards, move and close. */
     data object Others : OrdenadorScreen
     data class Hermes(val w: String) : OrdenadorScreen
+    /** The computer's touchpad and keyboard, opened from the page instead of being a page of its own. */
+    data object Touchpad : OrdenadorScreen
 }
 
 /**
@@ -36,6 +38,9 @@ data class OrdenadorNav(val stack: List<OrdenadorScreen> = listOf(OrdenadorScree
 
     /** The other-windows screen, from the list only. */
     fun others(): OrdenadorNav = if (isHome) OrdenadorNav(stack + OrdenadorScreen.Others) else this
+
+    /** The touchpad, from the list only. */
+    fun touchpad(): OrdenadorNav = if (isHome) OrdenadorNav(stack + OrdenadorScreen.Touchpad) else this
 
     fun back(): OrdenadorNav = if (isHome) this else OrdenadorNav(stack.dropLast(1))
 

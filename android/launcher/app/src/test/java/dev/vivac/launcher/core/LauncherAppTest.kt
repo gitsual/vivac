@@ -1742,7 +1742,7 @@ class LauncherAppTest {
     private val WidgetSizeRow = dev.vivac.launcher.campamento.WidgetSize.ROW_DP.toFloat()
 
     @Test
-    fun `with the computer answering, the page left of the camp is its touchpad`() {
+    fun `with the computer answering, the touchpad opens from the Ordenador page and goes back to it`() {
         store.values[TwoFinger.TWO_UP.key] = Gesture.SEARCH.name
         val conn = dev.vivac.launcher.pc.FakeConn("OK arch")
         val link = dev.vivac.launcher.pc.PcLink(
@@ -1758,10 +1758,14 @@ class LauncherAppTest {
         compose.setContent { LauncherApp(launcher, "mar 17 nov · 15:48", facts, actions, views, pc = link, voice = note, mic = dev.vivac.launcher.pc.FakeMic()) }
         compose.onNodeWithTag("pad").assertDoesNotExist()
         compose.waitUntil(5000) { launcher.pcPage }
-        compose.runOnUiThread { launcher.showPage(-1) }
+        compose.runOnUiThread { launcher.showPage(Launcher.NATIVE_PAGE) }
+        compose.waitForIdle()
+        compose.onNodeWithTag("pad").assertDoesNotExist()
+        compose.waitUntil(5000) { compose.onAllNodesWithContentDescription("Touchpad y teclado del ordenador").fetchSemanticsNodes().isNotEmpty() }
+        compose.onNodeWithContentDescription("Touchpad y teclado del ordenador").performClick()
         compose.waitForIdle()
         compose.onNodeWithTag("pad").assertIsDisplayed()
-        compose.onNodeWithText("USB").assertExists()
+        assertTrue("the route shows", compose.onAllNodesWithText("USB").fetchSemanticsNodes().isNotEmpty())
         compose.onNodeWithTag("pad").performTouchInput { click(center) }
         compose.waitUntil(3000) { "c left" in conn.written }
         // Two fingers on the pad scroll the computer; they are not also the camp's own two-finger gesture.
@@ -1779,16 +1783,18 @@ class LauncherAppTest {
         }
         compose.waitUntil(3000) { conn.written.any { it.startsWith("w ") } }
         assertEquals(Screen.CAMPAMENTO, launcher.screen)
-        assertEquals(-1, launcher.page)
+        assertEquals(Launcher.NATIVE_PAGE, launcher.page)
         // The phone's screen is asked for, and a voice note goes to the computer.
         compose.onNode(androidx.compose.ui.test.isToggleable() and androidx.compose.ui.test.hasText("Pantalla del móvil")).performClick()
         compose.waitUntil(3000) { "s on" in conn.written }
         compose.onNodeWithText("Grabar").performClick()
         compose.onNodeWithText("Enviar").performClick()
         compose.waitUntil(3000) { "v 48" in conn.written && "<48 bytes>" in conn.written }
-        compose.onNodeWithText("Campamento").performClick()
+        compose.onNodeWithText("Volver").performClick()
         compose.waitForIdle()
-        assertEquals(0, launcher.page)
+        compose.onNodeWithTag("pad").assertDoesNotExist()
+        assertEquals(Launcher.NATIVE_PAGE, launcher.page)
+        compose.onNodeWithContentDescription("Touchpad y teclado del ordenador").assertIsDisplayed()
     }
 
     @Test
@@ -1806,15 +1812,15 @@ class LauncherAppTest {
         launcher = Launcher(FakeSource(listOf(termux, maps, settings)), store, actions, widgets).also { it.refresh() }
         compose.setContent { LauncherApp(launcher, "mar 17 nov · 15:48", facts, actions, views, pc = link) }
         compose.waitUntil(5000) { launcher.pcPage }
-        compose.runOnUiThread { launcher.showPage(-1) }
+        compose.runOnUiThread { launcher.showPage(Launcher.NATIVE_PAGE) }
         compose.mainClock.advanceTimeBy(2_000)
         compose.waitForIdle()
-        assertEquals(-1, launcher.page)
-        compose.onNodeWithText("Conexión con el ordenador").assertIsDisplayed().performClick()
+        assertEquals(Launcher.NATIVE_PAGE, launcher.page)
+        compose.onNodeWithContentDescription("Conexión con el ordenador").assertIsDisplayed().performClick()
         compose.waitUntil(5000) { !launcher.pcPage }
         assertFalse(launcher.pcLinkEnabled)
-        assertEquals(0, launcher.page)
         compose.waitUntil(5000) { conn.closed }
+        compose.waitUntil(5000) { compose.onAllNodesWithContentDescription("Touchpad y teclado del ordenador").fetchSemanticsNodes().isEmpty() }
         val pcSoFar = pcDials.get()
         Thread.sleep(300)
         compose.waitForIdle()

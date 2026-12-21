@@ -51,6 +51,8 @@ fun PadScreen(
     setScreen: (Boolean) -> Unit = {},
     /** Switches the whole computer link off (or on); null hides the switch. */
     setLink: ((Boolean) -> Unit)? = null,
+    /** The way out's label: "Campamento" as a page of its own, "Volver" when opened from the Ordenador page. */
+    leave: String = "Campamento",
 ) {
     val out by rememberUpdatedState(send)
     // Optimistic: the toggle shows what was asked until the session catches up, or for SCREEN_WAIT_MS at most.
@@ -65,7 +67,7 @@ fun PadScreen(
                 style = Type.cota.copy(color = Ink.okText),
                 modifier = Modifier.border(1.dp, Ink.ok, RoundedCornerShape(8.dp)).padding(horizontal = 8.dp, vertical = 2.dp),
             )
-            TextButton(onClick = onLeave, modifier = Modifier.heightIn(min = PC_TOUCH)) { Text("Campamento", style = Type.label.copy(color = Ink.accentText)) }
+            TextButton(onClick = onLeave, modifier = Modifier.heightIn(min = PC_TOUCH)) { Text(leave, style = Type.label.copy(color = Ink.accentText)) }
         }
         Row(Modifier.fillMaxWidth().testTag("pc:switches"), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             ScreenToggle(wanted ?: screenOn, { wanted = it; setScreen(it) }, Modifier.weight(1f))

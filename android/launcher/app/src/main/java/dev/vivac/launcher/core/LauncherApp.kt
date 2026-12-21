@@ -123,13 +123,14 @@ fun LauncherApp(
         val model by nativeSession.model.collectAsState()
         dev.vivac.launcher.pc.NativePage(
             model,
-            views = PagerPages(pad = pcOnline != null, shown = 1, native = true).views,
+            views = PagerPages(pad = false, shown = 1, native = true).views,
             showPage = launcher::showPage,
             onSwap = nativeSession::swap,
             onOpen = { ordenador = ordenador.session(it.w, it.agent) },
             onFocus = { pc.send(dev.vivac.launcher.pc.Pad.focus(it)) },
             onNewSession = { ordenador = ordenador.newSession() },
             onOthers = { ordenador = ordenador.others() },
+            onTouchpad = if (pcOnline != null) ({ ordenador = ordenador.touchpad() }) else null,
             modifier = m,
             route = pcOnline?.route?.label,
             screenOn = screenAsked,
@@ -210,7 +211,8 @@ fun LauncherApp(
             veil = launcher.veil.alpha,
             onTwoFinger = launcher::onTwoFinger,
             stackOf = launcher::stackOf,
-            pad = pcOnline?.let { online -> { m -> dev.vivac.launcher.pc.PadScreen(online, { line -> pc?.send(line) }, { launcher.showPage(0) }, m, voicePort, screenAsked, setScreen, launcher::setPcLinkEnabled) } },
+            // With the Ordenador page the touchpad opens from it; a page of its own only when that page is not there.
+            pad = pcOnline?.takeIf { nativePage == null }?.let { online -> { m -> dev.vivac.launcher.pc.PadScreen(online, { line -> pc?.send(line) }, { launcher.showPage(0) }, m, voicePort, screenAsked, setScreen, launcher::setPcLinkEnabled) } },
             native = nativePage,
             onStack = launcher::stackOn,
             onUnstack = launcher::unstack,
@@ -298,6 +300,9 @@ fun LauncherApp(
                                 onSwap = nativeSession::swap,
                                 onBack = { ordenador = ordenador.back() },
                             )
+                            is dev.vivac.launcher.pc.OrdenadorScreen.Touchpad -> pcOnline?.let { online ->
+                                dev.vivac.launcher.pc.PadScreen(online, { line -> pc?.send(line) }, { ordenador = ordenador.back() }, Modifier, voicePort, screenAsked, setScreen, launcher::setPcLinkEnabled, leave = "Volver")
+                            } ?: androidx.compose.runtime.LaunchedEffect(Unit) { ordenador = ordenador.back() }
                             is dev.vivac.launcher.pc.OrdenadorScreen.Hermes -> dev.vivac.launcher.pc.HermesScreen(model, screen.w, nativeSession, pcOnline != null, voicePort) { ordenador = ordenador.back() }
                             else -> dev.vivac.launcher.pc.NewSessionScreen(model, nativeSession, pcOnline != null) { ordenador = ordenador.back() }
                         }

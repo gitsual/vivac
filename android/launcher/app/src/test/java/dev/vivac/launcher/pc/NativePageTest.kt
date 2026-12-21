@@ -56,6 +56,8 @@ class NativePageTest {
     private fun withSessions(vararg e: String, caps: String = """{"v":1,"sess":1,"send":1}""") =
         snap().after("caps", caps).after("sess", """{"s":[${e.joinToString(",")}]}""")
 
+    private var touchpad = true
+
     private fun show(model: Workspaces = snap()) {
         live = model
         compose.setContent { page() }
@@ -72,6 +74,7 @@ class NativePageTest {
             onFocus = { calls += "focus $it" },
             onNewSession = { calls += "new" },
             onOthers = { calls += "others" },
+            onTouchpad = if (touchpad) ({ calls += "touchpad" }) else null,
             route = "USB",
             screenOn = screenOn,
             setScreen = if (withBar) ({ asked += "screen $it" }) else null,
@@ -188,6 +191,20 @@ class NativePageTest {
         compose.onNodeWithContentDescription("Otras ventanas: Firefox").assertHeightIsAtLeast(48.dp).performClick()
         assertEquals(listOf("others"), calls)
         compose.onNodeWithContentDescription("Ir a Firefox").assertDoesNotExist()
+    }
+
+    @Test
+    fun `Touchpad is a 48 dp button at the head of the page that opens the touchpad`() {
+        show()
+        compose.onNodeWithContentDescription("Touchpad y teclado del ordenador").assertHeightIsAtLeast(48.dp).assertIsDisplayed().performClick()
+        assertEquals(listOf("touchpad"), calls)
+    }
+
+    @Test
+    fun `with no touchpad there is no Touchpad button`() {
+        touchpad = false
+        show()
+        compose.onNodeWithContentDescription("Touchpad y teclado del ordenador").assertDoesNotExist()
     }
 
     @Test

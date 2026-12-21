@@ -65,4 +65,14 @@ class OrdenadorNavTest {
         assertEquals("not stacked twice", OrdenadorScreen.Home, nav.others().back().top)
         assertEquals("not opened over a session", OrdenadorScreen.Session(w1), OrdenadorNav().session(w1, "claude").others().top)
     }
+
+    @Test
+    fun `the touchpad opens from home, is not pinned, and back returns to the list`() {
+        val nav = OrdenadorNav().touchpad()
+        assertEquals(OrdenadorScreen.Touchpad, nav.top)
+        assertNull(nav.pinned)
+        assertEquals(OrdenadorScreen.Home, nav.back().top)
+        assertEquals("not stacked twice", OrdenadorScreen.Home, nav.touchpad().back().top)
+        assertEquals("not opened over a session", OrdenadorScreen.Session(w1), OrdenadorNav().session(w1, "claude").touchpad().top)
+    }
 }
