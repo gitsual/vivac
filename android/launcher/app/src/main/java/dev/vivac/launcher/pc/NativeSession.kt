@@ -100,6 +100,11 @@ class NativeSession(
         if (can { it.send }) Pad.text(w, text)?.let(send)
     }
 
+    /** An edit of one window's prompt (erase, then type), so the message field and the prompt stay the same. */
+    @Synchronized fun edit(w: String, erase: Int, text: String) {
+        if (can { it.send && it.edit }) Pad.edit(w, erase, text)?.let(send)
+    }
+
     /** A voice note for one window: only to a computer that said it takes them (an old one would read the bytes as lines). */
     @Synchronized fun voice(w: String, wav: ByteArray) {
         if (can { it.send } && Pad.voiceTo(w, wav.size) != null) sendVoice(w, wav)

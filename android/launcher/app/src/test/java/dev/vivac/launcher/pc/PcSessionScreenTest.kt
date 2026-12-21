@@ -27,6 +27,9 @@ import androidx.compose.ui.test.swipeRight
 import androidx.compose.ui.unit.dp
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import org.junit.Assert.assertEquals
+import androidx.compose.ui.test.assertTextContains
+import androidx.compose.ui.test.onAllNodesWithContentDescription
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -43,10 +46,12 @@ class PcSessionScreenTest {
     private var online by mutableStateOf(true)
     private var model by mutableStateOf(Workspaces())
 
+    private val edit = """{"v":1,"sess":1,"send":1,"edit":1}"""
+
     private val session = NativeSession(sendVoice = { win, wav -> voices += win to wav.size }, send = { sent += it })
 
-    private fun entry(key: String, state: String, title: String, ask: String = "") =
-        """{"w":"$key","a":"0xabc","ws":12,"agent":"claude","state":"$state","title":"$title","last":"","dir":"~/proj"$ask}"""
+    private fun entry(key: String, state: String, title: String, ask: String = "", ws: Int = 12) =
+        """{"w":"$key","a":"0xabc","ws":$ws,"agent":"claude","state":"$state","title":"$title","last":"","dir":"~/proj"$ask}"""
 
     private val ask = ""","ask":{"id":"a1b2c3d4","q":"Run this?","cmd":"ls -la","opts":[{"k":"1","label":"Sí, esta vez"},{"k":"2","label":"Sí, siempre"},{"k":"4","label":"Otra cosa"},{"k":"3","label":"No"}]}"""
 
@@ -105,13 +110,57 @@ class PcSessionScreenTest {
     }
 
     @Test
-    fun `tabs are 44 dp, named by the title, the open one inverted, with a dot for a session that needs you, and a tap picks it`() {
-        setUp(entry(w, "turn", "api"), entry("0xabc:8", "needs", "web"), entry("0xabc:9", "working", "db"))
-        compose.onNodeWithContentDescription("api").assertWidthIsEqualTo(44.dp).assertHeightIsEqualTo(44.dp).assertIsSelected()
-        compose.onNodeWithContentDescription("web, necesita atención").assertWidthIsEqualTo(44.dp)
+    fun `the top row is the desktops with sessions, the open one selected, a dot where one needs you, a tap opens its session`() {
+        setUp(entry(w, "turn", "api"), entry("0xabc:8", "working", "web"), entry("0xabc:9", "needs", "db", ws = 14))
+        compose.onNodeWithContentDescription("Escritorio 12: api, web").assertHeightIsAtLeast(44.dp).assertIsSelected()
+        compose.onNodeWithContentDescription("Escritorio 14: db, necesita atención").assertHeightIsAtLeast(44.dp)
         compose.onAllNodesWithTag("needs-dot", useUnmergedTree = true).assertCountEquals(1)
-        compose.onNodeWithContentDescription("db").performClick()
+        compose.onNodeWithContentDescription("Escritorio 14: db, necesita atención").performClick()
         assertEquals(listOf("0xabc:9"), picked)
+    }
+
+    @Test
+    fun `a desktop with several sessions lists them by title to pick from`() {
+        setUp(entry(w, "turn", "api"), entry("0xabc:8", "working", "web"), entry("0xabc:9", "needs", "db", ws = 14))
+        compose.onNodeWithContentDescription("Sesión api").assertIsSelected()
+        compose.onNodeWithContentDescription("Sesión web").assertHeightIsAtLeast(44.dp).performClick()
+        assertEquals(listOf("0xabc:8"), picked)
+        compose.onAllNodesWithContentDescription("Sesión db").assertCountEquals(0)
+    }
+
+    @Test
+    fun `the status rows of the agent show under the title`() {
+        setUp(entry(w, "turn", "api"), caps = edit, term = """{"w":"$w","l":["make"],"in":"","foot":["Opus 5.5 · proj 80%","⏵⏵ bypass permissions on"]}""")
+        compose.onNodeWithText("Opus 5.5 · proj 80%").assertIsDisplayed()
+        compose.onNodeWithText("▶▶ bypass permissions on").assertIsDisplayed()
+    }
+
+    @Test
+    fun `with caps edit the field shows what is typed on the computer and typing edits that prompt`() {
+        setUp(entry(w, "turn", "api"), caps = edit, term = """{"w":"$w","l":["make"],"in":"hola"}""")
+        compose.onNodeWithTag("composer").assertTextContains("hola")
+        compose.onNodeWithTag("composer").performTextInput(" x")
+        assertEquals(listOf("s e $w 0  x"), sent)
+    }
+
+    @Test
+    fun `Enviar sits right of the mic and with caps edit only presses Enter, the text is already there`() {
+        setUp(entry(w, "turn", "api"), caps = edit, term = """{"w":"$w","l":["make"],"in":""}""")
+        val mic = compose.onNodeWithContentDescription("Dictar").fetchSemanticsNode().boundsInRoot
+        val send = compose.onNodeWithContentDescription("Enviar").assertHeightIsAtLeast(48.dp).fetchSemanticsNode().boundsInRoot
+        assertTrue("send right of the mic: $send vs $mic", send.left >= mic.right)
+        compose.onNodeWithTag("composer").performTextInput("ls")
+        compose.onNodeWithContentDescription("Enviar").performClick()
+        assertEquals(listOf("s e $w 0 ls", "s k $w enter"), sent)
+        compose.onAllNodesWithText("ls").assertCountEquals(0)
+    }
+
+    @Test
+    fun `Enviar without caps edit types the text then Enter, as the keyboard does`() {
+        setUp(entry(w, "turn", "api"))
+        compose.onNodeWithTag("composer").performTextInput("ls")
+        compose.onNodeWithContentDescription("Enviar").performClick()
+        assertEquals(listOf("s t $w ls", "s k $w enter"), sent)
     }
 
     @Test

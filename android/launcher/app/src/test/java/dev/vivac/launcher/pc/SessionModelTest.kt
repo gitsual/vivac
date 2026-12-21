@@ -18,6 +18,8 @@ class SessionModelTest {
     fun `caps are read, unknown keys ignored, and missing ones are off`() {
         val c = SessionModel.caps("""{"v":1,"sess":1,"send":1,"dirs":1,"launch":["claude","codex"],"future":{"x":1}}""")!!
         assertEquals(Caps(v = 1, sess = true, send = true, dirs = true, launch = listOf("claude", "codex")), c)
+        assertEquals(true, SessionModel.caps("""{"v":1,"send":1,"edit":1}""")!!.edit)
+        assertEquals(false, c.edit)
         assertEquals(Caps(v = 1), SessionModel.caps("""{"v":1}"""))
         assertEquals(Caps(), SessionModel.caps("{}"))
         assertNull(SessionModel.caps("not json"))
@@ -116,6 +118,19 @@ class SessionModelTest {
         assertNull(SessionModel.term("""{"w":"bad","l":[]}"""))
         assertNull(SessionModel.term("""{"w":"0xabc:7"}"""))
         assertNull(SessionModel.term("nope"))
+    }
+
+    @Test
+    fun `term carries the typed prompt and the status rows when the computer splits them`() {
+        val t = SessionModel.term("""{"w":"0xabc:7","l":["out"],"in":"hola ⏵ x","foot":["Opus 5.5","⏵⏵ bypass"]}""")!!
+        assertEquals(listOf("out"), t.lines)
+        assertEquals("the typed text is kept as typed", "hola ⏵ x", t.input)
+        assertEquals(listOf("Opus 5.5", "▶▶ bypass"), t.foot)
+        val plain = SessionModel.term("""{"w":"0xabc:7","l":["out"]}""")!!
+        assertNull(plain.input)
+        assertEquals(emptyList<String>(), plain.foot)
+        assertEquals(4000, SessionModel.term("""{"w":"0xabc:7","l":[],"in":"${"y".repeat(5000)}"}""")!!.input!!.length)
+        assertEquals(6, SessionModel.term("""{"w":"0xabc:7","l":[],"in":"","foot":[${(1..9).joinToString(",") { "\"f$it\"" }}]}""")!!.foot.size)
     }
 
     @Test

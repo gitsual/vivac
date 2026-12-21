@@ -63,6 +63,7 @@ object Pad {
     /** The most a voice note to a window may weigh. */
     const val VOICE_CAP = 10 * 1024 * 1024
     private const val MAX_TEXT_BYTES = 4000
+    private const val MAX_ERASE = 4000
     private val WINDOW = Regex("^0x[0-9a-f]{1,16}:[0-9]{1,9}$")
     private val COMBO = Regex("^(esc|enter|tab|shift\\+tab|up|down|left|right|backspace|[0-9a-z])$")
     private val ASK_ID = Regex("^[0-9a-f]{8}$")
@@ -89,6 +90,15 @@ object Pad {
         var out = clean
         while (out.toByteArray().size > MAX_TEXT_BYTES) out = out.dropLast(1)
         return "s t $w $out"
+    }
+
+    /** An edit of that window's prompt: erase [erase] characters, then type [text] as typed (one line); null for nothing. */
+    fun edit(w: String, erase: Int, text: String): String? {
+        if (!WINDOW.matches(w) || erase !in 0..MAX_ERASE) return null
+        var out = text.map { if (it == '\n' || it == '\r' || it == '\t') ' ' else it }.filter { it >= ' ' && it != '\u007f' }.joinToString("")
+        while (out.toByteArray().size > MAX_TEXT_BYTES) out = out.dropLast(1)
+        if (erase == 0 && out.isEmpty()) return null
+        return "s e $w $erase $out"
     }
 
     /** Announces [bytes] bytes of WAV for that window; only valid sizes and keys. */

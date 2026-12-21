@@ -1,5 +1,9 @@
 package dev.vivac.launcher.pc
 
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.runtime.LaunchedEffect
+import kotlinx.coroutines.delay
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -42,6 +46,8 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.TextRange
+import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import dev.vivac.launcher.theme.Brand
@@ -54,10 +60,11 @@ import dev.vivac.launcher.ui.agentGlyph
 internal val Round = RoundedCornerShape(16.dp)
 
 /**
- * One agent session of the computer, full screen: the tabs of the open sessions, ONE terminal with the pinned window's text
- * (swipe it to move between sessions), the permission card when the agent is asking, and the composer. Everything is sent
- * to window [w] by name through [session]; the focused window of the computer is never touched. Without `caps.send`, or
- * offline, every control that sends is disabled.
+ * One agent session of the computer, full screen: the desktops that have sessions (the open one's sessions under it when
+ * there are several), the title with the agent's own status rows, ONE terminal with the pinned window's output (swipe it to
+ * move between sessions), the permission card when the agent is asking, and the composer. Everything is sent to window [w]
+ * by name through [session]; the focused window of the computer is never touched. Without `caps.send`, or offline, every
+ * control that sends is disabled.
  */
 @Composable
 fun PcSessionScreen(
@@ -74,26 +81,35 @@ fun PcSessionScreen(
     val current = model.sessions.firstOrNull { it.w == w }
     val canSend = online && model.caps?.send == true
     val at = tabs.indexOfFirst { it.w == w }
-    Column(modifier.fillMaxSize().imePadding().padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+    val term = model.term?.takeIf { it.w == w }
+    val desks = tabs.groupBy { it.ws }
+    val here = current?.let { desks[it.ws] }.orEmpty()
+    Column(modifier.fillMaxSize().imePadding().padding(horizontal = 12.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
             Box(
                 Modifier.size(48.dp).clip(Round).clickable(role = Role.Button, onClick = onBack).semantics { contentDescription = "Volver" },
                 contentAlignment = Alignment.Center,
             ) { LineIcon(Glyph.BACK, Ink.text, 24.dp) }
-            Row(Modifier.weight(1f), horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally)) {
-                tabs.forEach { Tab(it, it.w == w) { onSelect(it) } }
+            Row(Modifier.weight(1f).horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                desks.forEach { (ws, list) -> Desk(ws, list, ws == current?.ws) { onSelect(list.first()) } }
             }
         }
-        Column {
-            Text(current?.title ?: "Sesión cerrada", style = Type.section, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        if (here.size > 1) {
+            Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                here.forEach { SessionChip(it, it.w == w) { onSelect(it) } }
+            }
+        }
+        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Text(current?.title ?: "Sesión cerrada", style = Type.section, maxLines = 2, overflow = TextOverflow.Ellipsis)
             if (current != null) Text(listOf(current.agent, "Escritorio ${current.ws}", current.dir).filter { it.isNotEmpty() }.joinToString(" · "), style = Type.cota)
+            term?.foot?.forEach { Text(it, style = Type.cota, maxLines = 1, overflow = TextOverflow.Ellipsis) }
         }
         if (online && model.caps?.send != true) Text("Requiere PC actualizado", style = Type.small)
         // The terminal and the question share what is left, so the composer keeps its row even with the keyboard up.
         BoxWithConstraints(Modifier.weight(1f)) {
             val askMax = maxHeight * 0.7f
-            Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                Terminal(model.term?.takeIf { it.w == w }?.lines, Modifier.weight(1f)) { step ->
+            Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Terminal(term?.lines, Modifier.weight(1f)) { step ->
                     tabs.getOrNull(at + step)?.takeIf { at >= 0 }?.let(onSelect)
                 }
                 current?.ask?.let {
@@ -103,26 +119,47 @@ fun PcSessionScreen(
                 }
             }
         }
-        Composer(canSend && current != null, w, session, voice)
+        Composer(canSend && current != null, w, session, voice, mirror = model.caps?.edit == true, remote = term?.input)
     }
 }
 
-/** One 44 dp tab: the agent's glyph, the title for a screen reader, the open one as the inverted block, a dot when it needs you. */
+/** One desktop with sessions: its number, the open one inverted, a dot when one of its sessions needs you; a tap opens its first. */
 @Composable
-private fun Tab(s: PcSession, open: Boolean, onClick: () -> Unit) {
-    val needs = s.state == "needs"
+private fun Desk(ws: Int, sessions: List<PcSession>, open: Boolean, onClick: () -> Unit) {
+    val needs = sessions.any { it.state == "needs" }
     Box(
         Modifier
-            .size(44.dp)
+            .heightIn(min = 44.dp)
             .clip(RoundedCornerShape(14.dp))
             .background(if (open) Brand.papel100 else Brand.noche800)
             .selectable(selected = open, role = Role.Tab, onClick = onClick)
-            .semantics { contentDescription = s.title + if (needs) ", necesita atención" else "" },
+            .semantics { contentDescription = "Escritorio $ws: " + sessions.joinToString(", ") { it.title } + if (needs) ", necesita atención" else "" }
+            .padding(horizontal = 14.dp),
         contentAlignment = Alignment.Center,
     ) {
-        LineIcon(agentGlyph(s.agent), if (open) Brand.noche900 else Brand.papel300, 20.dp)
-        if (needs) Box(Modifier.align(Alignment.TopEnd).offset((-4).dp, 4.dp).size(8.dp).testTag("needs-dot").clip(CircleShape).background(Brand.frontal400))
+        Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+            LineIcon(agentGlyph(sessions.first().agent), if (open) Brand.noche900 else Brand.papel300, 16.dp)
+            Text("$ws", style = Type.body.copy(color = if (open) Brand.noche900 else Brand.papel100))
+            if (sessions.size > 1) Text("×${sessions.size}", style = Type.cota.copy(color = if (open) Brand.noche900 else Brand.papel300))
+        }
+        if (needs) Box(Modifier.align(Alignment.TopEnd).offset(10.dp, 4.dp).size(8.dp).testTag("needs-dot").clip(CircleShape).background(Brand.frontal400))
     }
+}
+
+/** One session of the open desktop, by its title, when the desktop has more than one. */
+@Composable
+private fun SessionChip(s: PcSession, open: Boolean, onClick: () -> Unit) {
+    Box(
+        Modifier
+            .heightIn(min = 44.dp)
+            .widthIn(max = 220.dp)
+            .clip(RoundedCornerShape(14.dp))
+            .border(1.dp, if (open) Brand.papel100 else Ink.borderControl, RoundedCornerShape(14.dp))
+            .selectable(selected = open, role = Role.Tab, onClick = onClick)
+            .semantics { contentDescription = "Sesión ${s.title}" }
+            .padding(horizontal = 12.dp),
+        contentAlignment = Alignment.CenterStart,
+    ) { Text(s.title, style = Type.label.copy(color = if (open) Ink.text else Ink.textMuted), maxLines = 1, overflow = TextOverflow.Ellipsis) }
 }
 
 /** The one terminal of the screen: the tail of [lines] that fits, mono 12/16; a horizontal swipe asks for the next or previous session. */
@@ -134,16 +171,16 @@ internal fun Terminal(lines: List<String>?, modifier: Modifier, swiped: (Int) ->
         modifier
             .fillMaxWidth()
             .testTag("terminal")
-            .clip(RoundedCornerShape(24.dp))
+            .clip(RoundedCornerShape(18.dp))
             .background(Brand.noche950)
-            .border(1.dp, Brand.noche850, RoundedCornerShape(24.dp))
+            .border(1.dp, Brand.noche850, RoundedCornerShape(18.dp))
             .pointerInput(Unit) {
                 detectHorizontalDragGestures(
                     onDragStart = { drag = 0f },
                     onDragEnd = { if (drag <= -reach) swiped(1) else if (drag >= reach) swiped(-1) },
                 ) { _, delta -> drag += delta }
             }
-            .padding(16.dp),
+            .padding(10.dp),
         contentAlignment = if (lines != null) Alignment.BottomStart else Alignment.Center,
     ) {
         if (lines == null) {
@@ -152,8 +189,8 @@ internal fun Terminal(lines: List<String>?, modifier: Modifier, swiped: (Int) ->
             val density = LocalDensity.current
             val glyph = with(density) { Type.mono.fontSize.toPx() * 0.6f }
             val rowPx = with(density) { Type.mono.lineHeight.toPx() }
-            val cols = (with(density) { (maxWidth - 32.dp).toPx() } / glyph).toInt().coerceAtLeast(1)
-            val fit = (with(density) { (maxHeight - 32.dp).toPx() } / rowPx).toInt().coerceAtLeast(1)
+            val cols = (with(density) { (maxWidth - 20.dp).toPx() } / glyph).toInt().coerceAtLeast(1)
+            val fit = (with(density) { (maxHeight - 20.dp).toPx() } / rowPx).toInt().coerceAtLeast(1)
             Text(tailRows(lines, cols, fit).joinToString("\n"), Modifier.fillMaxWidth(), style = Type.mono.copy(color = Ink.text), softWrap = false, overflow = TextOverflow.Clip)
         }
     }
@@ -198,42 +235,65 @@ private fun AskButton(label: String, enabled: Boolean, description: String, onCl
     ) { Text(label, style = Type.body.copy(color = if (enabled) Ink.text else Ink.textMuted), maxLines = 1, overflow = TextOverflow.Ellipsis) }
 }
 
-/** Esc, the message field and the mic; all go to window [w] by name, and none exists for Ctrl+C. */
+/**
+ * Esc, the message field, the mic and Enviar; all go to window [w] by name, and none exists for Ctrl+C. With [mirror]
+ * (`caps.edit`) the field IS the agent's prompt: it shows what is typed there ([remote]) and each change edits it, so
+ * Enviar only presses Enter. Without it the field is sent as a line, then Enter.
+ */
 @Composable
-internal fun Composer(enabled: Boolean, w: String, session: NativeSession, voice: VoicePort?) {
-    var text by remember { mutableStateOf("") }
+internal fun Composer(enabled: Boolean, w: String, session: NativeSession, voice: VoicePort?, mirror: Boolean = false, remote: String? = null) {
+    val sync = remember(w) { InputSync() }
+    var field by remember(w) { mutableStateOf(TextFieldValue("")) }
+    val text = field.text
+    // Text that comes from the computer puts the cursor at its end, where the person goes on typing.
+    fun show(now: String) { field = TextFieldValue(now, TextRange(now.length)) }
     val recording = voice?.note?.state?.collectAsState()?.value is VoiceState.Recording
-    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+    // What the computer shows fills the field; while the person types it waits, then looks once more.
+    LaunchedEffect(w, mirror, remote) {
+        if (!mirror) return@LaunchedEffect
+        sync.heard(remote)?.let(::show) ?: run { delay(1_600); sync.heard(remote)?.let(::show) }
+    }
+    fun send() {
+        if (mirror) { session.key(w, "enter"); sync.sent(); show("") }
+        else if (text.isNotEmpty()) { session.text(w, text); session.key(w, "enter"); show("") }
+    }
+    fun change(now: TextFieldValue) {
+        if (now.text.contains('\n')) { change(TextFieldValue(now.text.replace("\n", ""))); send(); return }
+        field = now
+        if (mirror) sync.typed(now.text)?.let { (erase, add) -> session.edit(w, erase, add) }
+    }
+    Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.Bottom) {
         IconButton(Glyph.REPLY, "Interrumpir (Esc)", enabled) { session.key(w, "esc") }
         BasicTextField(
-            text,
-            { text = it },
+            field,
+            ::change,
             Modifier
                 .weight(1f)
                 .heightIn(min = 48.dp)
                 .testTag("composer")
                 .clip(Round)
                 .border(1.dp, Ink.borderControl, Round)
-                .padding(horizontal = 16.dp),
+                .padding(horizontal = 14.dp),
             enabled = enabled,
             textStyle = Type.body,
             cursorBrush = SolidColor(Ink.text),
-            singleLine = true,
+            maxLines = 5,
             keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
-            keyboardActions = KeyboardActions(onSend = { if (text.isNotEmpty()) { session.text(w, text); session.key(w, "enter"); text = "" } }),
+            keyboardActions = KeyboardActions(onSend = { send() }),
             decorationBox = { field ->
-                Box(Modifier.heightIn(min = 48.dp), contentAlignment = Alignment.CenterStart) {
+                Box(Modifier.heightIn(min = 48.dp).padding(vertical = 12.dp), contentAlignment = Alignment.CenterStart) {
                     if (text.isEmpty()) Text("Mensaje", style = Type.body.copy(color = Ink.textMuted))
                     field()
                 }
             },
         )
-        IconButton(Glyph.MIC, if (recording) "Enviar dictado" else "Dictar", enabled && voice != null, primary = true) {
+        IconButton(Glyph.MIC, if (recording) "Enviar dictado" else "Dictar", enabled && voice != null) {
             val port = voice ?: return@IconButton
             if (recording) port.note.send() else port.permission.ask { ok ->
                 if (!ok) port.say("Sin permiso de micrófono") else { port.note.aim = w; if (!port.note.record()) { port.note.aim = null; port.say("No se pudo abrir el micrófono") } }
             }
         }
+        IconButton(Glyph.SEND, "Enviar", enabled && (mirror || text.isNotEmpty()), primary = true) { send() }
     }
 }
 

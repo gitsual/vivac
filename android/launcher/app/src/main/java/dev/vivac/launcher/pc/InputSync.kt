@@ -1,0 +1,54 @@
+package dev.vivac.launcher.pc
+
+/**
+ * The session screen's message field and the agent's prompt on the computer, kept the same both ways. What the person
+ * types goes out as the difference from what the computer has (erase back to where they differ, then type the rest);
+ * what the computer shows fills the field, but not while the person is typing ([holdMs] after the last key), when the
+ * screen is only lagging behind. Lengths are in characters as the prompt counts them (code points).
+ */
+class InputSync(private val clock: () -> Long = System::currentTimeMillis, private val holdMs: Long = 1500) {
+    /** What the field shows. */
+    var text: String = ""
+        private set
+
+    /** What the computer's prompt holds, as far as the phone knows. */
+    private var base = ""
+    private var typedAt: Long? = null
+
+    /** The field now reads [now]: the edit to send, erase count and text, or null when the computer already has it. */
+    fun typed(now: String): Pair<Int, String>? {
+        text = now
+        typedAt = clock()
+        if (now == base) return null
+        val same = commonPrefix(base, now)
+        val edit = base.codePointCount(same, base.length) to now.substring(same)
+        base = now
+        return edit
+    }
+
+    /** The computer's prompt reads [remote] (null: no prompt seen): the text the field takes, or null to leave it. */
+    fun heard(remote: String?): String? {
+        if (remote == null || remote == base || remote == base.trimEnd()) return null
+        val at = typedAt
+        if (at != null && clock() - at < holdMs) return null
+        base = remote
+        text = remote
+        return remote
+    }
+
+    /** The prompt was sent with Enter: it is empty on both sides. */
+    fun sent() {
+        text = ""
+        base = ""
+        typedAt = null
+    }
+
+    /** The length of the common start of [a] and [b], never splitting a surrogate pair. */
+    private fun commonPrefix(a: String, b: String): Int {
+        var i = 0
+        val n = minOf(a.length, b.length)
+        while (i < n && a[i] == b[i]) i++
+        if (i > 0 && i < a.length.coerceAtLeast(b.length) && Character.isHighSurrogate(a.getOrElse(i - 1) { ' ' })) i--
+        return i
+    }
+}

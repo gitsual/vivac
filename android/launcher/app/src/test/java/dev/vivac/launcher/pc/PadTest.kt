@@ -126,6 +126,18 @@ class PadTest {
     }
 
     @Test
+    fun `an edit erases N then types the text, kept as typed, and nothing for nothing`() {
+        assertEquals("s e 0xabc:7 3 ab", Pad.edit("0xabc:7", 3, "ab"))
+        assertEquals("s e 0xabc:7 0  x ", Pad.edit("0xabc:7", 0, " x "))
+        assertEquals("s e 0xabc:7 2 ", Pad.edit("0xabc:7", 2, ""))
+        assertEquals("s e 0xabc:7 0 a b", Pad.edit("0xabc:7", 0, "a\nb"))
+        assertNull(Pad.edit("0xabc:7", 0, ""))
+        assertNull(Pad.edit("0xabc:7", -1, "a"))
+        assertNull(Pad.edit("0xabc:7", 4001, ""))
+        assertNull(Pad.edit("bad", 1, "a"))
+    }
+
+    @Test
     fun `text is one line of at most 4000 bytes with control characters gone`() {
         assertEquals("s t 0xabc:7 a b", Pad.text("0xabc:7", "a\nb"))
         assertEquals("s t 0xabc:7 ab", Pad.text("0xabc:7", "a\u0000\u001bb"))

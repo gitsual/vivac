@@ -151,6 +151,17 @@ class NativeSessionTest {
     }
 
     @Test
+    fun `an edit goes only to a computer that says it takes them`() {
+        live()
+        session.hear(caps)
+        session.edit(w, 1, "a")
+        assertEquals(emptyList<String>(), sent)
+        session.hear("""caps {"v":1,"sess":1,"send":1,"edit":1}""")
+        session.edit(w, 1, "a")
+        assertEquals(listOf("s e $w 1 a"), sent)
+    }
+
+    @Test
     fun `send off in caps, or no launch or dirs, refuses each verb`() {
         live()
         session.hear("""caps {"v":1,"sess":1,"launch":["claude"]}""")

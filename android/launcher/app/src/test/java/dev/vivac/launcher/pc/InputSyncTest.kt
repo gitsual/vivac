@@ -1,0 +1,54 @@
+package dev.vivac.launcher.pc
+
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
+import org.junit.Test
+
+class InputSyncTest {
+    private var now = 0L
+    private val sync = InputSync(clock = { now })
+
+    @Test
+    fun `typing sends only the difference from what the computer has`() {
+        assertEquals(0 to "hola", sync.typed("hola"))
+        assertEquals(0 to " mundo", sync.typed("hola mundo"))
+        assertEquals("a deletion is backspaces", 3 to "", sync.typed("hola mu"))
+        assertEquals("a change in the middle erases back to it", 4 to "XX mu", sync.typed("holXX mu"))
+        assertNull("no change, nothing", sync.typed("holXX mu"))
+    }
+
+    @Test
+    fun `the computer's prompt fills the field while the person is not typing`() {
+        assertEquals("hecho en el PC", sync.heard("hecho en el PC"))
+        assertEquals("then typing goes from there", 0 to "!", sync.typed("hecho en el PC!"))
+    }
+
+    @Test
+    fun `while typing, the computer's older view does not undo it`() {
+        sync.typed("abc")
+        now = 500
+        assertNull("lagging behind", sync.heard("ab"))
+        now = 3_000
+        assertEquals("after a pause the computer wins", "ab", sync.heard("ab"))
+        assertEquals(0 to "z", sync.typed("abz"))
+    }
+
+    @Test
+    fun `the same text, or the same but for trailing spaces the screen drops, changes nothing`() {
+        sync.typed("hola ")
+        now = 5_000
+        assertNull(sync.heard("hola"))
+        assertEquals(0 to "x", sync.typed("hola x"))
+        assertNull(sync.heard("hola x"))
+    }
+
+    @Test
+    fun `sending clears both, and an unknown prompt changes nothing`() {
+        sync.typed("ls")
+        sync.sent()
+        assertEquals("", sync.text)
+        assertEquals(0 to "a", sync.typed("a"))
+        now = 9_000
+        assertNull(sync.heard(null))
+    }
+}
