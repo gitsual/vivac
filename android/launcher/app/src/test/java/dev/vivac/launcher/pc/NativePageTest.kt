@@ -310,6 +310,14 @@ class NativePageTest {
     }
 
     @Test
+    fun `tailRows breaks at a space so no word is split across rows`() {
+        assertEquals(listOf("y búsqueda", "por una"), tailRows(listOf("y búsqueda por una"), 11, 10))
+        assertEquals("the space at the break is dropped, never starts a row", listOf("ab cd", "ef"), tailRows(listOf("ab cd ef"), 5, 10))
+        assertEquals("a word longer than the row is still cut", listOf("abcdef", "gh ij"), tailRows(listOf("abcdefgh ij"), 6, 10))
+        assertEquals("indentation stays on the first row", listOf("  - one", "two"), tailRows(listOf("  - one two"), 8, 10))
+    }
+
+    @Test
     fun `promptSplit takes the shell or Claude prompt apart from the rest`() {
         assertEquals("lorty@arch ~ ${'$'} " to "make", promptSplit("lorty@arch ~ ${'$'} make"))
         assertEquals("> " to "hello", promptSplit("> hello"))

@@ -137,7 +137,26 @@ fun tailRows(lines: List<String>, cols: Int, rows: Int): List<String> {
     val width = cols.coerceAtLeast(1)
     val wrapped = lines.flatMap { line ->
         val text = line.trimEnd()
-        if (text.isEmpty()) listOf("") else text.chunked(width)
+        if (text.isEmpty()) listOf("") else wrapWords(text, width)
     }
     return wrapped.takeLast(rows)
+}
+
+/** [text] in rows of at most [width]: a row ends at its last space (dropped) when it has one past its indentation, else it is cut. */
+private fun wrapWords(text: String, width: Int): List<String> {
+    val rows = mutableListOf<String>()
+    var rest = text
+    while (rest.length > width) {
+        val indent = rest.length - rest.trimStart().length
+        val cut = rest.lastIndexOf(' ', width).takeIf { it > indent }
+        if (cut == null) {
+            rows += rest.substring(0, width)
+            rest = rest.substring(width)
+        } else {
+            rows += rest.substring(0, cut).trimEnd()
+            rest = rest.substring(cut).trimStart()
+        }
+    }
+    if (rest.isNotEmpty() || rows.isEmpty()) rows += rest
+    return rows
 }
