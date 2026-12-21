@@ -132,6 +132,13 @@ env = mod.wayland_env({"XDG_RUNTIME_DIR": rt, "WAYLAND_DISPLAY": "wayland-2"})
 check(env.get("WAYLAND_DISPLAY") == "wayland-2", "with no live socket the value must be left alone: %r" % env)
 check(mod.wayland_env({"WAYLAND_DISPLAY": "wayland-9"}).get("WAYLAND_DISPLAY") == "wayland-9", "no XDG_RUNTIME_DIR: left alone")
 
+# --- an agent started through a shell wrapper (bash -lc 'claude ...; exec bash') is still that agent ---------
+fg = [{"cmdline": ["bash", "-lc", "claude --resume x; exec bash"]}, {"cmdline": ["claude", "--resume", "x"]},
+      {"cmdline": ["/usr/bin/python3", "/home/u/.claude/mcp/local-llm.py"]}, {"cmdline": ["node", "/x/mcp-server.cjs"]}]
+check(mod.agent_of({"foreground_processes": fg}) == "claude", "wrapped claude: %r" % mod.agent_of({"foreground_processes": fg}))
+check(mod.agent_of({"foreground_processes": fg[:1]}) == "none", "the wrapper alone (claude gone) is no agent")
+check(mod.agent_of({"foreground_processes": fg[2:]}) == "none", "its helpers alone are no agent")
+
 # --- the terminal split: output above, the typed prompt, the status rows below ------------------
 rule = "\u2500" * 60
 idle = [l for l in open(os.path.join(fixtures, "claude-idle.txt"), encoding="utf-8").read().splitlines() if l.strip()]

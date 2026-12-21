@@ -102,11 +102,20 @@ RULES = {
 
 
 def agent_of(window):
-    """The agent running in one `kitty @ ls` window: "claude", "codex", "hermes" or "none"."""
+    """The agent running in one `kitty @ ls` window: "claude", "codex", "hermes" or "none". Any process of the foreground
+    group counts, so an agent started through a shell wrapper (bash -lc 'claude ...; exec bash') is still found."""
     fg = window.get("foreground_processes") if isinstance(window, dict) else None
-    if not isinstance(fg, list) or not fg or not isinstance(fg[0], dict):
+    if not isinstance(fg, list):
         return "none"
-    cmd = fg[0].get("cmdline")
+    for proc in fg:
+        name = _agent_cmd(proc.get("cmdline") if isinstance(proc, dict) else None)
+        if name != "none":
+            return name
+    return "none"
+
+
+def _agent_cmd(cmd):
+    """The agent one command line runs, or "none"."""
     if not isinstance(cmd, list) or not cmd or not all(isinstance(a, str) for a in cmd):
         return "none"
     name = _base(cmd[0])
