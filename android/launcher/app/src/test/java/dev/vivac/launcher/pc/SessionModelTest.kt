@@ -103,13 +103,15 @@ class SessionModelTest {
     }
 
     @Test
-    fun `term keeps the last 40 lines of 160 columns within 8 KiB, and needs a valid window`() {
-        val lines = (1..60).joinToString(",") { "\"" + "y".repeat(200) + "\"" }
+    fun `term keeps the last 40 lines of 320 columns within 16 KiB, and needs a valid window`() {
+        val lines = (1..60).joinToString(",") { "\"" + "y".repeat(400) + "\"" }
         val t = SessionModel.term("""{"w":"0xabc:7","l":[$lines]}""")!!
         assertEquals("0xabc:7", t.w)
         assertTrue(t.lines.size <= 40)
-        assertTrue(t.lines.all { it.length <= 160 })
-        assertTrue(t.lines.sumOf { it.length } <= 8192)
+        assertTrue(t.lines.all { it.length <= 320 })
+        assertTrue(t.lines.sumOf { it.length } <= 16384)
+        val wide = "w".repeat(205) + " end"
+        assertEquals(listOf(wide), SessionModel.term("""{"w":"0xabc:7","l":["$wide"]}""")!!.lines)
         assertEquals(listOf("a", "b"), SessionModel.term("""{"w":"0xabc:7","l":["a","b"]}""")!!.lines)
         assertNull(SessionModel.term("""{"w":"bad","l":[]}"""))
         assertNull(SessionModel.term("""{"w":"0xabc:7"}"""))

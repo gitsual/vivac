@@ -67,8 +67,8 @@ object SessionModel {
     private const val MAX_SESSIONS = 24
     private const val MAX_LINE = 64 * 1024
     private const val MAX_TERM_LINES = 40
-    private const val MAX_TERM_COLS = 160
-    private const val MAX_TERM_CHARS = 8192
+    private const val MAX_TERM_COLS = 320
+    private const val MAX_TERM_CHARS = 16384
     private const val MAX_DIRS = 12
 
     fun isWindow(w: String): Boolean = WINDOW.matches(w)
