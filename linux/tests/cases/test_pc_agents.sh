@@ -163,6 +163,32 @@ check(mod.edit_bytes(-1, "a") is None and mod.edit_bytes(mod.EDIT_MAX + 1, "") i
 check(mod.edit_bytes(0, "a\x1bb") is None and mod.edit_bytes(0, "a\nb") is None, "control characters are refused")
 check(mod.edit_bytes(0, "") is None, "an empty edit is nothing to send")
 
+# --- the trust dialog of a session the phone opened: read, and accepted only for that folder ---------------
+TRUST = """──────────────────────────────────────────────────────────────────────────────
+ Trust this folder?
+
+ /home/u/proj
+
+ Files here can run code without asking. Learn more
+
+ ❯ No, exit
+   Yes, I trust this folder
+
+ enter to confirm · esc to cancel
+"""
+check(mod.trust_prompt(TRUST) == "/home/u/proj", "trust_prompt: %r" % mod.trust_prompt(TRUST))
+check(mod.trust_prompt(TRUST.replace("❯ No, exit", "  No, exit").replace("   Yes, I", " ❯ Yes, I")) is None,
+      "cursor already on Yes: one down would wrap, so not read as answerable")
+check(mod.trust_prompt("Trust this folder? said someone\n❯ hello") is None, "a mention is no dialog")
+check(mod.trust_prompt("") is None and mod.trust_prompt(None) is None, "nothing on screen")
+sent = []
+mod._kitty = lambda path, args, kitty=None, stdin=None, timeout=0: sent.append(args[-1]) or ""
+screens = [TRUST]
+mod.read_screen = lambda t: screens[0]
+t = mod.Target("0xa1", 3, "/run/k", "claude", "kitty")
+check(mod.accept_trust(t, "/home/u/other") is False and sent == [], "another folder must not be accepted: %r" % sent)
+check(mod.accept_trust(t, "/home/u/proj") is True and sent == ["down", "enter"], "keys sent: %r" % sent)
+
 if fails:
     print("\n".join(fails), file=sys.stderr)
     sys.exit(1)

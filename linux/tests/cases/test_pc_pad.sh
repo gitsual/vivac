@@ -1051,5 +1051,38 @@ if pad.hypr_env().get("WAYLAND_DISPLAY") != "wayland-2": fail("vivac-pc-windows 
 print("hyprland restart ok")
 PY
 
+# A session the phone opened stops at Claude's trust dialog: the feed accepts it for that folder only, once,
+# for a minute at most.
+python3 - "$tool" <<'PY' || fail "trust dialog scenario failed"
+import importlib.machinery, importlib.util, sys, time
+loader = importlib.machinery.SourceFileLoader("pad", sys.argv[1])
+spec = importlib.util.spec_from_loader("pad", loader)
+pad = importlib.util.module_from_spec(spec); loader.exec_module(pad)
+def fail(m): print("FAIL: " + m); sys.exit(1)
+if pad.AGENTS is None: fail("agents module not loaded")
+pad.link_is_off = lambda: False
+pad.hypr_json = lambda *a: []
+class Scan:
+    def scan(self, clients): return [{"w": "0xa1:3", "agent": "claude"}, {"w": "0xb2:4", "agent": "codex"}]
+calls = []
+pad.AGENTS.resolve = lambda w, clients, sock, kitty=None, need_agent=True: w
+pad.AGENTS.accept_trust = lambda target, folder: calls.append((target, folder)) or target == "0xa1:3"
+feed = pad.HyprFeed()
+feed.scanner = Scan()
+feed.subs.append(type("C", (), {"sess_sent": None})())
+feed.write = lambda c, lines: None
+feed.sess_tick()
+if calls: fail("nothing expected, nothing accepted: %r" % calls)
+feed.expect_trust("/home/u/proj")
+feed.sess_tick()
+if calls != [("0xa1:3", "/home/u/proj")]: fail("only claude windows, for that folder: %r" % calls)
+feed.sess_tick()
+if len(calls) != 1: fail("accepted once, then forgotten: %r" % calls)
+feed.expect_trust("/home/u/proj"); feed.trust = ("/home/u/proj", time.monotonic() - 1)
+calls.clear(); feed.sess_tick()
+if calls: fail("an expired wait must not accept: %r" % calls)
+print("trust ok")
+PY
+
 kill -0 "$server" 2>/dev/null || fail "server died"
 echo "ok: vivac-pc-pad"

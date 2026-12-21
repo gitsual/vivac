@@ -151,6 +151,7 @@ TERM_LINES, TERM_COLS, TERM_BYTES = 40, 320, 16384
 SESS_EVERY = float(os.environ.get("VIVAC_PAD_SESS_EVERY", "5"))  # idle period of the session scan
 SESS_FAST = min(float(os.environ.get("VIVAC_PAD_SESS_FAST", "1")), SESS_EVERY)  # hot period
 SESS_HOT = 10.0  # seconds the fast period lasts after a change, an s verb or a pin
+TRUST_WAIT = 60.0  # seconds a session the phone opened may wait at Claude's trust dialog to be answered for it
 LISTEN_MAX = float(os.environ.get("VIVAC_PAD_LISTEN_MAX", "60"))  # a window is "listen" this long at most per dictation
 LISTEN = {}  # W -> monotonic deadline: a dictation for that window is being transcribed
 LISTEN_LOCK = threading.Lock()
@@ -819,6 +820,7 @@ class Client(threading.Thread):
             return
         if AGENTS.launch(KITTY, AGENT_BIN[f[0]], self.dirs_frozen[int(f[1])]):
             self.launched_at = now
+            FEED.expect_trust(os.path.realpath(self.dirs_frozen[int(f[1])]))
         else:
             log("s new %s: launch refused or failed" % f[0])
 
@@ -1029,6 +1031,7 @@ class HyprFeed:
         self.lock = threading.Lock()
         self.subs = []
         self.model = None
+        self.trust = None  # (folder, monotonic deadline): a session the phone opened there may stop at Claude's trust dialog
         self.stop = None
         self.poked = threading.Event()
         self.wake = threading.Event()  # keys from the pad, a stop: the text loop need not wait out its period
@@ -1189,6 +1192,27 @@ class HyprFeed:
                 next_sess = next_term = time.monotonic() + 1.0
             self.sess_wake.wait(max(0.02, min(next_sess, next_term) - time.monotonic()))
 
+    def expect_trust(self, folder):
+        """The phone opened a session in FOLDER: for TRUST_WAIT seconds its trust dialog is answered Yes, and the
+        sessions are scanned fast meanwhile."""
+        self.trust = (folder, time.monotonic() + TRUST_WAIT)
+        self.sess_hot_until = time.monotonic() + TRUST_WAIT
+        self.sess_wake.set()
+
+    def accept_trust(self, records, clients):
+        folder, until = self.trust
+        if time.monotonic() > until:
+            self.trust = None
+            return
+        for rec in records:
+            if rec.get("agent") != "claude":
+                continue
+            target = AGENTS.resolve(rec["w"], clients, kitty_socket, KITTY)
+            if target is not None and AGENTS.accept_trust(target, folder):
+                log("trusted %s for the session the phone opened" % folder)
+                self.trust = None
+                return
+
     def sess_tick(self):
         if link_is_off() or not self.subs:
             return
@@ -1198,6 +1222,8 @@ class HyprFeed:
         if self.scanner is None:
             self.scanner = AGENTS.Scanner(KITTY, lambda pid: kitty_socket(pid))
         records = self.scanner.scan(clients)
+        if self.trust is not None:
+            self.accept_trust(records, clients)
         now = time.monotonic()
         with LISTEN_LOCK:
             live = {w for w, until in LISTEN.items() if until > now}

@@ -544,6 +544,32 @@ def press(target, combo, askid=None):
                   timeout=SEND_TIMEOUT) is not None
 
 
+def trust_prompt(text):
+    """The folder in Claude's "Trust this folder?" dialog while its cursor is on "No, exit" (one down then selects
+    "Yes"), else None."""
+    lines = _clean(text)
+    try:
+        qi = max(i for i, l in enumerate(lines) if l == "Trust this folder?")
+    except ValueError:
+        return None
+    after = lines[qi + 1:]
+    path = next((l for l in after if l.startswith("/")), None)
+    no = any(re.fullmatch(r"[❯›>]\s*No, exit", l) for l in after)
+    yes = any(re.fullmatch(r"Yes, I trust this folder", l) for l in after)
+    return path if path and no and yes else None
+
+
+def accept_trust(target, folder):
+    """Down then Enter in that window, only while it shows the trust dialog for exactly FOLDER (the one the phone
+    chose when it opened the session: choosing it is the consent)."""
+    if trust_prompt(read_screen(target) or "") != folder:
+        return False
+    for key in ("down", "enter"):
+        if _kitty(target.path, ["send-key", "--match", "id:%d" % target.kid, key], target.kitty, timeout=SEND_TIMEOUT) is None:
+            return False
+    return True
+
+
 def main(argv):
     if len(argv) == 3 and argv[1] == "classify" and argv[2] in AGENTS:
         state, ask, last = classify(argv[2], sys.stdin.buffer.read().decode("utf-8", "replace"))
