@@ -1,5 +1,14 @@
 package dev.vivac.launcher.pc
 
+import androidx.compose.foundation.layout.size
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.test.click
+import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.swipeDown
+import androidx.compose.ui.test.swipeUp
+import androidx.compose.ui.unit.dp
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsFocused
@@ -29,13 +38,17 @@ class HermesScreenTest {
     private var backs = 0
     private val session = NativeSession { sent += it }
 
-    private fun show() {
+    private fun show(tall: Int? = null) {
         session.setOnline(true); session.setVisible(true)
         session.hear("""caps {"v":1,"sess":1,"send":1}""")
         session.hear("""sess {"s":[{"w":"$w","a":"0xabc","ws":4,"agent":"hermes","state":"","title":"tele","last":"","dir":""}]}""")
         session.hear("""term {"w":"$w","l":["hermes ready"]}""")
         sent.clear()
-        compose.setContent { HermesScreen(session.model.value, w, session, true, voice = null) { backs++ } }
+        compose.setContent {
+            androidx.compose.foundation.layout.Box(tall?.let { Modifier.size(411.dp, it.dp) } ?: Modifier) {
+                HermesScreen(session.model.value, w, session, true, voice = null) { backs++ }
+            }
+        }
     }
 
     @Test
@@ -94,5 +107,29 @@ class HermesScreenTest {
         compose.onNodeWithTag("composer").assertIsFocused().performTextReplacement("ls")
         compose.onNodeWithTag("composer").assertIsFocused()
         assertEquals(one, bounds("composer-card").height, 0.5f)
+    }
+
+    @Test
+    @Config(qualifiers = "w411dp-h915dp")
+    fun `a long text with the keyboard open keeps the terminal and scrolls inside a card that fits`() {
+        show(tall = 560)
+        val prompt = "primera " + "palabra ".repeat(110) + "última"
+        compose.onNodeWithTag("composer").performTextReplacement(prompt)
+        compose.waitForIdle()
+        compose.onNodeWithContentDescription("Volver").assertIsDisplayed()
+        compose.onNodeWithText("Hermes").assertIsDisplayed()
+        val terminal = compose.onNodeWithTag("terminal").fetchSemanticsNode().size.height
+        assertTrue("terminal $terminal", terminal >= 96 * compose.density.density)
+        val card = compose.onNodeWithTag("composer-card").fetchSemanticsNode()
+        assertTrue("the card fits", card.boundsInRoot.bottom <= 560 * compose.density.density)
+        assertEquals("the whole card is in sight", card.size.height.toFloat(), card.boundsInRoot.height, 1f)
+        fun cursor() = compose.onNodeWithTag("composer").fetchSemanticsNode().config[SemanticsProperties.TextSelectionRange].start
+        repeat(8) { compose.onNodeWithTag("composer").performTouchInput { swipeDown() } }
+        compose.onNodeWithTag("composer").performTouchInput { click(Offset(16f, 20f)) }
+        assertTrue("first word in reach, cursor at ${cursor()}", cursor() < "primera".length)
+        compose.mainClock.advanceTimeBy(1_000)
+        repeat(8) { compose.onNodeWithTag("composer").performTouchInput { swipeUp() } }
+        compose.onNodeWithTag("composer").performTouchInput { click(Offset(width - 16f, height - 20f)) }
+        assertTrue("last word in reach, cursor at ${cursor()}", cursor() > prompt.length - "última".length)
     }
 }

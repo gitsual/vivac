@@ -43,6 +43,6 @@ fun HermesScreen(model: Workspaces, w: String, session: NativeSession, online: B
         Terminal(model.term?.takeIf { it.w == w }?.lines, Modifier.weight(1f)) {}
         PendingButton("Mejor otra cosa", Glyph.MORE)
         PendingButton("Pasar a Claude", Glyph.CLAUDE)
-        Composer(online && model.caps?.send == true && current != null, w, session, voice)
+        Composer(online && model.caps?.send == true && current != null, w, session, voice, modifier = Modifier.leavingRoomForTerminal(12.dp))
     }
 }
