@@ -95,6 +95,8 @@ dependencies {
     implementation("org.lsposed.hiddenapibypass:hiddenapibypass:6.1")
     // The phone's own position in the room, for placing an AirPod by its signal along a walk.
     implementation("com.google.ar:core:1.46.0")
+    // Markdown of Claude's replies, parsed to a tree; drawn by us. Apache-2.0.
+    implementation("org.jetbrains:markdown:0.7.18")
     debugImplementation("androidx.compose.ui:ui-tooling")
     implementation("androidx.compose.ui:ui-tooling-preview")
 
