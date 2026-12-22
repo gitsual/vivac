@@ -557,10 +557,27 @@ internal fun Composer(
     }
     // An edit refused while the computer was away goes as soon as it is back.
     LaunchedEffect(draft, enabled, mirror) { if (enabled && mirror && sync.pending) deliver(field.text) }
+    // The computer writes each edit in about a quarter of a second and drops what does not fit in its queue of 16, Enter
+    // included: one edit for each key would overflow it, so the keys of a while go together.
+    var resting by remember(draft) { mutableStateOf(false) }
+    LaunchedEffect(draft, resting) {
+        if (!resting) return@LaunchedEffect
+        do {
+            delay(EDIT_EVERY_MS)
+            val more = sync.pending
+            if (more) deliver(field.text)
+        } while (more && !sync.pending)
+        resting = false
+    }
+    // Leaving for another session: what is still waiting goes to the window it was written for.
+    androidx.compose.runtime.DisposableEffect(draft, mirror) { onDispose { if (mirror && sync.pending) deliver(draft.field.text) } }
     fun change(now: TextFieldValue) {
         if (now.text.contains('\n')) { change(TextFieldValue(now.text.replace("\n", ""))); send(); return }
         field = now
-        if (mirror) deliver(now.text)
+        if (!mirror) return
+        if (resting) { sync.typed(now.text) { _, _ -> false }; return }
+        deliver(now.text)
+        resting = true
     }
     if (handsFree && voice != null) return VoiceDraft(voice.note, voiceState, seconds)
     ComposerCard(
@@ -711,6 +728,7 @@ private fun MicButton(voice: VoicePort?, w: String, enabled: Boolean, held: Bool
 }
 
 private const val ASKING_LINES = 5
+private const val EDIT_EVERY_MS = 500L
 /** How many times the computer's prompt is looked at, 1.6 s apart: past the longest time [InputSync] holds it back. */
 private const val LOOKS = 5
 private val HOLD_REACH = 72.dp

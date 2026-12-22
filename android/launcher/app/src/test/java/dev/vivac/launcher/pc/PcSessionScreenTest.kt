@@ -888,6 +888,19 @@ class PcSessionScreenTest {
         compose.waitForIdle()
     }
 
+    /** Two sessions, [open] the one on screen, each with its own draft. */
+    private fun setUpTwo(open: () -> String) {
+        val drafts = Drafts()
+        session.setOnline(true); session.setVisible(true)
+        session.hear("caps $edit")
+        session.hear("sess {\"s\":[${entry(w, "turn", "api")},${entry(other, "turn", "web")}]}")
+        sent.clear()
+        model = session.model.value
+        compose.setContent { PcSessionScreen(model, open(), session, online, onSelect = {}, onBack = {}, voice = null, draft = drafts.of(open())) }
+    }
+
+    private val other = "0xabc:8"
+
     @Test
     fun `a sent message does not write itself back while the computer catches up`() {
         setUp(entry(w, "turn", "api"), caps = edit, term = """{"w":"$w","l":["make"],"in":""}""")
@@ -899,5 +912,54 @@ class PcSessionScreenTest {
         compose.onNodeWithTag("composer").performTextInput("pwd")
         send()
         assertEquals(listOf("s e $w 0 ls", "s k $w enter", "s e $w 0 pwd", "s k $w enter"), sent)
+    }
+
+    @Test
+    fun `a message written fast goes as a few edits, whole, so the computer's short queue never drops one`() {
+        setUp(entry(w, "turn", "api"), caps = edit, term = """{"w":"$w","l":["make"],"in":""}""")
+        val message = "a message typed quickly"
+        message.forEach { compose.onNodeWithTag("composer").performTextInput("$it") }
+        send()
+        assertEquals(listOf("s e $w 0 a", "s e $w 0 ${message.drop(1)}", "s k $w enter"), sent)
+    }
+
+    @Test
+    fun `what was written in a burst reaches the computer without Enviar`() {
+        setUp(entry(w, "turn", "api"), caps = edit, term = """{"w":"$w","l":["make"],"in":""}""")
+        "abc".forEach { compose.onNodeWithTag("composer").performTextInput("$it") }
+        compose.mainClock.advanceTimeBy(1_000)
+        compose.waitForIdle()
+        assertEquals(listOf("s e $w 0 a", "s e $w 0 bc"), sent)
+    }
+
+    @Test
+    fun `the pace holds after the first batch too`() {
+        setUp(entry(w, "turn", "api"), caps = edit, term = """{"w":"$w","l":["make"],"in":""}""")
+        compose.mainClock.autoAdvance = false
+        fun key(c: Char) { compose.onNodeWithTag("composer").performTextInput("$c"); compose.mainClock.advanceTimeByFrame(); compose.mainClock.advanceTimeByFrame() }
+        key('a'); key('b')
+        compose.mainClock.advanceTimeBy(520)
+        key('c')
+        assertEquals("c came right after a batch", listOf("s e $w 0 a", "s e $w 0 b"), sent)
+        compose.mainClock.advanceTimeBy(600)
+        assertEquals(listOf("s e $w 0 a", "s e $w 0 b", "s e $w 0 c"), sent)
+    }
+
+    @Test
+    fun `sending to one session and at once to another reaches each, and an unsent text stays with its own`() {
+        var open by mutableStateOf(w)
+        setUpTwo { open }
+        "one".forEach { compose.onNodeWithTag("composer").performTextInput("$it") }
+        open = other
+        compose.waitForIdle()
+        assertEquals("the rest of the text goes to the window it was written for", listOf("s e $w 0 o", "s e $w 0 ne"), sent)
+        assertEquals("", fieldText())
+        "two".forEach { compose.onNodeWithTag("composer").performTextInput("$it") }
+        send()
+        open = w
+        compose.waitForIdle()
+        assertEquals("one", fieldText())
+        send()
+        assertEquals(listOf("s e $other 0 t", "s e $other 0 wo", "s k $other enter", "s k $w enter"), sent.drop(2))
     }
 }
