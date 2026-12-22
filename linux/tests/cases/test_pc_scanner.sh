@@ -82,6 +82,35 @@ seen = set()
 for _ in range(4): seen |= {x["w"] for x in sc.scan(rows) if x["state"]}
 if len(seen) < 24: fail("the reads do not rotate over the windows: %d seen" % len(seen))
 if len(calls("ls")) != 1: fail("`@ ls` ran %d times in a few scans (cached 5 s)" % len(calls("ls")))
+
+# the byte limit leaves room for the "att" the pad adds afterwards: 13 bytes for every record
+old = agents.SESS_BYTES
+ls(7001, win(1, CLAUDE), win(2, CLAUDE))
+full = scanner().scan(rows)
+size = len(json.dumps({"s": full}, separators=(",", ":"), ensure_ascii=False).encode())
+agents.SESS_BYTES = size + 8 + 25  # both fit bare, not with 13 bytes each
+if len(scanner().scan(rows)) != 1: fail("no room was reserved for att")
+agents.SESS_BYTES = size + 8 + 26
+if len(scanner().scan(rows)) != 2: fail("too much room was reserved for att")
+agents.SESS_BYTES = old
+
+# meta: what the pad needs beside each record; `front` is the window its kitty shows (two tabs of one kitty)
+def tabs(pid, focused, *tabs_):
+    put("%s/fk/kitty-%d.ls" % (sb, pid), json.dumps([{"id": 1, "is_focused": focused, "tabs": tabs_}]))
+def tab(i, active, *wins): return {"id": i, "is_active": active, "windows": list(wins)}
+def shown(i, active): return dict(win(i, CLAUDE), is_active=active)
+def metas(sc): return {w: (m.agent, m.state, m.pid, m.front, m.kitty) for w, m in sc.meta.items()}
+for i in (1, 2, 3): put("%s/fk/kitty-7001.%d.txt" % (sb, i), fixture("claude-idle"))
+tabs(7001, True, tab(1, True, shown(1, True), shown(3, False)), tab(2, False, shown(2, True)))
+sc = scanner(); sc.scan(rows)
+if metas(sc) != {"0xa1:1": ("claude", "turn", 201, True, 7001), "0xa1:2": ("claude", "turn", 202, False, 7001),
+                 "0xa1:3": ("claude", "turn", 203, False, 7001)}: fail("meta: %r" % metas(sc))
+tabs(7001, False, tab(1, True, shown(1, True)))
+sc = scanner(); sc.scan(rows)
+if sc.meta["0xa1:1"].front: fail("front in an unfocused OS window")
+ls(7001, win(1, CLAUDE))  # no is_active / is_focused at all
+sc = scanner(); sc.scan(rows)
+if sc.meta["0xa1:1"].front or list(sc.meta) != ["0xa1:1"]: fail("missing fields: %r" % metas(sc))
 print("scanner ok")
 PY
 echo "ok: pc scanner"

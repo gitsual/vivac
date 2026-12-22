@@ -46,6 +46,7 @@ CLAUDE_BOX = re.compile(r"^[─━]{3,}$")
 KITTY = os.environ.get("VIVAC_KITTY") or "kitty"
 READ_TIMEOUT, SEND_TIMEOUT = 0.8, 5.0
 MAX_READS, MAX_SESS, SESS_BYTES, LS_TTL, LAST_EVERY = 12, 24, 16 * 1024, 5.0, 3.0
+ATT_BYTES = len(',"att":"done"')  # the pad may add it to any record after the size cut
 TITLE_MAX, DIR_MAX, TEXT_MAX = 80, 80, 4000
 W_RE = re.compile(r"^(0x[0-9a-f]{1,16}):([0-9]{1,9})$")
 ASKID_RE = re.compile(r"^[0-9a-f]{8}$")
@@ -299,7 +300,8 @@ def _kitty(path, args, kitty=None, stdin=None, timeout=READ_TIMEOUT):
 
 
 def kitty_ls(path, kitty=None):
-    """Every window of that kitty process as a flat list of `ls` dicts, or None when it does not answer."""
+    """Every window of that kitty process as a flat list of `ls` dicts, or None when it does not answer. Each gets
+    "front": it is the window shown, the active one of the active tab of the focused OS window."""
     raw = _kitty(path, ["ls"], kitty)
     try:
         data = json.loads(raw) if raw else None
@@ -307,7 +309,8 @@ def kitty_ls(path, kitty=None):
         return None
     if not isinstance(data, list):
         return None
-    return [w for osw in data if isinstance(osw, dict) for tab in osw.get("tabs") or [] if isinstance(tab, dict)
+    return [dict(w, front=all((w.get("is_active"), tab.get("is_active"), osw.get("is_focused"))))
+            for osw in data if isinstance(osw, dict) for tab in osw.get("tabs") or [] if isinstance(tab, dict)
             for w in tab.get("windows") or [] if isinstance(w, dict) and isinstance(w.get("id"), int)]
 
 
@@ -343,6 +346,7 @@ class Scanner:
         self.ls_cache = {}  # pid -> (time, windows)
         self.known = {}  # W -> {"state","ask","last","last_at","read_at"}
         self.cwds = []  # the cwd of every agent window of the last scan, in session order
+        self.meta = {}  # W -> Meta of the last scan, what Attention needs beside the records
 
     def invalidate(self):
         self.ls_cache.clear()
@@ -382,7 +386,8 @@ class Scanner:
         order = sorted(found, key=lambda f: self.known.get("%s:%d" % (f[1], f[2]), {}).get("read_at", 0.0))
         for ws, addr, kid, agent, path, win in order[:MAX_READS]:
             self._read(agent, path, "%s:%d" % (addr, kid), kid, now)
-        out = []
+        out, self.meta = [], {}
+        kitties = {c["address"]: pid for pid, c in by_pid.items()}
         self.cwds = [(w["foreground_processes"][0] if w.get("foreground_processes") else {}).get("cwd") or w.get("cwd")
                      for _, _, _, _, _, w in found]
         for ws, addr, kid, agent, path, win in found:
@@ -394,8 +399,9 @@ class Scanner:
                    "dir": _label(fg.get("cwd") or win.get("cwd"), self.home)}
             if k.get("ask"):
                 rec["ask"] = k["ask"]
+            self.meta[w] = Meta(agent, rec["state"], agent_pid(win), bool(win.get("front")), kitties[addr])
             out.append(rec)
-        while out and len(json.dumps({"s": out}, separators=(",", ":"), ensure_ascii=False).encode("utf-8")) + 8 > SESS_BYTES:
+        while out and len(json.dumps({"s": out}, separators=(",", ":"), ensure_ascii=False).encode("utf-8")) + 8 + ATT_BYTES * len(out) > SESS_BYTES:
             out.pop()
         return out
 
