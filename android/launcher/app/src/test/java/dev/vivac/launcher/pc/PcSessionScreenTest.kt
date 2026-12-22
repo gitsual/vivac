@@ -8,6 +8,9 @@ import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertHeightIsAtLeast
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
+import androidx.compose.ui.test.assertIsFocused
+import androidx.compose.ui.test.performTextReplacement
+import org.robolectric.annotation.Config
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.assertWidthIsEqualTo
@@ -592,5 +595,47 @@ class PcSessionScreenTest {
         talk("a" to "Corré esto:\\n```bash\\nmake test\\n```")
         compose.onNodeWithTag("hist-a").assertTextContains("make test")
         compose.onAllNodesWithText("```", substring = true).assertCountEquals(0)
+    }
+
+    private val long = "palabra ".repeat(100)
+
+    private fun rootBounds(description: String) = compose.onNodeWithContentDescription(description).fetchSemanticsNode().boundsInRoot
+
+    @Test
+    @Config(qualifiers = "w411dp-h915dp")
+    fun `stop, mic and send stay on the same spot from one line to twenty`() {
+        setUp(entry(w, "working", "api"))
+        val buttons = listOf("Detener (Esc)", "Dictar", "Enviar")
+        compose.onNodeWithTag("composer").performTextInput("ls")
+        val one = buttons.map(::rootBounds)
+        compose.onNodeWithTag("composer").performTextReplacement(long)
+        assertEquals(one, buttons.map(::rootBounds))
+        val field = compose.onNodeWithTag("composer").fetchSemanticsNode().boundsInRoot
+        val card = compose.onNodeWithTag("composer-card").fetchSemanticsNode().boundsInRoot
+        assertTrue("the text ends above the buttons", field.bottom <= one.first().top + 0.5f)
+        assertEquals("the text takes the card's width", card.width - 8 * compose.density.density, field.width, 1f)
+    }
+
+    @Test
+    @Config(qualifiers = "w411dp-h915dp")
+    fun `starting a hold under a long text leaves mic and send where they were`() {
+        val note = withVoice()
+        compose.onNodeWithTag("composer").performTextInput(long)
+        val before = listOf("Dictar", "Enviar").map(::rootBounds)
+        hold()
+        assertTrue(note.state.value is VoiceState.Recording)
+        compose.onNodeWithTag("voice-time").assertIsDisplayed()
+        assertEquals(before, listOf("Dictar", "Enviar").map(::rootBounds))
+    }
+
+    @Test
+    @Config(qualifiers = "w411dp-h915dp")
+    fun `the field keeps the focus while the card restacks both ways`() {
+        setUp(entry(w, "turn", "api"))
+        compose.onNodeWithTag("composer").performClick()
+        compose.onNodeWithTag("composer").performTextInput("ls")
+        compose.onNodeWithTag("composer").assertIsFocused().performTextReplacement(long)
+        compose.onNodeWithTag("composer").assertIsFocused().performTextReplacement("ls")
+        compose.onNodeWithTag("composer").assertIsFocused()
     }
 }

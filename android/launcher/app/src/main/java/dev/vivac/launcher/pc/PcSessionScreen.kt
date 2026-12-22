@@ -513,38 +513,34 @@ internal fun Composer(enabled: Boolean, w: String, session: NativeSession, voice
         if (mirror) sync.typed(now.text)?.let { (erase, add) -> session.edit(w, erase, add) }
     }
     if (handsFree && voice != null) return VoiceDraft(voice.note, voiceState, seconds)
-    Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.Bottom) {
-        if (held) VoiceStrip(seconds, "‹ Desliza para cancelar", Modifier.weight(1f)) { LineIcon(Glyph.LOCK, Ink.textMuted, 18.dp) }
-        else {
-            // A stop square: it presses Esc, which halts the agent; only lit while there is something to halt.
-            IconButton(Glyph.STOP, "Detener (Esc)", enabled && stoppable) { session.key(w, "esc") }
+    ComposerCard(
+        text,
+        Type.body,
+        Modifier.testTag("composer-card"),
+        // A stop square: it presses Esc, which halts the agent; only lit while there is something to halt.
+        stop = if (held) null else ({ IconButton(Glyph.STOP, "Detener (Esc)", enabled && stoppable) { session.key(w, "esc") } }),
+        field = if (held) null else { place ->
             BasicTextField(
                 field,
                 ::change,
-                Modifier
-                    .weight(1f)
-                    .heightIn(min = 48.dp)
-                    .testTag("composer")
-                    .clip(Round)
-                    .border(1.dp, Ink.borderControl, Round)
-                    .padding(horizontal = 14.dp),
+                place.heightIn(min = 48.dp).testTag("composer"),
                 enabled = enabled,
                 textStyle = Type.body,
                 cursorBrush = SolidColor(Ink.text),
-                maxLines = 5,
                 keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
                 keyboardActions = KeyboardActions(onSend = { send() }),
                 decorationBox = { field ->
-                    Box(Modifier.heightIn(min = 48.dp).padding(vertical = 12.dp), contentAlignment = Alignment.CenterStart) {
+                    Box(Modifier.heightIn(min = 48.dp).padding(horizontal = 14.dp, vertical = 12.dp), contentAlignment = Alignment.CenterStart) {
                         if (text.isEmpty()) Text("Mensaje", style = Type.body.copy(color = Ink.textMuted))
                         field()
                     }
                 },
             )
-        }
-        MicButton(voice, w, enabled && voice != null, held)
-        IconButton(Glyph.SEND, "Enviar", enabled && !held && (mirror || text.isNotEmpty()), primary = true) { send() }
-    }
+        },
+        strip = if (held) ({ VoiceStrip(seconds, "‹ Desliza para cancelar") { LineIcon(Glyph.LOCK, Ink.textMuted, 18.dp) } }) else null,
+        mic = { MicButton(voice, w, enabled && voice != null, held) },
+        send = { IconButton(Glyph.SEND, "Enviar", enabled && !held && (mirror || text.isNotEmpty()), primary = true) { send() } },
+    )
 }
 
 /** The seconds of the note in sight, kept moving while it records; the same timer sends the note at its cap. */
