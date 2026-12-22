@@ -755,4 +755,37 @@ class PcLinkTest {
         assertEquals(listOf("s v 0xabc:7 3", "<3 bytes>", "m 1 1"), usb.written.drop(2).filter { it != Pad.PING })
         assertArrayEquals(byteArrayOf(1, 2, 3), usb.blobs.single())
     }
+
+    @Test
+    fun `a line the computer never confirmed is reported lost when the link drops`() {
+        val dead = FakeConn("OK arch").apply { pongs = false }
+        val next = FakeConn("OK arch")
+        var n = 0
+        val l = link { if (n++ == 0) dead else next }
+        val lost = CopyOnWriteArrayList<String>()
+        running(l) {
+            l.state.first { it is PcState.Online }
+            assertTrue(l.send("s k 0xabc:7 enter") { lost += "first" })
+            while (lost.isEmpty() || l.state.value !is PcState.Online) kotlinx.coroutines.delay(5)
+            assertTrue(l.send("s k 0xabc:8 enter") { lost += "second" })
+            while (next.written.takeLast(3).count { it == Pad.PING } < 3) kotlinx.coroutines.delay(5)
+            kotlinx.coroutines.delay(200)
+        }
+        assertEquals("a pong after the line says the computer read it", listOf("first"), lost)
+        assertFalse(l.send("s k 0xabc:7 enter") { lost += "refused" })
+        assertEquals("a refused line is told by the false", listOf("first"), lost)
+    }
+
+    @Test
+    fun `a line that breaks as it is written is lost too`() {
+        val usb = FakeConn("OK arch", failWrites = true)
+        val l = link { if (it == "127.0.0.1" && !usb.closed) usb else null }
+        val lost = CopyOnWriteArrayList<String>()
+        running(l) {
+            l.state.first { it is PcState.Online }
+            if (l.send("s k 0xabc:7 enter") { lost += "x" }) while (lost.isEmpty()) kotlinx.coroutines.delay(5)
+            else lost += "x"
+        }
+        assertEquals(listOf("x"), lost)
+    }
 }

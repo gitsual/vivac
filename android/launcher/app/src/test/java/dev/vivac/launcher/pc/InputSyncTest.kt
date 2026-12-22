@@ -81,4 +81,28 @@ class InputSyncTest {
         assertNull(sync.typed("ñ".repeat(2001)))
         assertEquals(0 to "ñ".repeat(2000), sync.typed("ñ".repeat(2000)))
     }
+
+    @Test
+    fun `the message just sent does not come back while the computer's screen catches up`() {
+        sync.typed("ls")
+        sync.sent()
+        now = 1_000
+        assertNull("typed there a moment late", sync.heard("ls"))
+        assertEquals("the next message starts from an empty prompt", 0 to "x", sync.typed("x"))
+        sync.sent()
+        now = 7_000
+        assertEquals("still there after a while: Enter did not take, so it shows", "x", sync.heard("x"))
+    }
+
+    @Test
+    fun `after a lost edit the longest text the prompt may hold is erased and all of it typed again`() {
+        sync.typed("a long text")
+        sync.typed("a")
+        sync.lost()
+        assertTrue(sync.pending)
+        assertNull("the prompt's old view does not win", sync.heard(""))
+        assertEquals(11 to "a", sync.typed("a"))
+        assertFalse(sync.pending)
+        assertNull(sync.typed("a"))
+    }
 }

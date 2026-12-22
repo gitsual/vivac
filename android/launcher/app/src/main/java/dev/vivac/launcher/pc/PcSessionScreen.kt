@@ -525,13 +525,18 @@ internal fun Composer(
     val held = voiceState is VoiceState.Recording && !voiceState.locked
     val handsFree = voiceState != VoiceState.Idle && !held
     val seconds = voiceSeconds(voice?.note, voiceState)
-    // What the computer shows fills the field; while the person types it waits, then looks once more.
+    // What the computer shows fills the field; while the person types, or a message is on its way, it waits and looks again.
     LaunchedEffect(draft, mirror, remote) {
         if (!mirror) return@LaunchedEffect
-        sync.heard(remote)?.let(::show) ?: run { delay(1_600); sync.heard(remote)?.let(::show) }
+        repeat(LOOKS) {
+            sync.heard(remote)?.let { now -> show(now); return@LaunchedEffect }
+            delay(1_600)
+        }
     }
+    /** Right arrow puts Claude's suggestion in its prompt, and does nothing to text that was already typed there. */
+    fun accept(): Boolean = !sync.borrowed || session.key(w, "right") { draft.lose("") }.also { if (it) sync.accepted() }
     /** Makes the computer's prompt read [now]; refused, the difference stays pending. */
-    fun deliver(now: String) { sync.typed(now) { erase, add -> session.edit(w, erase, add) } }
+    fun deliver(now: String) { sync.typed(now) { erase, add -> accept() && session.edit(w, erase, add) { draft.lose("") } } }
     val bytes = text.toByteArray().size
     val tooLong = bytes > Pad.MAX_TEXT_BYTES
     fun send() {
@@ -541,20 +546,44 @@ internal fun Composer(
         // Enter only once the computer has the text; refused, the field keeps it.
         if (mirror) {
             deliver(text)
-            if (sync.pending) return
+            if (sync.pending || !accept()) return
         } else if (text.isEmpty() || !session.text(w, text)) return
-        session.key(w, "enter")
+        if (!session.key(w, "enter") { draft.lose(text) }) return
         if (mirror) sync.sent()
         // The prompt shows in the conversation now; the computer's copy replaces it when its transcript has it.
         session.echo(w, text)
         show("")
     }
+    // The link dropped before the computer read it: the message is back in the field, to be sent again.
+    val lost by draft.lost.collectAsState()
+    LaunchedEffect(draft, lost) {
+        if (lost.isEmpty()) return@LaunchedEffect
+        draft.recover()
+        if (mirror) deliver(field.text)
+    }
     // An edit refused while the computer was away goes as soon as it is back.
     LaunchedEffect(draft, enabled, mirror) { if (enabled && mirror && sync.pending) deliver(field.text) }
+    // The computer writes each edit in about a quarter of a second and drops what does not fit in its queue of 16, Enter
+    // included: one edit for each key would overflow it, so the keys of a while go together.
+    var resting by remember(draft) { mutableStateOf(false) }
+    LaunchedEffect(draft, resting) {
+        if (!resting) return@LaunchedEffect
+        do {
+            delay(EDIT_EVERY_MS)
+            val more = sync.pending
+            if (more) deliver(field.text)
+        } while (more && !sync.pending)
+        resting = false
+    }
+    // Leaving for another session: what is still waiting goes to the window it was written for.
+    androidx.compose.runtime.DisposableEffect(draft, mirror) { onDispose { if (mirror && sync.pending) deliver(draft.field.text) } }
     fun change(now: TextFieldValue) {
         if (now.text.contains('\n')) { change(TextFieldValue(now.text.replace("\n", ""))); send(); return }
         field = now
-        if (mirror) deliver(now.text)
+        if (!mirror) return
+        if (resting) { sync.typed(now.text) { _, _ -> false }; return }
+        deliver(now.text)
+        resting = true
     }
     if (handsFree && voice != null) return VoiceDraft(voice.note, voiceState, seconds)
     ComposerCard(
@@ -705,6 +734,9 @@ private fun MicButton(voice: VoicePort?, w: String, enabled: Boolean, held: Bool
 }
 
 private const val ASKING_LINES = 5
+private const val EDIT_EVERY_MS = 500L
+/** How many times the computer's prompt is looked at, 1.6 s apart: past the longest time [InputSync] holds it back. */
+private const val LOOKS = 5
 private val HOLD_REACH = 72.dp
 private const val HOLD_TAP_MS = 300L
 

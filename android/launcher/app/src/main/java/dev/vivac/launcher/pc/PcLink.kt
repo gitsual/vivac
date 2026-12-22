@@ -96,7 +96,15 @@ class PcLink(
     /** Everything written to the computer goes through here and is written by the writer alone, so nothing interleaves. */
     private val outbox = Channel<Out>(Channel.UNLIMITED)
 
-    private class Out(val line: String, val bytes: ByteArray? = null)
+    private class Out(val line: String, val bytes: ByteArray? = null, val lost: (() -> Unit)? = null)
+
+    /**
+     * What each pong still to come says: the computer answers a ping only after reading everything before it, so a line
+     * followed by a ping is known to be read when that pong arrives. Pings that vouch for nothing hold null.
+     */
+    private val vouched = java.util.concurrent.ConcurrentLinkedQueue<Vouch>()
+
+    private class Vouch(val lost: (() -> Unit)?)
 
     /** Ends whatever wait the loop is in: the network changed, or the policy did. */
     private val wake = Channel<Unit>(Channel.CONFLATED)
@@ -119,6 +127,12 @@ class PcLink(
 
     /** Sends [line] to the computer; dropped while it is not there, never kept for later. False when dropped. */
     fun send(line: String): Boolean = post(Out(line))
+
+    /**
+     * [send] for a line that must not vanish: [lost] runs, on any thread, if the link drops before the computer is
+     * known to have read it. Not run when this returns false.
+     */
+    fun send(line: String, lost: () -> Unit): Boolean = post(Out(line, lost = lost))
 
     /** Turns the computer's screen sharing on or off. */
     fun screen(on: Boolean) { send(Pad.screen(on)) }
@@ -228,7 +242,7 @@ class PcLink(
                     val found = open(pairing, targets)
                     if (found == null) { live.value = if (denied) PcState.Denied else PcState.Offline; pause(); continue }
                     val (conn, online) = found
-                    while (outbox.tryReceive().isSuccess) Unit // nothing from an earlier visit
+                    loseUnread() // nothing from an earlier visit
                     backoff.reset()
                     connections.value += 1
                     live.value = online
@@ -262,7 +276,13 @@ class PcLink(
         pendingUpdate.getAndSet(null)?.complete(Fetch.Failed)
         pendingVersion.getAndSet(null)?.complete(Fetch.Failed)
         for (addr in pendingImages.keys.toList()) pendingImages.remove(addr)?.complete(null)
-        while (outbox.tryReceive().isSuccess) Unit
+        loseUnread()
+    }
+
+    /** Empties what was not written, or not known to be read, telling whoever asked to know, oldest first. */
+    private fun loseUnread() {
+        while (true) (vouched.poll() ?: break).lost?.invoke()
+        while (true) (outbox.tryReceive().getOrNull() ?: break).lost?.invoke()
     }
 
     /** A line to [target], or null when nobody is there; a refusal by Android itself is remembered in [denied]. */
@@ -311,9 +331,12 @@ class PcLink(
                     // select, not a timeout around receive: that can lose an order that arrives just as the timeout fires.
                     val out = select<Out?> { outbox.onReceive { it }; onTimeout(keepAliveMs) { null } }
                     if (dropLine) throw IOException("an answer was given up on")
+                    // Noted before writing: a line that breaks halfway is lost too.
+                    if (out == null || out.lost != null) vouched += Vouch(out?.lost)
                     if (out == null) { conn.writeLine(Pad.PING); continue }
                     conn.writeLine(out.line)
                     out.bytes?.let(conn::writeBytes)
+                    if (out.lost != null) conn.writeLine(Pad.PING)
                 }
             }
         }
@@ -332,7 +355,8 @@ class PcLink(
             }
             lastIn = now
             when (val m = Pad.inbound(line)) {
-                Inbound.Pong, Inbound.Unknown -> Unit
+                Inbound.Pong -> vouched.poll()
+                Inbound.Unknown -> Unit
                 Inbound.Bad -> throw IOException("a line that makes no sense: $line")
                 is Inbound.Version -> pendingVersion.getAndSet(null)?.complete(m.fetch)
                 is Inbound.Update -> when (val offer = m.offer) {
