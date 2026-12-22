@@ -104,10 +104,12 @@ class NativeSession(
     /** Asks for the folder list, if the computer says it keeps one. */
     @Synchronized fun requestDirs() { if (can { it.dirs }) send(Pad.dirsRequest()) }
 
-    /** One key to one window; with [askId] it answers that very prompt. Nothing unless the computer takes targeted keys. */
-    @Synchronized fun key(w: String, combo: String, askId: String? = null) {
-        if (can { it.send }) Pad.key(w, combo, askId)?.let(send)
-    }
+    /**
+     * One key to one window; with [askId] it answers that very prompt. Nothing unless the computer takes targeted keys.
+     * False when it was not taken.
+     */
+    @Synchronized fun key(w: String, combo: String, askId: String? = null): Boolean =
+        can { it.send } && Pad.key(w, combo, askId)?.let(send) == true
 
     /** Asks the computer to put that window's Claude in [mode], if it reads modes. */
     @Synchronized fun mode(w: String, mode: String) {

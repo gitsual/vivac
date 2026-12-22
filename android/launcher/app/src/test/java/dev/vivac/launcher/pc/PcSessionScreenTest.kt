@@ -183,7 +183,38 @@ class PcSessionScreenTest {
         setUp(entry(w, "turn", "api"), caps = edit, term = """{"w":"$w","l":["make"],"in":"hola"}""")
         compose.onNodeWithTag("composer").assertTextContains("hola")
         compose.onNodeWithTag("composer").performTextInput(" x")
-        assertEquals(listOf("s e $w 0  x"), sent)
+        assertEquals("the computer's text is made real first: it may be Claude's grey suggestion", listOf("s k $w right", "s e $w 0  x"), sent)
+    }
+
+    @Test
+    fun `text the computer put in the field is accepted there before Enter, or Claude would submit nothing`() {
+        setUp(entry(w, "turn", "api"), caps = edit, term = """{"w":"$w","l":["make"],"in":"run the tests"}""")
+        send()
+        assertEquals(listOf("s k $w right", "s k $w enter"), sent)
+        assertEquals("", fieldText())
+    }
+
+    @Test
+    fun `a refused key leaves the computer's text in the field`() {
+        setUp(entry(w, "turn", "api"), caps = edit, term = """{"w":"$w","l":["make"],"in":"run the tests"}""")
+        refusing = true
+        send()
+        assertEquals("run the tests", fieldText())
+        refusing = false
+        send()
+        assertEquals(listOf("s k $w right", "s k $w enter"), sent)
+    }
+
+    @Test
+    fun `a refused Enter leaves the message in the field`() {
+        setUp(entry(w, "turn", "api"), caps = edit, term = """{"w":"$w","l":["make"],"in":""}""")
+        compose.onNodeWithTag("composer").performTextInput("ls")
+        refusing = true
+        send()
+        assertEquals("ls", fieldText())
+        refusing = false
+        send()
+        assertEquals(listOf("s e $w 0 ls", "s k $w enter"), sent)
     }
 
     @Test

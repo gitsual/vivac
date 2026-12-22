@@ -15,6 +15,16 @@ class InputSync(private val clock: () -> Long = System::currentTimeMillis, priva
     private var base = ""
     private var typedAt: Long? = null
 
+    /**
+     * The text came from the computer's screen, where Claude's grey suggestion reads the same as typed text. It is not in
+     * the prompt until accepted: Enter alone submits nothing, and typing over it drops it.
+     */
+    var borrowed = false
+        private set
+
+    /** The computer was told to accept the text it showed: it is in the prompt now. */
+    fun accepted() { borrowed = false }
+
     /** The field holds text the computer has not taken yet. */
     val pending: Boolean get() = text != base
 
@@ -41,6 +51,7 @@ class InputSync(private val clock: () -> Long = System::currentTimeMillis, priva
         if (at != null && clock() - at < holdMs) return null
         base = remote
         text = remote
+        borrowed = remote.isNotEmpty()
         return remote
     }
 
@@ -49,6 +60,7 @@ class InputSync(private val clock: () -> Long = System::currentTimeMillis, priva
         text = ""
         base = ""
         typedAt = null
+        borrowed = false
     }
 
     /** The length of the common start of [a] and [b], never splitting a surrogate pair. */

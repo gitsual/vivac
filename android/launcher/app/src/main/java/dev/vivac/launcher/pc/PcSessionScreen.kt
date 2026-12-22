@@ -531,8 +531,10 @@ internal fun Composer(
         if (!mirror) return@LaunchedEffect
         sync.heard(remote)?.let(::show) ?: run { delay(1_600); sync.heard(remote)?.let(::show) }
     }
+    /** Right arrow puts Claude's suggestion in its prompt, and does nothing to text that was already typed there. */
+    fun accept(): Boolean = !sync.borrowed || session.key(w, "right").also { if (it) sync.accepted() }
     /** Makes the computer's prompt read [now]; refused, the difference stays pending. */
-    fun deliver(now: String) { sync.typed(now) { erase, add -> session.edit(w, erase, add) } }
+    fun deliver(now: String) { sync.typed(now) { erase, add -> accept() && session.edit(w, erase, add) } }
     val bytes = text.toByteArray().size
     val tooLong = bytes > Pad.MAX_TEXT_BYTES
     fun send() {
@@ -542,9 +544,9 @@ internal fun Composer(
         // Enter only once the computer has the text; refused, the field keeps it.
         if (mirror) {
             deliver(text)
-            if (sync.pending) return
+            if (sync.pending || !accept()) return
         } else if (text.isEmpty() || !session.text(w, text)) return
-        session.key(w, "enter")
+        if (!session.key(w, "enter")) return
         if (mirror) sync.sent()
         // The prompt shows in the conversation now; the computer's copy replaces it when its transcript has it.
         session.echo(w, text)
