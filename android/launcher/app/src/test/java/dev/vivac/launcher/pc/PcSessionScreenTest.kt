@@ -4,6 +4,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertHeightIsAtLeast
 import androidx.compose.ui.test.assertIsDisplayed
@@ -123,13 +124,42 @@ class PcSessionScreenTest {
     }
 
     @Test
-    fun `the top row is the desktops with sessions, the open one selected, a dot where one needs you, a tap opens its session`() {
+    fun `the top row is the desktops with sessions, the open one selected, one that needs you lit, a tap opens its session`() {
         setUp(entry(w, "turn", "api"), entry("0xabc:8", "working", "web"), entry("0xabc:9", "needs", "db", ws = 14))
         compose.onNodeWithContentDescription("Escritorio 12: api, web").assertHeightIsAtLeast(44.dp).assertIsSelected()
         compose.onNodeWithContentDescription("Escritorio 14: db, necesita atención").assertHeightIsAtLeast(44.dp)
-        compose.onAllNodesWithTag("needs-dot", useUnmergedTree = true).assertCountEquals(1)
+        compose.onAllNodesWithTag("needs-mark", useUnmergedTree = true).assertCountEquals(1)
+        compose.onAllNodesWithTag("needs-dot", useUnmergedTree = true).assertCountEquals(0)
         compose.onNodeWithContentDescription("Escritorio 14: db, necesita atención").performClick()
         assertEquals(listOf("0xabc:9"), picked)
+    }
+
+    private fun styleOf(description: String) = compose.onNodeWithContentDescription(description).fetchSemanticsNode().config.getOrNull(DeskStyleKey)
+
+    @Test
+    fun `an unselected chip that needs you is coral with the hand, and the open plain one stays papel`() {
+        setUp(entry(w, "turn", "api"), entry("0xabc:9", "needs", "db", ws = 14), entry("0xabc:10", "turn", "far", ws = 15))
+        assertEquals(deskStyle(Attention.ASK, selected = false), styleOf("Escritorio 14: db, necesita atención"))
+        assertEquals(deskStyle(Attention.NONE, selected = true), styleOf("Escritorio 12: api"))
+        assertEquals(deskStyle(Attention.NONE, selected = false), styleOf("Escritorio 15: far"))
+    }
+
+    @Test
+    fun `the selected chip that needs you keeps its fill with the coral border and the dot`() {
+        setUp(entry(w, "needs", "api"))
+        compose.onNodeWithContentDescription("Escritorio 12: api, necesita atención").assertIsSelected()
+        assertEquals(deskStyle(Attention.ASK, selected = true), styleOf("Escritorio 12: api, necesita atención"))
+        compose.onAllNodesWithTag("needs-dot", useUnmergedTree = true).assertCountEquals(1)
+        compose.onAllNodesWithTag("needs-mark", useUnmergedTree = true).assertCountEquals(0)
+    }
+
+    @Test
+    fun `offline no chip is lit`() {
+        online = false
+        setUp(entry(w, "turn", "api"), entry("0xabc:9", "needs", "db", ws = 14))
+        assertEquals(deskStyle(Attention.NONE, selected = false), styleOf("Escritorio 14: db"))
+        compose.onAllNodesWithTag("needs-mark", useUnmergedTree = true).assertCountEquals(0)
+        compose.onAllNodesWithTag("needs-dot", useUnmergedTree = true).assertCountEquals(0)
     }
 
     @Test

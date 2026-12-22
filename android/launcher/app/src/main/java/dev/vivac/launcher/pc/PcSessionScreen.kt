@@ -113,7 +113,9 @@ fun PcSessionScreen(
                 contentAlignment = Alignment.Center,
             ) { LineIcon(Glyph.BACK, Ink.text, 24.dp) }
             Row(Modifier.weight(1f).horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                desks.forEach { (ws, list) -> Desk(ws, list, ws == current?.ws) { onSelect(list.first()) } }
+                desks.forEach { (ws, list) ->
+                    Desk(ws, list, ws == current?.ws, if (online) SessionModel.attention(list) else Attention.NONE) { onSelect(list.first()) }
+                }
             }
         }
         if (here.size > 1 && !long) {
@@ -157,26 +159,29 @@ fun PcSessionScreen(
     }
 }
 
-/** One desktop with sessions: its number, the open one inverted, a dot when one of its sessions needs you; a tap opens its first. */
+/** One desktop with sessions: its number, the open one inverted, lit when one of its sessions needs you; a tap opens its first. */
 @Composable
-private fun Desk(ws: Int, sessions: List<PcSession>, open: Boolean, onClick: () -> Unit) {
-    val needs = sessions.any { it.state == "needs" }
+private fun Desk(ws: Int, sessions: List<PcSession>, open: Boolean, kind: Attention, onClick: () -> Unit) {
+    val style = deskStyle(kind, open)
+    val soft = if (style.fill == Brand.noche800) Brand.papel300 else style.content
     Box(
         Modifier
             .heightIn(min = 44.dp)
-            .clip(RoundedCornerShape(14.dp))
-            .background(if (open) Brand.papel100 else Brand.noche800)
+            .deskFrame(style, RoundedCornerShape(14.dp))
             .selectable(selected = open, role = Role.Tab, onClick = onClick)
-            .semantics { contentDescription = "Escritorio $ws: " + sessions.joinToString(", ") { it.title } + if (needs) ", necesita atención" else "" }
+            .semantics {
+                contentDescription = "Escritorio $ws: " + sessions.joinToString(", ") { it.title } + deskSuffix(kind)
+                this[DeskStyleKey] = style
+            }
             .padding(horizontal = 14.dp),
         contentAlignment = Alignment.Center,
     ) {
         Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
-            LineIcon(agentGlyph(sessions.first().agent), if (open) Brand.noche900 else Brand.papel300, 16.dp)
-            Text("$ws", style = Type.body.copy(color = if (open) Brand.noche900 else Brand.papel100))
-            if (sessions.size > 1) Text("×${sessions.size}", style = Type.cota.copy(color = if (open) Brand.noche900 else Brand.papel300))
+            LineIcon(agentGlyph(sessions.first().agent), soft, 16.dp)
+            Text("$ws", style = Type.body.copy(color = style.content))
+            if (sessions.size > 1) Text("×${sessions.size}", style = Type.cota.copy(color = soft))
         }
-        if (needs) Box(Modifier.align(Alignment.TopEnd).offset(10.dp, 4.dp).size(8.dp).testTag("needs-dot").clip(CircleShape).background(Brand.frontal400))
+        DeskMarkIcon(style, Modifier.align(Alignment.TopEnd).offset(11.dp, 3.dp))
     }
 }
 
