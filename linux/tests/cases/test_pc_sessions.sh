@@ -243,6 +243,13 @@ if len(sent) > 5: fail("s m pressed more than one round: %d" % len(sent))
 # 4d. the model: read off the status row; s model only names a model this phone was offered; s models opens /model
 t = jn(a.kind("term")[-1]) if '"0xa1:1"' in a.kind("term")[-1] else jn(a.wait(lambda l: l.startswith("n term ") and '"0xa1:1"' in l))
 if (t.get("model"), t.get("ctx")) != ("Opus 5.5", 80): fail("model and context: %r" % {k: t.get(k) for k in ("model", "ctx")})
+# while Claude works there is no idle box, yet the status row still says the model and the context
+busy = "\n".join(l for l in fixture("claude-working").splitlines() if not l.startswith("\u276f") and not l.startswith("\u2500"))
+screen(7001, 1, busy)
+t = jn(a.wait(lambda l: l.startswith("n term ") and '"0xa1:1"' in l and '"in"' not in l))
+if (t.get("model"), t.get("ctx")) != ("Opus 5.5", 80): fail("model and context while working: %r" % {k: t.get(k) for k in ("model", "ctx")})
+screen(7001, 1, fixture("claude-idle"))
+a.wait(lambda l: l.startswith("n term ") and '"0xa1:1"' in l and '"in"' in l)
 k0, t0 = len(kcalls("send-key")), len(kcalls("send-text"))
 a.send("s model 0xa1:1 Opus 5.5"); a.pump(0.8)
 if len(kcalls("send-key")) != k0 or len(kcalls("send-text")) != t0: fail("s model for a model never offered did something")

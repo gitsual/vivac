@@ -1373,7 +1373,9 @@ class HyprFeed:
                     seen[w] = {"w": w, "l": body}
                     if typed is not None:
                         seen[w].update({"in": typed, "foot": foot})
-                        model, ctx = AGENTS.foot_model(foot)
+                    if target.agent == "claude":
+                        # Without the idle box (Claude at work) the status row is still among the last rows.
+                        model, ctx = AGENTS.foot_model(foot if typed is not None else [l.strip() for l in lines[-4:]])
                         if model:
                             seen[w]["model"] = model
                         if ctx is not None:
