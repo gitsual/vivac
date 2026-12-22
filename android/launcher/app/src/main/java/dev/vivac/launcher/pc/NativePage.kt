@@ -34,7 +34,6 @@ import dev.vivac.launcher.ui.HeaderAction
 import dev.vivac.launcher.ui.LinkBar
 import dev.vivac.launcher.ui.LinkSwitch
 import dev.vivac.launcher.ui.PageHeader
-import dev.vivac.launcher.ui.PageRail
 import dev.vivac.launcher.ui.PendingButton
 import dev.vivac.launcher.ui.SessionRow
 
