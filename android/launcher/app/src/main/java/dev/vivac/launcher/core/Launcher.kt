@@ -12,6 +12,7 @@ import dev.vivac.launcher.campamento.HomeChange
 import dev.vivac.launcher.campamento.Placed
 import dev.vivac.launcher.campamento.Shelved
 import dev.vivac.launcher.campamento.WidgetBoard
+import dev.vivac.launcher.pc.SpeechModel
 import dev.vivac.launcher.petate.AppMenu
 import dev.vivac.launcher.petate.AppShortcut
 import dev.vivac.launcher.petate.FoundShortcut
@@ -209,6 +210,14 @@ class Launcher(
     fun setTsOnCell(on: Boolean) {
         tsCell = on
         store.put(mapOf(KEY_TS_CELL to if (on) "1" else "0"))
+    }
+
+    /** The model this phone transcribes with. It stays out of copies: it says what was downloaded here. */
+    var speechModel by mutableStateOf(SpeechModel.of(store.get(KEY_SPEECH_MODEL))); private set
+
+    fun chooseSpeechModel(model: SpeechModel) {
+        speechModel = model
+        store.put(mapOf(KEY_SPEECH_MODEL to model.name))
     }
 
     /** Switches the whole computer link; off, the touchpad goes and the camp shows (the workspaces page stays, disabled, to switch it on). */
@@ -1579,6 +1588,7 @@ class Launcher(
         const val KEY_OWN_SHADE = "ownShade"
         const val KEY_PC_LINK = "pcLink"
         const val KEY_TS_CELL = "tsOnCell"
+        const val KEY_SPEECH_MODEL = "speechModel"
         const val KEY_UPDATE_TRIED = "updateTried"
         const val KEY_WALLPAPER = "wallpaper"
         const val KEY_VEIL = "veil"

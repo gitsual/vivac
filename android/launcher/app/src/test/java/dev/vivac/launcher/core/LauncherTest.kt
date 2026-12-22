@@ -14,6 +14,7 @@ import dev.vivac.launcher.campamento.Gap
 import dev.vivac.launcher.campamento.VivacWidget
 import dev.vivac.launcher.avisos.Quick
 import dev.vivac.launcher.avisos.QuickTiles
+import dev.vivac.launcher.pc.SpeechModel
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -1579,6 +1580,18 @@ class LauncherTest {
         assertTrue(launcher().tsOnCell)
         l.setTsOnCell(false)
         assertFalse(launcher().tsOnCell)
+    }
+
+    @Test
+    fun `the speech model starts as small, is kept across restarts and stays out of copies`() {
+        val l = launcher()
+        assertEquals(SpeechModel.SMALL, l.speechModel)
+
+        l.chooseSpeechModel(SpeechModel.BASE)
+
+        assertEquals(SpeechModel.BASE, l.speechModel)
+        assertEquals(SpeechModel.BASE, launcher().speechModel)
+        assertFalse(Backup.export(store).contains(Launcher.KEY_SPEECH_MODEL))
     }
 
     @Test

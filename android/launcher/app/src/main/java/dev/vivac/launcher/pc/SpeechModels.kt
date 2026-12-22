@@ -23,6 +23,12 @@ import kotlinx.coroutines.launch
 enum class SpeechModel(val file: String, val bytes: Long, val sha256: String) {
     SMALL("ggml-small-q5_1.bin", 190_085_487L, "ae85e4a935d7a567bd102fe55afc16bb595bdb618e11b2fc7591bc08120411bb"),
     BASE("ggml-base-q5_1.bin", 59_707_625L, "422f1ae452ade6f30a004d7e5c6a43195e4433bc370bf23fac9cc591f01a8898"),
+    ;
+
+    companion object {
+        /** The model stored as [name]; the default, small, when there is none or it is not one of ours. */
+        fun of(name: String?) = entries.firstOrNull { it.name == name } ?: SMALL
+    }
 }
 
 /** Where a model stands on this phone. */
