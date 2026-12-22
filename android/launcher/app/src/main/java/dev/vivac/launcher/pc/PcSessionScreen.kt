@@ -579,7 +579,7 @@ private fun VoiceStrip(seconds: Int, status: String, modifier: Modifier = Modifi
     ) {
         Box(Modifier.size(10.dp).clip(CircleShape).background(if (live) Ink.primary else Ink.textMuted))
         Text(Voice.clock(seconds), Modifier.testTag("voice-time"), style = Type.body.copy(fontFamily = dev.vivac.launcher.theme.Faces.mono))
-        Text(status, Modifier.weight(1f), style = Type.body.copy(color = Ink.textMuted), maxLines = 1, overflow = TextOverflow.Ellipsis)
+        Text(status, Modifier.weight(1f), style = Type.small, maxLines = 1, overflow = TextOverflow.Ellipsis)
         trailing()
     }
 }

@@ -373,6 +373,29 @@ class PcSessionScreenTest {
     }
 
     @Test
+    fun `on a phone as wide as the Pixel the hands-free bar says what it is doing without cutting the word`() {
+        val note = VoiceNote(voiceRec, clock = { voiceNow }, send = {}, player = voicePlayer)
+        session.setOnline(true); session.setVisible(true)
+        session.hear("""caps {"v":1,"sess":1,"send":1}""")
+        session.hear("sess {\"s\":[${entry(w, "turn", "api")}]}")
+        model = session.model.value
+        compose.setContent {
+            androidx.compose.foundation.layout.Box(androidx.compose.ui.Modifier.size(411.dp, 800.dp)) {
+                PcSessionScreen(model, w, session, online, onSelect = {}, onBack = {}, voice = VoicePort(note, FakeMic(), {}))
+            }
+        }
+        compose.onNodeWithContentDescription("Dictar").performClick()
+        val whole = { text: String ->
+            val layouts = mutableListOf<androidx.compose.ui.text.TextLayoutResult>()
+            compose.onNodeWithText(text).fetchSemanticsNode().config[androidx.compose.ui.semantics.SemanticsActions.GetTextLayoutResult].action!!(layouts)
+            assertTrue("\"$text\" is cut short", !layouts.single().hasVisualOverflow)
+        }
+        whole("Grabando")
+        compose.onNodeWithContentDescription("Pausar dictado").performClick()
+        whole("En pausa")
+    }
+
+    @Test
     fun `at its cap a note from the composer is sent by itself`() {
         withVoice()
         compose.onNodeWithContentDescription("Dictar").performClick()
