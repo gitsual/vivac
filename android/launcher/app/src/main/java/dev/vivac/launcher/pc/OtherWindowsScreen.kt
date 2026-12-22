@@ -56,7 +56,7 @@ private fun NativeWindow.name() = title.ifEmpty { cls }
 
 /**
  * The computer's windows by desktop, behind the «Otras ventanas» button of page -3: ten pills for the ten desktops of the
- * set in view (the one open is the inverted block) and under them its windows as cards. A card shows the window's title and
+ * set in view (the one open is the inverted block, one that needs you is lit) and under them its windows as cards. A card shows the window's title and
  * class, never terminal text (the one terminal of the phone is the session screen's). A tap on a card focuses the window on
  * the computer, the cross closes it, the dots handle is carried to a pill to move it there. "Ver 1–10" swaps the two sets,
  * also while a window is held over it. Looking at a pill sends nothing.
@@ -76,6 +76,7 @@ fun OtherWindowsScreen(
     var picked by remember(base) { mutableStateOf<Int?>(null) }
     val viewing = picked ?: model.shown.takeIf { it in base until base + 10 } ?: base
     val occupied = model.occupied()
+    val sessions = if (online) model.shownSessions().groupBy { it.ws } else emptyMap()
 
     var origin by remember { mutableStateOf(Offset.Zero) }
     val pills = remember { mutableMapOf<Int, Rect>() }
@@ -129,19 +130,23 @@ fun OtherWindowsScreen(
                         val target = carry != null && hover == id
                         val active = id == viewing && !target
                         val has = id in occupied
+                        val kind = SessionModel.attention(sessions[id].orEmpty())
+                        val drawn = deskStyle(kind, id == viewing, target)
+                        // A plain pill keeps its thin outline, the only one of the three places that has one.
+                        val style = if (kind == Attention.NONE && !active && !target) drawn.copy(border = Ink.borderControl, borderWidth = 1.dp) else drawn
                         Box(
                             Modifier
                                 .weight(1f)
                                 .height(48.dp)
                                 .onGloballyPositioned { pills[id] = it.boundsInRoot() }
-                                .clip(Round)
-                                .background(if (active) Ink.primary else if (target) Ink.raised else Ink.field)
-                                .border(if (target) 2.dp else 1.dp, if (active || target) Ink.primary else Ink.borderControl, Round)
+                                .deskFrame(style, Round)
                                 .clickable(enabled = online, role = Role.Tab) { picked = id }
-                                .semantics { contentDescription = "Escritorio $id"; selected = active },
+                                .semantics { contentDescription = "Escritorio $id" + deskSuffix(kind); selected = active; this[DeskStyleKey] = style },
                             contentAlignment = Alignment.Center,
                         ) {
-                            Text("$id" + if (has) " •" else "", style = Type.label.copy(color = if (active) Ink.onPrimary else if (has) Ink.text else Ink.textMuted), maxLines = 1)
+                            val muted = !has && style.fill == Ink.field
+                            Text("$id" + if (has) " •" else "", style = Type.label.copy(color = if (muted) Ink.textMuted else style.content), maxLines = 1)
+                            DeskMarkIcon(style, Modifier.align(Alignment.TopEnd).padding(4.dp))
                         }
                     }
                 }
