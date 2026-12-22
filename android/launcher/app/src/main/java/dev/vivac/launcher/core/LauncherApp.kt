@@ -100,7 +100,7 @@ fun LauncherApp(
     val appContext = androidx.compose.ui.platform.LocalContext.current
     val lastSeenStore = remember(appContext) { dev.vivac.launcher.pc.LastSeenStore(appContext.getSharedPreferences("vivac.pc", android.content.Context.MODE_PRIVATE)) }
     var lastSeen by remember(lastSeenStore) { androidx.compose.runtime.mutableStateOf(lastSeenStore.read()) }
-    val nativeSession = remember(pc) { pc?.let { link -> dev.vivac.launcher.pc.NativeSession(sendVoice = link::voiceTo, send = link::send) } }
+    val nativeSession = remember(pc) { pc?.let { link -> dev.vivac.launcher.pc.NativeSession(sendVoice = link::voiceTo, sure = { line, lost -> link.send(line, lost) }, send = { link.send(it) }) } }
     if (pc != null && nativeSession != null) {
         androidx.compose.runtime.LaunchedEffect(nativeSession) { pc.nativeLines.collect { nativeSession.hear(it) } }
         // Follows each connection, not only online/offline: a fast reconnect must subscribe again.

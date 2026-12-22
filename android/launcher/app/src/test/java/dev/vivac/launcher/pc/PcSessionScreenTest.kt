@@ -62,7 +62,15 @@ class PcSessionScreenTest {
 
     /** The link drops the line: nothing is accepted. */
     private var refusing = false
-    private val session = NativeSession(sendVoice = { win, wav -> voices += win to wav.size }, send = { !refusing && sent.add(it) })
+    /** What to run when the link drops with these lines unconfirmed. */
+    private val unconfirmed = mutableListOf<() -> Unit>()
+    private val session = NativeSession(
+        sendVoice = { win, wav -> voices += win to wav.size },
+        sure = { line, lost -> (!refusing && sent.add(line)).also { if (it) unconfirmed += lost } },
+        send = { !refusing && sent.add(it) },
+    )
+
+    private fun dropLink() { unconfirmed.toList().also { unconfirmed.clear() }.forEach { it() }; compose.waitForIdle() }
 
     private fun entry(key: String, state: String, title: String, ask: String = "", ws: Int = 12) =
         """{"w":"$key","a":"0xabc","ws":$ws,"agent":"claude","state":"$state","title":"$title","last":"","dir":"~/proj"$ask}"""
@@ -961,5 +969,42 @@ class PcSessionScreenTest {
         assertEquals("one", fieldText())
         send()
         assertEquals(listOf("s e $other 0 t", "s e $other 0 wo", "s k $other enter", "s k $w enter"), sent.drop(2))
+    }
+
+    @Test
+    fun `a message lost with the link comes back to its own field and goes whole the next time`() {
+        var open by mutableStateOf(w)
+        setUpTwo { open }
+        compose.onNodeWithTag("composer").performTextInput("ls")
+        send()
+        open = other
+        compose.waitForIdle()
+        dropLink()
+        assertEquals("not in the other session", "", fieldText())
+        sent.clear()
+        open = w
+        compose.waitForIdle()
+        assertEquals("ls", fieldText())
+        send()
+        assertEquals(listOf("s e $w 2 ls", "s k $w enter"), sent)
+    }
+
+    @Test
+    fun `without caps edit a lost message comes back to the field`() {
+        setUp(entry(w, "turn", "api"))
+        compose.onNodeWithTag("composer").performTextInput("ls")
+        send()
+        dropLink()
+        assertEquals("ls", fieldText())
+    }
+
+    @Test
+    fun `a suggestion lost before it was accepted is typed whole`() {
+        setUp(entry(w, "turn", "api"), caps = edit, term = """{"w":"$w","l":["make"],"in":"run it"}""")
+        send()
+        dropLink()
+        assertEquals("run it", fieldText())
+        send()
+        assertEquals(listOf("s k $w right", "s k $w enter", "s e $w 6 run it", "s k $w enter"), sent)
     }
 }

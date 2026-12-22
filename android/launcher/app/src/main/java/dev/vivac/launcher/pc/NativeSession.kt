@@ -13,6 +13,8 @@ import kotlinx.coroutines.flow.asStateFlow
 class NativeSession(
     /** Sends a voice note for one window: its line and its bytes together (the link's `voiceTo`). */
     private val sendVoice: (String, ByteArray) -> Unit = { _, _ -> },
+    /** Like [send], for the lines that carry a message: the second argument runs if the link drops with the line unread. */
+    private val sure: ((String, () -> Unit) -> Boolean)? = null,
     /** Writes one line to the computer; false when it was not taken. */
     private val send: (String) -> Boolean,
 ) {
@@ -106,10 +108,12 @@ class NativeSession(
 
     /**
      * One key to one window; with [askId] it answers that very prompt. Nothing unless the computer takes targeted keys.
-     * False when it was not taken.
+     * False when it was not taken; [lost] as in [sure].
      */
-    @Synchronized fun key(w: String, combo: String, askId: String? = null): Boolean =
-        can { it.send } && Pad.key(w, combo, askId)?.let(send) == true
+    @Synchronized fun key(w: String, combo: String, askId: String? = null, lost: (() -> Unit)? = null): Boolean =
+        can { it.send } && Pad.key(w, combo, askId)?.let { post(it, lost) } == true
+
+    private fun post(line: String, lost: (() -> Unit)?): Boolean = if (lost != null && sure != null) sure.invoke(line, lost) else send(line)
 
     /** Asks the computer to put that window's Claude in [mode], if it reads modes. */
     @Synchronized fun mode(w: String, mode: String) {
@@ -136,10 +140,10 @@ class NativeSession(
 
     /**
      * An edit of one window's prompt (erase, then type), so the message field and the prompt stay the same. False when
-     * it was not taken; an edit with nothing to write leaves nothing pending.
+     * it was not taken; an edit with nothing to write leaves nothing pending. [lost] as in [sure].
      */
-    @Synchronized fun edit(w: String, erase: Int, text: String): Boolean =
-        can { it.send && it.edit } && (Pad.edit(w, erase, text)?.let(send) ?: true)
+    @Synchronized fun edit(w: String, erase: Int, text: String, lost: (() -> Unit)? = null): Boolean =
+        can { it.send && it.edit } && (Pad.edit(w, erase, text)?.let { post(it, lost) } ?: true)
 
     /** A voice note for one window: only to a computer that said it takes them (an old one would read the bytes as lines). */
     @Synchronized fun voice(w: String, wav: ByteArray) {

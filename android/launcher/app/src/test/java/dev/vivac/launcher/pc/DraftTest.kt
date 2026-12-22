@@ -34,4 +34,23 @@ class DraftTest {
         activity.recreate()
         assertSame(before, ViewModelProvider(activity.get())[SpeechHost::class.java].drafts.of("0xabc:7"))
     }
+
+    @Test
+    fun `a lost message comes back before what was written since, and the prompt is written whole again`() {
+        val draft = Draft()
+        draft.sync.typed("first one")
+        draft.sync.sent()
+        // In a snapshot of their own: a global write with no main loop to hand it on would keep later compose tests from ever being idle.
+        fun write(change: () -> Unit) = androidx.compose.runtime.snapshots.Snapshot.withMutableSnapshot(change)
+        write { draft.field = androidx.compose.ui.text.input.TextFieldValue("next") }
+        draft.sync.typed("next")
+        draft.lose("")
+        draft.lose("first one")
+        write { draft.recover() }
+        assertEquals("first one next", draft.field.text)
+        assertEquals(emptyList<String>(), draft.lost.value)
+        assertEquals(true, draft.sync.pending)
+        assertEquals("whatever part of it arrived is erased first", 9 to "first one next", draft.sync.typed("first one next"))
+        assertEquals(false, draft.sync.pending)
+    }
 }

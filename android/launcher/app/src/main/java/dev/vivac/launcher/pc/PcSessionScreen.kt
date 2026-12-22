@@ -535,9 +535,9 @@ internal fun Composer(
         }
     }
     /** Right arrow puts Claude's suggestion in its prompt, and does nothing to text that was already typed there. */
-    fun accept(): Boolean = !sync.borrowed || session.key(w, "right").also { if (it) sync.accepted() }
+    fun accept(): Boolean = !sync.borrowed || session.key(w, "right") { draft.lose("") }.also { if (it) sync.accepted() }
     /** Makes the computer's prompt read [now]; refused, the difference stays pending. */
-    fun deliver(now: String) { sync.typed(now) { erase, add -> accept() && session.edit(w, erase, add) } }
+    fun deliver(now: String) { sync.typed(now) { erase, add -> accept() && session.edit(w, erase, add) { draft.lose("") } } }
     val bytes = text.toByteArray().size
     val tooLong = bytes > Pad.MAX_TEXT_BYTES
     fun send() {
@@ -549,11 +549,18 @@ internal fun Composer(
             deliver(text)
             if (sync.pending || !accept()) return
         } else if (text.isEmpty() || !session.text(w, text)) return
-        if (!session.key(w, "enter")) return
+        if (!session.key(w, "enter") { draft.lose(text) }) return
         if (mirror) sync.sent()
         // The prompt shows in the conversation now; the computer's copy replaces it when its transcript has it.
         session.echo(w, text)
         show("")
+    }
+    // The link dropped before the computer read it: the message is back in the field, to be sent again.
+    val lost by draft.lost.collectAsState()
+    LaunchedEffect(draft, lost) {
+        if (lost.isEmpty()) return@LaunchedEffect
+        draft.recover()
+        if (mirror) deliver(field.text)
     }
     // An edit refused while the computer was away goes as soon as it is back.
     LaunchedEffect(draft, enabled, mirror) { if (enabled && mirror && sync.pending) deliver(field.text) }

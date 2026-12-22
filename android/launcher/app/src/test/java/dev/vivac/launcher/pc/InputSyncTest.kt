@@ -93,4 +93,16 @@ class InputSyncTest {
         now = 7_000
         assertEquals("still there after a while: Enter did not take, so it shows", "x", sync.heard("x"))
     }
+
+    @Test
+    fun `after a lost edit the longest text the prompt may hold is erased and all of it typed again`() {
+        sync.typed("a long text")
+        sync.typed("a")
+        sync.lost()
+        assertTrue(sync.pending)
+        assertNull("the prompt's old view does not win", sync.heard(""))
+        assertEquals(11 to "a", sync.typed("a"))
+        assertFalse(sync.pending)
+        assertNull(sync.typed("a"))
+    }
 }
