@@ -526,10 +526,13 @@ internal fun Composer(
     val held = voiceState is VoiceState.Recording && !voiceState.locked
     val handsFree = voiceState != VoiceState.Idle && !held
     val seconds = voiceSeconds(voice?.note, voiceState)
-    // What the computer shows fills the field; while the person types it waits, then looks once more.
+    // What the computer shows fills the field; while the person types, or a message is on its way, it waits and looks again.
     LaunchedEffect(draft, mirror, remote) {
         if (!mirror) return@LaunchedEffect
-        sync.heard(remote)?.let(::show) ?: run { delay(1_600); sync.heard(remote)?.let(::show) }
+        repeat(LOOKS) {
+            sync.heard(remote)?.let { now -> show(now); return@LaunchedEffect }
+            delay(1_600)
+        }
     }
     /** Right arrow puts Claude's suggestion in its prompt, and does nothing to text that was already typed there. */
     fun accept(): Boolean = !sync.borrowed || session.key(w, "right").also { if (it) sync.accepted() }
@@ -708,6 +711,8 @@ private fun MicButton(voice: VoicePort?, w: String, enabled: Boolean, held: Bool
 }
 
 private const val ASKING_LINES = 5
+/** How many times the computer's prompt is looked at, 1.6 s apart: past the longest time [InputSync] holds it back. */
+private const val LOOKS = 5
 private val HOLD_REACH = 72.dp
 private const val HOLD_TAP_MS = 300L
 

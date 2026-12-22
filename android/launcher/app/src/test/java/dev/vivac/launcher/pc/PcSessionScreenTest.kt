@@ -880,4 +880,24 @@ class PcSessionScreenTest {
         assertEquals(emptyList<String>(), sent)
         assertEquals(almost + "b".repeat(100), fieldText())
     }
+
+    /** The computer's screen for window [key]: what its prompt holds. */
+    private fun prompt(typed: String, key: String = w) {
+        session.hear("""term {"w":"$key","l":["make"],"in":"$typed"}""")
+        model = session.model.value
+        compose.waitForIdle()
+    }
+
+    @Test
+    fun `a sent message does not write itself back while the computer catches up`() {
+        setUp(entry(w, "turn", "api"), caps = edit, term = """{"w":"$w","l":["make"],"in":""}""")
+        compose.onNodeWithTag("composer").performTextInput("ls")
+        send()
+        prompt("ls")
+        assertEquals("", fieldText())
+        prompt("")
+        compose.onNodeWithTag("composer").performTextInput("pwd")
+        send()
+        assertEquals(listOf("s e $w 0 ls", "s k $w enter", "s e $w 0 pwd", "s k $w enter"), sent)
+    }
 }

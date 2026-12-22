@@ -3,10 +3,10 @@ package dev.vivac.launcher.pc
 /**
  * The session screen's message field and the agent's prompt on the computer, kept the same both ways. What the person
  * types goes out as the difference from what the computer has (erase back to where they differ, then type the rest);
- * what the computer shows fills the field, but not while the person is typing ([holdMs] after the last key), when the
- * screen is only lagging behind. Lengths are in characters as the prompt counts them (code points).
+ * what the computer shows fills the field, but not while the person is typing ([holdMs] after the last key), nor
+ * just after a message was sent ([settleMs]), when the screen is only lagging behind. Lengths are in characters as the prompt counts them (code points).
  */
-class InputSync(private val clock: () -> Long = System::currentTimeMillis, private val holdMs: Long = 1500) {
+class InputSync(private val clock: () -> Long = System::currentTimeMillis, private val holdMs: Long = 1500, private val settleMs: Long = 5000) {
     /** What the field shows. */
     var text: String = ""
         private set
@@ -14,6 +14,7 @@ class InputSync(private val clock: () -> Long = System::currentTimeMillis, priva
     /** What the computer's prompt holds, as far as the phone knows. */
     private var base = ""
     private var typedAt: Long? = null
+    private var sentAt: Long? = null
 
     /**
      * The text came from the computer's screen, where Claude's grey suggestion reads the same as typed text. It is not in
@@ -47,6 +48,9 @@ class InputSync(private val clock: () -> Long = System::currentTimeMillis, priva
     fun heard(remote: String?): String? {
         // What the computer has not taken would be lost under its older view.
         if (remote == null || pending || remote == base || remote == base.trimEnd()) return null
+        // The message just sent is still being typed there, or not yet gone: showing it again would look unsent.
+        val gone = sentAt
+        if (gone != null && clock() - gone < settleMs) return null
         val at = typedAt
         if (at != null && clock() - at < holdMs) return null
         base = remote
@@ -60,6 +64,7 @@ class InputSync(private val clock: () -> Long = System::currentTimeMillis, priva
         text = ""
         base = ""
         typedAt = null
+        sentAt = clock()
         borrowed = false
     }
 

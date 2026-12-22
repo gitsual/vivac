@@ -81,4 +81,16 @@ class InputSyncTest {
         assertNull(sync.typed("ñ".repeat(2001)))
         assertEquals(0 to "ñ".repeat(2000), sync.typed("ñ".repeat(2000)))
     }
+
+    @Test
+    fun `the message just sent does not come back while the computer's screen catches up`() {
+        sync.typed("ls")
+        sync.sent()
+        now = 1_000
+        assertNull("typed there a moment late", sync.heard("ls"))
+        assertEquals("the next message starts from an empty prompt", 0 to "x", sync.typed("x"))
+        sync.sent()
+        now = 7_000
+        assertEquals("still there after a while: Enter did not take, so it shows", "x", sync.heard("x"))
+    }
 }
