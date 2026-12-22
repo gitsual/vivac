@@ -32,6 +32,7 @@ import shutil
 import socket
 import subprocess
 import sys
+import threading
 import time
 
 AGENTS = ("claude", "codex", "hermes")
@@ -834,6 +835,79 @@ def agent_pid(window):
         if isinstance(proc, dict) and _agent_cmd(proc.get("cmdline")) != "none" and isinstance(proc.get("pid"), int):
             return proc["pid"]
     return None
+
+
+# --- which sessions need attention, and what has already been seen -------------------------------------------
+STATE_VERSION = 1
+
+
+def _number(x):
+    return isinstance(x, (int, float)) and not isinstance(x, bool)
+
+
+def _valid_state(data):
+    return (isinstance(data, dict) and data.get("v") == STATE_VERSION and _number(data.get("since"))
+            and isinstance(data.get("boot"), str)
+            and isinstance(data.get("claude"), dict) and all(_number(t) for t in data["claude"].values())
+            and isinstance(data.get("codex"), dict)
+            and all(isinstance(e, list) and len(e) == 2 and e[0] in ("working", "done") and _number(e[1])
+                    for e in data["codex"].values()))
+
+
+class Attention:
+    """The seen-state behind the "att" field, kept in one small file that holds only ids and times:
+    {"v", "since": nothing older lights, "claude": {session id: time of the reply seen},
+     "boot": boot id, "codex": {"pid:start ticks": ["working"|"done", time]}}."""
+
+    def __init__(self, path, home=None, proc="/proc", clock=time.time):
+        self.path, self.proc, self.clock = path, proc, clock
+        self.home = home or os.path.expanduser("~")
+        self.lock = threading.Lock()
+        self.failed = False  # a write failure is logged once
+        self.data = self._load()
+        self.stored = json.dumps(self.data, sort_keys=True) if self.data else None
+        if self.data is None:  # first run, or a damaged file: everything finished until now counts as seen
+            self.data = {"v": STATE_VERSION, "since": clock(), "claude": {}, "boot": self._boot_id(), "codex": {}}
+            self._save()
+
+    def _boot_id(self):
+        try:
+            with open(os.path.join(self.proc, "sys", "kernel", "random", "boot_id"), encoding="ascii") as f:
+                return f.read().strip()
+        except (OSError, ValueError):
+            return ""
+
+    def _load(self):
+        try:
+            with open(self.path, encoding="utf-8") as f:
+                data = json.load(f)
+        except (OSError, ValueError):
+            return None
+        return data if _valid_state(data) else None
+
+    def _save(self):
+        """Writes the file only when its content changed: a temporary file beside it (0600), then a rename."""
+        body = json.dumps(self.data, sort_keys=True)
+        if body == self.stored:
+            return
+        tmp = self.path + ".tmp"
+        try:
+            os.makedirs(os.path.dirname(self.path), mode=0o700, exist_ok=True)
+            with open(os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600), "w", encoding="utf-8") as f:
+                os.fchmod(f.fileno(), 0o600)
+                f.write(body)
+            os.replace(tmp, self.path)
+        except OSError as e:
+            if not self.failed:
+                print("vivac-pc-agents: attention state not saved: %s" % e, file=sys.stderr)
+                self.failed = True
+            return
+        self.stored = body
+
+    def apply(self, records, meta, pinned, focus):
+        """Adds rec["att"] to the session records that need attention."""
+        with self.lock:
+            self._save()
 
 
 def main(argv):
