@@ -486,7 +486,8 @@ class PcSessionScreenTest {
         setUp(entry(w, "turn", "api"), caps = full, term = """{"w":"$w","l":["make"],"mode":"bypass"}""")
         talk("u" to "arreglá el bug", "t" to "Bash · git status", "a" to "Listo, ya está")
         compose.onNodeWithTag("hist-u").assertTextContains("arreglá el bug").assertIsDisplayed()
-        compose.onNodeWithTag("hist-a").assertTextContains("Listo, ya está").assertIsDisplayed()
+        compose.onNodeWithTag("hist-a").assertIsDisplayed()
+        compose.onNodeWithText("Listo, ya está").assertIsDisplayed()
         compose.onNodeWithTag("hist-t-cmd").assertTextContains("Comando", substring = true).assertTextContains("git status", substring = true)
         compose.onNodeWithContentDescription("Tu mensaje: arreglá el bug").assertExists()
         compose.onAllNodesWithTag("terminal").assertCountEquals(0)
@@ -629,8 +630,51 @@ class PcSessionScreenTest {
     fun `a code block in a reply shows without its fence and language`() {
         setUp(entry(w, "turn", "api"), caps = full)
         talk("a" to "Corré esto:\\n```bash\\nmake test\\n```")
-        compose.onNodeWithTag("hist-a").assertTextContains("make test")
+        compose.onNodeWithText("make test").assertIsDisplayed()
         compose.onAllNodesWithText("```", substring = true).assertCountEquals(0)
+    }
+
+    @Test
+    fun `only the reply is formatted, the person's words and the tool lines stay as typed`() {
+        setUp(entry(w, "turn", "api"), caps = full)
+        talk("u" to "**a** `x`", "t" to "Read · **notes**.md", "a" to "# Hecho\\n\\n**todo**")
+        compose.onNodeWithText("**a** `x`").assertIsDisplayed()
+        compose.onNodeWithText("**notes**.md").assertIsDisplayed()
+        compose.onNodeWithText("Hecho").assertIsDisplayed()
+        compose.onNodeWithText("todo").assertIsDisplayed()
+    }
+
+    private fun drag(text: String) {
+        compose.onNodeWithText(text, substring = true).performTouchInput { swipeLeft() }
+        compose.waitForIdle()
+    }
+
+    @Test
+    fun `a wide code block scrolls sideways without changing session, also at its edges`() {
+        setUp(entry(w, "turn", "api"), entry("0xdef:8", "turn", "web"), caps = full)
+        val wide = "inicio " + "x".repeat(200)
+        talk("a" to "```\\n$wide\\n```")
+        fun code(gesture: androidx.compose.ui.test.TouchInjectionScope.() -> Unit) {
+            compose.onNodeWithTag("md-code").performTouchInput(gesture)
+            compose.waitForIdle()
+        }
+        fun left() = compose.onNodeWithText("inicio", substring = true).fetchSemanticsNode().positionInRoot.x
+        val before = left()
+        code { swipeLeft() }
+        assertTrue("it scrolled", left() < before)
+        repeat(8) { code { swipeLeft() } }
+        repeat(12) { code { swipeRight() } }
+        assertEquals(emptyList<String>(), picked)
+    }
+
+    @Test
+    fun `a drag on reply text or on code that fits changes session`() {
+        setUp(entry(w, "turn", "api"), entry("0xdef:8", "turn", "web"), caps = full)
+        talk("a" to "un párrafo suficientemente largo para arrastrar\\n\\n```\\nmake test                    .\\n```")
+        drag("un párrafo")
+        assertEquals(listOf("0xdef:8"), picked)
+        drag("make test")
+        assertEquals(2, picked.size)
     }
 
     private val long = "palabra ".repeat(100)

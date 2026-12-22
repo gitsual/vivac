@@ -329,6 +329,13 @@ internal fun Conversation(entries: List<HistEntry>, modifier: Modifier, swiped: 
     val list = androidx.compose.foundation.lazy.rememberLazyListState()
     val newest = entries.lastOrNull()?.id
     LaunchedEffect(newest) { if (newest != null) list.animateScrollToItem(0) }
+    // Replies are parsed once, ahead of the scroll and off the main thread; a miss is parsed where it is drawn.
+    val replies = remember { RichCache() }
+    LaunchedEffect(entries) {
+        kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
+            entries.asReversed().asSequence().filter { it.r == "a" }.take(100).forEach { replies.get(it.t) }
+        }
+    }
     androidx.compose.foundation.lazy.LazyColumn(
         modifier
             .fillMaxWidth()
@@ -347,7 +354,7 @@ internal fun Conversation(entries: List<HistEntry>, modifier: Modifier, swiped: 
         contentPadding = androidx.compose.foundation.layout.PaddingValues(10.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp, Alignment.Bottom),
     ) {
-        items(entries.asReversed(), key = { it.id }) { Turn(it) }
+        items(entries.asReversed(), key = { it.id }) { Turn(it, replies) }
     }
 }
 
@@ -377,7 +384,7 @@ private val KINDS = mapOf(
 )
 
 @Composable
-private fun Turn(e: HistEntry) {
+private fun Turn(e: HistEntry, replies: RichCache) {
     when (e.r) {
         // What the person wrote: a blue-edged bubble on the right; faint while it is only on the phone.
         "u" -> Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.CenterEnd) {
@@ -409,16 +416,8 @@ private fun Turn(e: HistEntry) {
                 Text(hint, Modifier.weight(1f), style = Type.mono.copy(color = Ink.textMuted), maxLines = 2, overflow = TextOverflow.Ellipsis)
             }
         }
-        // Claude's reply: plain text; its code blocks in mono on a darker ground.
-        else -> Column(Modifier.fillMaxWidth().testTag("hist-a").semantics(mergeDescendants = true) {}, verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            e.t.split("```").forEachIndexed { i, part ->
-                if (i % 2 == 0) part.trim('\n').takeIf { it.isNotBlank() }?.let { Text(it, style = Type.body.copy(color = Ink.text)) }
-                else {
-                    val code = part.substringAfter('\n', part).trimEnd()
-                    Text(code, Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp)).background(Brand.noche900).padding(10.dp), style = Type.mono.copy(color = Brand.papel300))
-                }
-            }
-        }
+        // Claude's reply: its Markdown, drawn block by block.
+        else -> RichReply(remember(e.t) { replies.get(e.t) }, Modifier.testTag("hist-a"))
     }
 }
 
