@@ -17,6 +17,8 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.ui.draw.alpha
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.imePadding
@@ -89,7 +91,6 @@ fun PcSessionScreen(
     val desks = tabs.groupBy { it.ws }
     val here = current?.let { desks[it.ws] }.orEmpty()
     val hist = model.hist?.takeIf { it.w == w }
-    var raw by remember(w) { mutableStateOf(false) }
     val mode = term?.mode?.takeIf { model.caps?.mode == true && current?.agent == "claude" }
     Column(modifier.fillMaxSize().imePadding().padding(horizontal = 12.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -115,12 +116,11 @@ fun PcSessionScreen(
                 ?.forEach { Text(it, style = Type.cota, maxLines = 1, overflow = TextOverflow.Ellipsis) }
         }
         val modelName = term?.model?.takeIf { model.caps?.model == true && current?.agent == "claude" }
-        if (mode != null || modelName != null || hist != null) {
+        if (mode != null || modelName != null) {
             Controls(
                 w, mode, modelName, canSend, canSend && current?.state == "turn" && term?.input == "",
-                model.models?.takeIf { it.first == w }?.second, hist?.let { raw },
+                model.models?.takeIf { it.first == w }?.second,
                 pickMode = { session.mode(w, it) }, askModels = { session.requestModels(w) }, pickModel = { session.setModel(w, it) },
-                flip = { raw = !raw },
             )
         }
         if (online && model.caps?.send != true) Text("Requiere PC actualizado", style = Type.small)
@@ -129,7 +129,7 @@ fun PcSessionScreen(
             val askMax = maxHeight * 0.7f
             Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 val swiped = { step: Int -> tabs.getOrNull(at + step)?.takeIf { at >= 0 }?.let(onSelect); Unit }
-                if (hist != null && !raw) Conversation(hist.entries, Modifier.weight(1f), swiped)
+                if (hist != null) Conversation(hist.entries, Modifier.weight(1f), swiped)
                 else Terminal(term?.lines, Modifier.weight(1f), swiped)
                 current?.ask?.let {
                     Box(Modifier.heightIn(max = askMax).verticalScroll(rememberScrollState())) {
@@ -204,10 +204,10 @@ private fun ContextBar(pct: Int) {
 }
 
 /**
- * The chips of a Claude session: «Modo: X» and «Modelo: Y», each opening the choices under them, and «Pantalla» /
- * «Conversación» ([raw], null without a conversation). A mode is reached with Shift+Tab, so one not reached in a few
- * seconds is not in this session's cycle and the screen says so. Models are read from Claude's own picker, which the
- * computer opens only from an idle, empty prompt ([modelReady]); the pick holds for that session only.
+ * The two selectors of a Claude session, half the row each and alike: «Modo» and «Modelo», each a dropdown with the
+ * current choice ticked. A mode is reached with Shift+Tab, so one not reached in a few seconds is not in this
+ * session's cycle and the screen says so. Models are read from Claude's own picker when the list opens, which the
+ * computer does only from an idle, empty prompt ([modelReady]); the pick holds for that session only.
  */
 @Composable
 private fun Controls(
@@ -217,13 +217,10 @@ private fun Controls(
     enabled: Boolean,
     modelReady: Boolean,
     models: List<String>?,
-    raw: Boolean?,
     pickMode: (String) -> Unit,
     askModels: () -> Unit,
     pickModel: (String) -> Unit,
-    flip: () -> Unit,
 ) {
-    var open by remember(w) { mutableStateOf<String?>(null) }
     var wanted by remember(w) { mutableStateOf<String?>(null) }
     var notice by remember(w) { mutableStateOf<String?>(null) }
     val now by androidx.compose.runtime.rememberUpdatedState(mode)
@@ -235,49 +232,68 @@ private fun Controls(
     }
     if (wanted != null && mode == wanted) { wanted = null; notice = null }
     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
-            Row(Modifier.weight(1f).horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                if (mode != null) {
-                    val name = MODE_NAMES[mode] ?: mode
-                    Chip("Modo: $name", open == "mode", enabled, "Modo de permisos: $name. Cambiar") { open = if (open == "mode") null else "mode"; notice = null }
-                }
-                if (modelName != null) {
-                    Chip("Modelo: $modelName", open == "model", modelReady, if (modelReady) "Modelo: $modelName. Cambiar" else "Modelo: $modelName. Se cambia con Claude en espera") {
-                        open = if (open == "model") null else "model".also { askModels() }
-                        notice = null
-                    }
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            if (mode != null) {
+                val name = MODE_NAMES[mode] ?: mode
+                Select("select-mode", "Modo: $name", enabled, "Modo de permisos: $name. Cambiar", MODE_NAMES.toList(), mode, Modifier.weight(1f), onOpen = { notice = null }) { key ->
+                    if (key != mode) { wanted = key; pickMode(key) }
                 }
             }
-            if (raw != null) Chip(if (raw) "Conversación" else "Pantalla", false, onClick = flip)
-        }
-        when (open) {
-            "mode" -> Choices(MODE_NAMES.filterKeys { it != mode }.toList(), enabled) { key -> open = null; wanted = key; pickMode(key) }
-            "model" -> if (models == null) Text("Leyendo modelos…", style = Type.small)
-                else Choices(models.filter { it != modelName }.map { it to it }, modelReady) { name -> open = null; pickModel(name) }
+            if (modelName != null) {
+                Select(
+                    "select-model", "Modelo: $modelName", modelReady,
+                    if (modelReady) "Modelo: $modelName. Cambiar" else "Modelo: $modelName. Se cambia con Claude en espera",
+                    models?.map { it to it }, modelName, Modifier.weight(1f), onOpen = { notice = null; askModels() },
+                ) { name -> if (name != modelName) pickModel(name) }
+            }
         }
         notice?.let { Text(it, style = Type.small.copy(color = Ink.accentText)) }
     }
 }
 
+/** One dropdown: the current choice on a 48 dp field with ▾; its list ticks [current]; null [options] reads as loading. */
 @Composable
-private fun Choices(options: List<Pair<String, String>>, enabled: Boolean, pick: (String) -> Unit) {
-    Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-        options.forEach { (key, name) -> Chip(name, false, enabled) { pick(key) } }
+private fun Select(
+    tag: String,
+    label: String,
+    enabled: Boolean,
+    description: String,
+    options: List<Pair<String, String>>?,
+    current: String?,
+    modifier: Modifier,
+    onOpen: () -> Unit,
+    pick: (String) -> Unit,
+) {
+    var open by remember { mutableStateOf(false) }
+    Box(modifier) {
+        Row(
+            Modifier
+                .fillMaxWidth()
+                .heightIn(min = 48.dp)
+                .testTag(tag)
+                .clip(Round)
+                .background(Brand.noche800)
+                .border(1.dp, if (open) Brand.papel100 else Ink.borderControl, Round)
+                .clickable(enabled = enabled, role = Role.DropdownList) { open = true; onOpen() }
+                .semantics { contentDescription = description }
+                .padding(horizontal = 12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(label, Modifier.weight(1f), style = Type.label.copy(color = if (enabled) Ink.text else Ink.textMuted), maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text("▾", style = Type.section.copy(color = Ink.textMuted))
+        }
+        androidx.compose.material3.DropdownMenu(open, { open = false }, Modifier.background(Ink.surface)) {
+            if (options == null) {
+                androidx.compose.material3.DropdownMenuItem(text = { Text("Leyendo modelos…", style = Type.small) }, onClick = {}, enabled = false)
+            } else options.forEach { (key, name) ->
+                androidx.compose.material3.DropdownMenuItem(
+                    text = { Text(name, style = Type.body.copy(color = if (key == current) Brand.papel100 else Ink.text)) },
+                    leadingIcon = { Text(if (key == current) "✓" else " ", style = Type.body.copy(color = Brand.glaciar400)) },
+                    onClick = { open = false; pick(key) },
+                )
+            }
+        }
     }
-}
-
-@Composable
-private fun Chip(label: String, on: Boolean, enabled: Boolean = true, description: String = label, onClick: () -> Unit) {
-    Box(
-        Modifier
-            .heightIn(min = 44.dp)
-            .clip(RoundedCornerShape(14.dp))
-            .background(if (on) Brand.papel100 else Brand.noche800)
-            .clickable(enabled = enabled, role = Role.Button, onClick = onClick)
-            .semantics { contentDescription = description }
-            .padding(horizontal = 14.dp),
-        contentAlignment = Alignment.Center,
-    ) { Text(label, style = Type.label.copy(color = if (on) Brand.noche900 else if (enabled) Ink.text else Ink.textMuted), maxLines = 1) }
 }
 
 /**
@@ -315,9 +331,35 @@ internal fun Conversation(entries: List<HistEntry>, modifier: Modifier, swiped: 
     }
 }
 
+/** What a tool call does, from its name ("Bash · …"): cmd, edit, read, search, agent, web or other. */
+internal fun toolKind(t: String): String {
+    val name = t.substringBefore(" · ").trim()
+    return when {
+        name in setOf("Bash", "BashOutput", "KillShell", "Monitor") -> "cmd"
+        name in setOf("Edit", "Write", "MultiEdit", "NotebookEdit") -> "edit"
+        name == "Read" -> "read"
+        name in setOf("Grep", "Glob", "LS", "ToolSearch") -> "search"
+        name in setOf("Agent", "Task", "Workflow", "Skill") -> "agent"
+        name.startsWith("Web") -> "web"
+        else -> "other"
+    }
+}
+
+/** Each kind's name and colour: the same everywhere, so a glance says what Claude is doing. */
+private val KINDS = mapOf(
+    "cmd" to ("Comando" to Brand.cima),
+    "edit" to ("Edición" to Brand.frontal300),
+    "read" to ("Lectura" to Brand.glaciar400),
+    "search" to ("Búsqueda" to Brand.papel500),
+    "agent" to ("Agente" to Brand.papel300),
+    "web" to ("Web" to Brand.cimaSubtle),
+    "other" to ("Herramienta" to Brand.noche500),
+)
+
 @Composable
 private fun Turn(e: HistEntry) {
     when (e.r) {
+        // What the person wrote: a blue-edged bubble on the right; faint while it is only on the phone.
         "u" -> Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.CenterEnd) {
             Text(
                 e.t,
@@ -325,6 +367,7 @@ private fun Turn(e: HistEntry) {
                     .widthIn(max = 300.dp)
                     .testTag("hist-u")
                     .semantics { contentDescription = "Tu mensaje: ${e.t}" }
+                    .alpha(if (e.pending) 0.6f else 1f)
                     .clip(RoundedCornerShape(16.dp, 16.dp, 4.dp, 16.dp))
                     .background(Brand.noche800)
                     .border(1.dp, Brand.glaciar400, RoundedCornerShape(16.dp, 16.dp, 4.dp, 16.dp))
@@ -332,8 +375,30 @@ private fun Turn(e: HistEntry) {
                 style = Type.body.copy(color = Ink.text),
             )
         }
-        "t" -> Text("▸ " + e.t, Modifier.fillMaxWidth().testTag("hist-t"), style = Type.mono.copy(color = Ink.textMuted), maxLines = 2, overflow = TextOverflow.Ellipsis)
-        else -> Text(e.t, Modifier.fillMaxWidth().testTag("hist-a"), style = Type.body.copy(color = Ink.text))
+        // A tool call: a coloured bar and the kind's name, then what it acts on.
+        "t" -> {
+            val kind = toolKind(e.t)
+            val (name, color) = KINDS.getValue(kind)
+            val hint = e.t.substringAfter(" · ", "").ifEmpty { e.t.substringBefore(" · ") }
+            Row(
+                Modifier.fillMaxWidth().testTag("hist-t-$kind").semantics(mergeDescendants = true) {}.height(androidx.compose.foundation.layout.IntrinsicSize.Min),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Box(Modifier.width(3.dp).fillMaxHeight().clip(CircleShape).background(color))
+                Text(name, style = Type.cota.copy(color = color))
+                Text(hint, Modifier.weight(1f), style = Type.mono.copy(color = Ink.textMuted), maxLines = 2, overflow = TextOverflow.Ellipsis)
+            }
+        }
+        // Claude's reply: plain text; its code blocks in mono on a darker ground.
+        else -> Column(Modifier.fillMaxWidth().testTag("hist-a").semantics(mergeDescendants = true) {}, verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            e.t.split("```").forEachIndexed { i, part ->
+                if (i % 2 == 0) part.trim('\n').takeIf { it.isNotBlank() }?.let { Text(it, style = Type.body.copy(color = Ink.text)) }
+                else {
+                    val code = part.substringAfter('\n', part).trimEnd()
+                    Text(code, Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp)).background(Brand.noche900).padding(10.dp), style = Type.mono.copy(color = Brand.papel300))
+                }
+            }
+        }
     }
 }
 
@@ -429,8 +494,9 @@ internal fun Composer(enabled: Boolean, w: String, session: NativeSession, voice
         sync.heard(remote)?.let(::show) ?: run { delay(1_600); sync.heard(remote)?.let(::show) }
     }
     fun send() {
-        if (mirror) { session.key(w, "enter"); sync.sent(); show("") }
-        else if (text.isNotEmpty()) { session.text(w, text); session.key(w, "enter"); show("") }
+        // The prompt shows in the conversation now; the computer's copy replaces it when its transcript has it.
+        if (mirror) { session.key(w, "enter"); sync.sent(); session.echo(w, text); show("") }
+        else if (text.isNotEmpty()) { session.text(w, text); session.key(w, "enter"); session.echo(w, text); show("") }
     }
     fun change(now: TextFieldValue) {
         if (now.text.contains('\n')) { change(TextFieldValue(now.text.replace("\n", ""))); send(); return }

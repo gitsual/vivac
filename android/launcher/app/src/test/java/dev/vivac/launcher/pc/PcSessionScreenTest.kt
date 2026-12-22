@@ -325,7 +325,7 @@ class PcSessionScreenTest {
         talk("u" to "arreglá el bug", "t" to "Bash · git status", "a" to "Listo, ya está")
         compose.onNodeWithTag("hist-u").assertTextContains("arreglá el bug").assertIsDisplayed()
         compose.onNodeWithTag("hist-a").assertTextContains("Listo, ya está").assertIsDisplayed()
-        compose.onNodeWithTag("hist-t").assertTextContains("Bash · git status", substring = true)
+        compose.onNodeWithTag("hist-t-cmd").assertTextContains("Comando", substring = true).assertTextContains("git status", substring = true)
         compose.onNodeWithContentDescription("Tu mensaje: arreglá el bug").assertExists()
         compose.onAllNodesWithTag("terminal").assertCountEquals(0)
     }
@@ -340,16 +340,6 @@ class PcSessionScreenTest {
         compose.onNodeWithText("turno 0").assertIsDisplayed()
     }
 
-    @Test
-    fun `Pantalla shows the raw screen and Conversación comes back`() {
-        setUp(entry(w, "turn", "api"), caps = full)
-        talk("u" to "hola")
-        compose.onNodeWithText("Pantalla").performClick()
-        compose.onNodeWithTag("terminal").assertIsDisplayed()
-        compose.onAllNodesWithTag("conversation").assertCountEquals(0)
-        compose.onNodeWithText("Conversación").performClick()
-        compose.onNodeWithTag("conversation").assertIsDisplayed()
-    }
 
     @Test
     fun `without a conversation the screen is the terminal and there is no switch`() {
@@ -366,7 +356,7 @@ class PcSessionScreenTest {
         compose.onNodeWithText("Opus 5.5").assertIsDisplayed()
         compose.onNodeWithText("Modo: Bypass").assertIsDisplayed().performClick()
         listOf("Automático", "Manual", "Aceptar ediciones", "Plan").forEach { compose.onNodeWithText(it).assertIsDisplayed() }
-        compose.onNodeWithText("Pantalla").assertIsDisplayed().assertWidthIsAtLeast(60.dp)
+        compose.onAllNodesWithText("Pantalla").assertCountEquals(0)
         compose.onNodeWithText("Plan").performClick()
         assertEquals(listOf("s m $w plan"), sent)
         compose.onAllNodesWithText("Aceptar ediciones").assertCountEquals(0)
@@ -432,5 +422,35 @@ class PcSessionScreenTest {
     fun `while Claude works or something is typed the model can not be changed`() {
         setUp(entry(w, "working", "api"), caps = all, term = status)
         compose.onNodeWithText("Modelo: Opus 5.5").assertIsNotEnabled()
+    }
+
+    @Test
+    fun `mode and model are two dropdowns sharing the row half and half`() {
+        setUp(entry(w, "turn", "api"), caps = all, term = status)
+        val mode = compose.onNodeWithTag("select-mode").fetchSemanticsNode().size.width
+        val mdl = compose.onNodeWithTag("select-model").fetchSemanticsNode().size.width
+        assertEquals(mode.toFloat(), mdl.toFloat(), 2f)
+        assertTrue("each takes about half the row", with(compose.density) { mode.toDp() } > 150.dp)
+    }
+
+    @Test
+    fun `each kind of tool call has its own colour and name`() {
+        setUp(entry(w, "turn", "api"), caps = full)
+        talk("t" to "Bash · git status", "t" to "Edit · /x/y.kt", "t" to "Read · /x/z.kt", "t" to "Grep · TODO", "t" to "Agent · explore", "t" to "WebFetch · https://a.b", "t" to "mcp__x__y")
+        mapOf("cmd" to "Comando", "edit" to "Edición", "read" to "Lectura", "search" to "Búsqueda", "agent" to "Agente", "web" to "Web", "other" to "Herramienta")
+            .forEach { (kind, name) -> compose.onNodeWithTag("hist-t-$kind").assertTextContains(name, substring = true) }
+    }
+
+    @Test
+    fun `a sent prompt shows in the conversation at once and the computer's copy replaces it`() {
+        setUp(entry(w, "turn", "api"), caps = """{"v":1,"sess":1,"send":1,"edit":1,"hist":1}""", term = """{"w":"$w","l":[],"in":""}""")
+        talk("a" to "listo")
+        compose.onNodeWithTag("composer").performTextInput("hacé el test")
+        compose.onNodeWithContentDescription("Enviar").performClick()
+        model = session.model.value
+        compose.onNodeWithText("hacé el test").assertIsDisplayed()
+        session.hear("hist {\"w\":\"$w\",\"add\":[{\"id\":\"real1\",\"r\":\"u\",\"t\":\"hacé el test\"}]}")
+        model = session.model.value
+        compose.onAllNodesWithText("hacé el test").assertCountEquals(1)
     }
 }

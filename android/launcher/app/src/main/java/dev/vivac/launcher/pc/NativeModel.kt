@@ -82,7 +82,18 @@ data class Workspaces(
         val now = hist?.takeIf { it.w == got.w } ?: return this
         val had = now.entries.mapTo(HashSet()) { it.id }
         val add = got.entries.filter { it.id !in had }
-        return if (add.isEmpty()) this else copy(hist = now.copy(entries = (now.entries + add).takeLast(Hist.MAX)))
+        if (add.isEmpty()) return this
+        // The computer's copy of a prompt the phone already shows (sent a moment ago) takes its place.
+        val typed = add.filter { it.r == "u" }.mapTo(HashSet()) { it.t.trim() }
+        val kept = now.entries.filterNot { it.pending && it.t.trim() in typed }
+        return copy(hist = now.copy(entries = (kept + add).takeLast(Hist.MAX)))
+    }
+
+    /** A prompt just sent from the phone, shown at once until the computer's transcript has it. */
+    fun echoed(w: String, text: String): Workspaces {
+        val now = hist?.takeIf { it.w == w } ?: return this
+        if (text.isBlank()) return this
+        return copy(hist = now.copy(entries = (now.entries + HistEntry("local-${now.entries.size}-${text.hashCode()}", "u", text, pending = true)).takeLast(Hist.MAX)))
     }
 
     private fun snapshot(o: JSONObject): Workspaces? {

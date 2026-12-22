@@ -113,6 +113,11 @@ class NativeSession(
         if (can { it.send && it.mode }) Pad.mode(w, mode)?.let(send)
     }
 
+    /** Shows a prompt the person just sent in that window's conversation, before the computer's transcript has it. */
+    @Synchronized fun echo(w: String, text: String) {
+        live.value = live.value.echoed(w, text)
+    }
+
     /** Asks which models that window's Claude offers, if the computer reads them. */
     @Synchronized fun requestModels(w: String) {
         if (can { it.send && it.model }) Pad.models(w)?.let(send)

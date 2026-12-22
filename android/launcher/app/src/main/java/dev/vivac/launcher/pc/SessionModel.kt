@@ -54,7 +54,7 @@ data class PcSession(
 data class Term(val w: String, val lines: List<String>, val input: String? = null, val foot: List<String> = emptyList(), val mode: String? = null, val model: String? = null, val ctx: Int? = null)
 
 /** One turn of a Claude conversation: [r] is u (what the person typed), a (the reply) or t (a tool call). */
-data class HistEntry(val id: String, val r: String, val t: String)
+data class HistEntry(val id: String, val r: String, val t: String, val pending: Boolean = false)
 
 /** The conversation of window [w], oldest first, at most [MAX] entries. */
 data class Hist(val w: String, val entries: List<HistEntry>) {
