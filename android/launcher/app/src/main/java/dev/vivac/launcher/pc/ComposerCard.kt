@@ -1,0 +1,88 @@
+package dev.vivac.launcher.pc
+
+import androidx.compose.foundation.border
+import androidx.compose.foundation.layout.Box
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.layout.Layout
+import androidx.compose.ui.layout.layoutId
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.rememberTextMeasurer
+import androidx.compose.ui.unit.Constraints
+import androidx.compose.ui.unit.dp
+import dev.vivac.launcher.theme.Ink
+
+/** The space between the card's edge and what it holds. */
+private val EDGE = 4.dp
+private val GAP = 6.dp
+/** The side of a button, and the height of the row the buttons keep under a long text. */
+private val BUTTON = 48.dp
+/** What the field takes from its width before the text: its two side paddings and the cursor. */
+private val FIELD_INSET = 30.dp
+/** Text longer than this never fits beside the buttons, so it stacks without being measured. */
+private const val SURELY_LONG = 80
+
+/**
+ * The bordered card of the message field and its buttons. While [text] takes one line beside them, [stop], [field],
+ * [mic] and [send] share a row; from two lines the field takes the whole width and the buttons sit in a row below it.
+ * The card is meant to be anchored at its bottom, so the buttons stay on the same spot of the screen in both forms.
+ * The same children are only placed differently, so the field keeps its focus and cursor. Without a [field], [strip]
+ * takes its place between the buttons; with one, [strip] sits in the button row under it.
+ */
+@Composable
+internal fun ComposerCard(
+    text: String,
+    textStyle: TextStyle,
+    modifier: Modifier = Modifier,
+    stop: (@Composable () -> Unit)? = null,
+    field: (@Composable (Modifier) -> Unit)? = null,
+    strip: (@Composable () -> Unit)? = null,
+    mic: @Composable () -> Unit,
+    send: @Composable () -> Unit,
+) {
+    val measurer = rememberTextMeasurer()
+    Layout(
+        content = {
+            if (stop != null) Box(Modifier.layoutId("stop")) { stop() }
+            if (field != null) field(Modifier.layoutId("field"))
+            if (strip != null) Box(Modifier.layoutId("strip"), propagateMinConstraints = true) { strip() }
+            Box(Modifier.layoutId("mic")) { mic() }
+            Box(Modifier.layoutId("send")) { send() }
+        },
+        modifier = modifier.clip(Round).border(1.dp, Ink.borderControl, Round),
+    ) { measurables, constraints ->
+        fun child(id: String) = measurables.firstOrNull { it.layoutId == id }
+        val edge = EDGE.roundToPx()
+        val gap = GAP.roundToPx()
+        val button = BUTTON.roundToPx()
+        val width = constraints.maxWidth
+        val inner = width - 2 * edge
+        val square = Constraints.fixed(button, button)
+        val stopAt = child("stop")?.measure(square)
+        val micAt = child("mic")!!.measure(square)
+        val sendAt = child("send")!!.measure(square)
+        val sendX = width - edge - button
+        val micX = sendX - gap - button
+        val afterStop = edge + if (stopAt != null) button + gap else 0
+        val between = micX - gap - afterStop
+        val input = child("field")
+        val stripChild = child("strip")
+        val stacked = input != null && (stripChild != null || text.length > SURELY_LONG ||
+            measurer.measure(text, textStyle, constraints = Constraints(maxWidth = (between - FIELD_INSET.roundToPx()).coerceAtLeast(0))).lineCount > 1)
+        val fieldWidth = if (stacked) inner else between
+        val room = if (constraints.hasBoundedHeight) (constraints.maxHeight - 2 * edge - if (stacked) button else 0).coerceAtLeast(button) else Constraints.Infinity
+        val typed = input?.measure(Constraints(minWidth = fieldWidth, maxWidth = fieldWidth, maxHeight = room))
+        val stripAt = stripChild?.measure(Constraints.fixed(between, button))
+        val body = typed?.height ?: 0
+        val height = 2 * edge + if (stacked) body + button else maxOf(body, button)
+        layout(width, height) {
+            val row = height - edge - button
+            typed?.place(if (stacked) edge else afterStop, edge)
+            stripAt?.place(afterStop, row)
+            stopAt?.place(edge, row)
+            micAt.place(micX, row)
+            sendAt.place(sendX, row)
+        }
+    }
+}
