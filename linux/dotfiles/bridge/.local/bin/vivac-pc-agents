@@ -24,6 +24,8 @@ prompt after it, and either 2 options or a "cancel" hint (then there is no ask).
 turn look at the last 10 lines. Hermes has no rules yet (its prompt symbol, skin and locale
 are configurable): its state is always "".
 """
+import collections
+import datetime
 import hashlib
 import json
 import os
@@ -841,6 +843,55 @@ def agent_pid(window):
 STATE_VERSION = 1
 
 
+# What one scan knows about a session window beside its record: its agent and screen state, the agent's pid, whether it
+# is the window its kitty shows, and that kitty's pid.
+Meta = collections.namedtuple("Meta", "agent state pid front kitty")
+REPLY_TAIL = 64 * 1024  # enough for the newest entry of almost every transcript; HIST_TAIL once when it is not
+
+
+def _entry_time(entry):
+    """The time of one transcript entry as epoch seconds, or None."""
+    try:
+        return datetime.datetime.fromisoformat(entry["timestamp"].replace("Z", "+00:00")).timestamp()
+    except (KeyError, AttributeError, ValueError):
+        return None
+
+
+def _newest_message(lines):
+    """The newest user or assistant entry of the conversation itself among transcript LINES, or None."""
+    for raw in reversed(lines):
+        try:
+            o = json.loads(raw)
+        except ValueError:
+            continue
+        if (isinstance(o, dict) and o.get("type") in ("user", "assistant") and isinstance(o.get("message"), dict)
+                and not (o.get("isSidechain") or o.get("isMeta") or o.get("isCompactSummary"))):
+            return o
+    return None
+
+
+def reply_time(path):
+    """When the transcript at PATH ends in a finished reply (assistant text, no tool use), that entry's own time;
+    None for anything else (a prompt, a tool result, an interruption, no timestamp, unreadable)."""
+    entry = None
+    try:
+        with open(path, "rb") as f:
+            f.seek(0, os.SEEK_END)
+            size = f.tell()
+            for tail in (REPLY_TAIL, HIST_TAIL):
+                f.seek(max(0, size - tail))
+                entry = _newest_message(f.read().decode("utf-8", "replace").splitlines())
+                if entry is not None or size <= tail:
+                    break
+    except OSError:
+        return None
+    if entry is None or entry["type"] != "assistant":
+        return None
+    content = entry["message"].get("content")
+    kinds = {b.get("type") for b in content if isinstance(b, dict)} if isinstance(content, list) else set()
+    return _entry_time(entry) if "text" in kinds and "tool_use" not in kinds else None
+
+
 def _number(x):
     return isinstance(x, (int, float)) and not isinstance(x, bool)
 
@@ -864,6 +915,7 @@ class Attention:
         self.home = home or os.path.expanduser("~")
         self.lock = threading.Lock()
         self.failed = False  # a write failure is logged once
+        self.replies = {}  # transcript path -> ((size, mtime), reply time)
         self.data = self._load()
         self.stored = json.dumps(self.data, sort_keys=True) if self.data else None
         if self.data is None:  # first run, or a damaged file: everything finished until now counts as seen
@@ -904,9 +956,35 @@ class Attention:
             return
         self.stored = body
 
+    def _reply(self, pid):
+        """(session id, time of its finished reply) of the Claude process PID; (None, None) when there is none."""
+        path = transcript_path(pid, self.home)
+        if path is None:
+            return None, None
+        try:
+            st = os.stat(path)
+        except OSError:
+            return None, None
+        key = (st.st_size, st.st_mtime_ns)
+        hit = self.replies.get(path)
+        if not hit or hit[0] != key:
+            hit = self.replies[path] = (key, reply_time(path))
+        return os.path.basename(path)[:-len(".jsonl")], hit[1]
+
     def apply(self, records, meta, pinned, focus):
-        """Adds rec["att"] to the session records that need attention."""
+        """Adds rec["att"] to the session records that need attention: "ask" at a prompt, "done" for a finished turn
+        nobody has seen. META is {W: Meta}."""
         with self.lock:
+            for rec in records:
+                m = meta.get(rec["w"])
+                if m is None:
+                    continue
+                if m.state == "needs":
+                    rec["att"] = "ask"
+                elif m.agent == "claude" and m.state == "turn":
+                    sid, at = self._reply(m.pid)
+                    if at is not None and at > max(self.data["since"], self.data["claude"].get(sid, 0)):
+                        rec["att"] = "done"
             self._save()
 
 

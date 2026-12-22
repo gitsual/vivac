@@ -71,6 +71,90 @@ with contextlib.redirect_stderr(err):
     at._save(); at._save()
     at.apply([], {}, set(), lambda: None)
 if err.getvalue().count("not saved") != 1: fail("write failure log: %r" % err.getvalue())
+
+# --- helpers for sessions ------------------------------------------------------------------------
+import datetime
+def iso(t): return datetime.datetime.fromtimestamp(t, datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.%f")[:-3] + "Z"
+SID1, SID2 = "11111111-1111-1111-1111-111111111111", "22222222-2222-2222-2222-222222222222"
+def transcript(root, sid): return "%s/home/.claude/projects/p/%s.jsonl" % (root, sid)
+def claude(root, pid, sid):
+    put("%s/home/.claude/sessions/%d.json" % (root, pid), json.dumps({"sessionId": sid, "cwd": "/x"}))
+    if not os.path.exists(transcript(root, sid)): put(transcript(root, sid), "")
+def add(root, sid, kind, t=None, blocks=None, **extra):
+    """One transcript entry, shaped like Claude's (ISO timestamp, message.content as a list of blocks)."""
+    o = dict({"type": kind, "uuid": "u" * 8, "message": {"role": kind, "content": blocks or [{"type": "text", "text": "MARKER-secret"}]}}, **extra)
+    if t is not None: o["timestamp"] = iso(t)
+    with open(transcript(root, sid), "a", encoding="utf-8") as f: f.write(json.dumps(o) + "\n")
+def reply(root, sid, t): add(root, sid, "assistant", t)
+def meta(agent="claude", state="turn", pid=201, front=False, kitty=7001): return agents.Meta(agent, state, pid, front, kitty)
+def scan(at, metas, pinned=(), focus=lambda: None):
+    records = [{"w": w, "agent": m.agent, "state": m.state} for w, m in metas.items()]
+    at.apply(records, metas, set(pinned), focus)
+    for r in records:
+        if set(r) - {"w", "agent", "state", "att"}: fail("apply added other keys: %r" % r)
+    return {r["w"]: r.get("att") for r in records}
+def one(at, **kw): return scan(at, {"0xa:1": meta(**kw)})["0xa:1"]
+def fresh(name, sid=SID1, pid=201):
+    """A box with one Claude session, its Attention, and the clock one hour after the first run."""
+    r = box(name); clock = Clock()
+    at = make(r, clock); claude(r, pid, sid); clock.t = T0 + 3600
+    return r, clock, at
+
+# --- Claude: a finished reply that was not seen --------------------------------------------------
+r, clock, at = fresh("claude")
+if one(at) is not None: fail("an empty transcript lit")
+reply(r, SID1, T0 + 60)
+if one(at) != "done": fail("an unseen reply did not light")
+if one(at) != "done": fail("done was not kept")
+# skipped entries do not hide the reply; other entry types neither
+add(r, SID1, "assistant", T0 + 70, isSidechain=True, blocks=[{"type": "tool_use", "name": "x"}])
+add(r, SID1, "user", T0 + 71, isMeta=True)
+add(r, SID1, "user", T0 + 72, isCompactSummary=True)
+add(r, SID1, "system", T0 + 73)
+add(r, SID1, "queue-operation", T0 + 74)
+if one(at) != "done": fail("sidechain/meta/summary/other entries hid the reply")
+# only an idle prompt lights
+for state in ("working", "", "needs"):
+    if one(at, state=state) == "done": fail("done while %r" % state)
+# an interruption, a prompt or a tool result after the reply: no finished turn
+add(r, SID1, "user", T0 + 80, blocks=[{"type": "text", "text": "[Request interrupted by user]"}])
+if one(at) is not None: fail("an interrupted turn lit")
+reply(r, SID1, T0 + 90)
+add(r, SID1, "assistant", T0 + 91, blocks=[{"type": "tool_use", "name": "Bash", "input": {}}])
+if one(at) is not None: fail("a tool use lit")
+for block in ({"type": "thinking", "thinking": "hm"}, {"type": "tool_result", "content": "x"}):
+    reply(r, SID1, T0 + 92)
+    add(r, SID1, "assistant" if block["type"] == "thinking" else "user", T0 + 93, blocks=[block])
+    if one(at) is not None: fail("%s lit" % block["type"])
+# a user entry whose content is a plain string
+reply(r, SID1, T0 + 94)
+add(r, SID1, "user", T0 + 95, blocks="typed text")
+if one(at) is not None: fail("a typed prompt lit")
+# a reply with no timestamp cannot be placed in time
+add(r, SID1, "assistant")
+if one(at) is not None: fail("a reply without a timestamp lit")
+reply(r, SID1, T0 + 100)
+if one(at) != "done": fail("a later reply did not light")
+# a touched file does not change the reply's own time
+r2, clock2, at2 = fresh("touched")
+reply(r2, SID1, T0 - 50)  # before the first run
+os.utime(transcript(r2, SID1), (T0 + 3000, T0 + 3000))
+if one(at2) is not None: fail("a touched transcript lit an old reply")
+# the reply lies before the last 64 KB, behind entries that do not count: the longer tail finds it
+r3, clock3, at3 = fresh("long")
+reply(r3, SID1, T0 + 60)
+for _ in range(100): add(r3, SID1, "attachment", T0 + 61, blocks=[{"type": "text", "text": "x" * 1000}])
+if one(at3) != "done": fail("a reply beyond 64 KB was not found")
+# no session file, or no process: nothing
+if one(at, pid=999) is not None or one(at, pid=None) is not None: fail("lit without a transcript")
+# ask follows the screen for every agent; hermes and no agent are never done
+for agent in ("claude", "codex", "hermes", "none"):
+    if one(at, agent=agent, state="needs") != "ask": fail("%s needs is not ask" % agent)
+for agent in ("hermes", "none"):
+    if one(at, agent=agent) is not None: fail("%s lit done" % agent)
+# the state file holds ids and times only
+with open(r + "/state/attention.json", encoding="utf-8") as f:
+    if "MARKER" in f.read(): fail("transcript text in the state file")
 print("attention ok")
 PY
 echo "ok: pc attention"
