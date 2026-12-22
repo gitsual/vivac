@@ -173,4 +173,36 @@ class SessionModelTest {
         val groups = SessionModel.group(listOf(s("0x1:1", 11, "working"), s("0x2:1", 15, "needs")))
         assertEquals(listOf(15, 11), groups.map { it.first })
     }
+
+    private fun read(vararg e: String) = SessionModel.sessions(sess(*e))!!
+
+    @Test
+    fun `a session that needs you is ask, any other state has no signal`() {
+        assertEquals(Attention.ASK, SessionModel.attention(read(entry(state = "needs")).single()))
+        listOf("turn", "working", "listen", "").forEach {
+            assertEquals("state '$it'", Attention.NONE, SessionModel.attention(read(entry(state = it)).single()))
+        }
+    }
+
+    @Test
+    fun `a desktop takes the highest signal of its sessions, and none when empty`() {
+        val one = entry(w = "0xabc:1", state = "turn")
+        val two = entry(w = "0xabc:2", state = "needs")
+        assertEquals(Attention.ASK, SessionModel.attention(read(one, two)))
+        assertEquals(Attention.ASK, SessionModel.attention(read(two, one)))
+        assertEquals(Attention.NONE, SessionModel.attention(read(one)))
+        assertEquals(Attention.NONE, SessionModel.attention(emptyList<PcSession>()))
+    }
+
+    @Test
+    fun `the signal changes neither the order of the list nor the urgency of the states`() {
+        val got = SessionModel.group(
+            read(
+                entry(w = "0xabc:1", state = "", title = "d"), entry(w = "0xabc:2", state = "working", title = "c"),
+                entry(w = "0xabc:3", state = "turn", title = "b"), entry(w = "0xabc:4", state = "needs", title = "z"),
+            ),
+        ).single().second
+        assertEquals(listOf("z", "b", "c", "d"), got.map { it.title })
+        assertEquals(listOf(0, 1, 2, 2, 3), listOf("needs", "turn", "working", "listen", "").map(SessionModel::urgency))
+    }
 }

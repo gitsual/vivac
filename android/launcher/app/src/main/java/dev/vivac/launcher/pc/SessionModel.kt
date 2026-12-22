@@ -30,6 +30,9 @@ data class AskOption(val k: String, val label: String)
 /** A permission prompt on a session's screen: [id] names this very prompt, so a late tap can not answer another. */
 data class Ask(val id: String, val q: String, val cmd: String, val opts: List<AskOption>)
 
+/** What asks for the person on a desktop, in rising priority: the highest of its sessions is what it shows. */
+enum class Attention { NONE, ASK }
+
 /**
  * One terminal window of the computer. [w] is its key `ADDR:KID` (Hyprland address plus kitty window id), the only way
  * to name it in an order. [agent] is claude, codex, hermes or none; [state] is needs, turn, working, listen or "" (unknown).
@@ -223,6 +226,12 @@ object SessionModel {
         "working", "listen" -> 2
         else -> 3
     }
+
+    /** What one session asks of the person: `needs` is a prompt waiting on screen. */
+    fun attention(s: PcSession): Attention = if (s.state == "needs") Attention.ASK else Attention.NONE
+
+    /** What a desktop holding [sessions] shows: the highest of theirs, none when empty. */
+    fun attention(sessions: List<PcSession>): Attention = sessions.maxOfOrNull(::attention) ?: Attention.NONE
 
     /**
      * The sessions by desktop: the desktop with the most urgent session first (ties by number), and inside it needs, turn,

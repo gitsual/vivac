@@ -1,0 +1,36 @@
+package dev.vivac.launcher.pc
+
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.semantics.SemanticsPropertyKey
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
+import dev.vivac.launcher.theme.Brand
+
+/** The shape at a desktop's corner, so that no signal is told by colour alone. */
+enum class DeskMark { NONE, NEEDS, DOT }
+
+/** How a desktop chip, pill or header is drawn. */
+data class DeskStyle(
+    val kind: Attention,
+    val selected: Boolean,
+    val fill: Color,
+    val content: Color,
+    val border: Color?,
+    val borderWidth: Dp,
+    val mark: DeskMark,
+)
+
+/** The style of a desktop with signal [kind]; [target] is a pill a window is held over, which wins over both. */
+fun deskStyle(kind: Attention, selected: Boolean, target: Boolean = false): DeskStyle {
+    val ask = kind == Attention.ASK
+    return when {
+        target -> DeskStyle(kind, selected, Brand.noche850, Brand.papel100, Brand.frontal400, 2.dp, if (ask) DeskMark.NEEDS else DeskMark.NONE)
+        selected && ask -> DeskStyle(kind, true, Brand.papel100, Brand.noche900, Brand.frontal400, 2.dp, DeskMark.DOT)
+        selected -> DeskStyle(kind, true, Brand.papel100, Brand.noche900, null, 0.dp, DeskMark.NONE)
+        ask -> DeskStyle(kind, false, Brand.frontal400, Brand.noche900, null, 0.dp, DeskMark.NEEDS)
+        else -> DeskStyle(kind, false, Brand.noche800, Brand.papel100, null, 0.dp, DeskMark.NONE)
+    }
+}
+
+/** Publishes the [DeskStyle] a node is drawn with, for tests; screen readers do not speak it. */
+val DeskStyleKey = SemanticsPropertyKey<DeskStyle>("DeskStyle")
