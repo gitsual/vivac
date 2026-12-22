@@ -15,6 +15,17 @@ class FakeRecorder(var pcm: ByteArray = byteArrayOf(1, 0, 2, 0), var failStart: 
     override fun start() { calls += "start"; if (failStart) throw IllegalStateException("no mic") }
     override fun stop(): ByteArray { calls += "stop"; return pcm }
     override fun cancel() { calls += "cancel" }
+    override fun pause(): ByteArray { calls += "pause"; return pcm }
+    override fun resume() { calls += "resume"; if (failStart) throw IllegalStateException("no mic") }
+}
+
+class FakePlayer : Player {
+    val played = mutableListOf<ByteArray>()
+    var stops = 0
+    private var done: () -> Unit = {}
+    override fun play(pcm: ByteArray, done: () -> Unit) { played += pcm; this.done = done }
+    override fun stop() { stops++ }
+    fun finish() = done()
 }
 
 @RunWith(AndroidJUnit4::class)
@@ -22,7 +33,8 @@ class VoiceTest {
     private var now = 1000L
     private val sent = mutableListOf<ByteArray>()
     private val rec = FakeRecorder()
-    private val note = VoiceNote(rec, clock = { now }, send = { sent += it })
+    private val player = FakePlayer()
+    private val note = VoiceNote(rec, clock = { now }, send = { sent += it }, player = player)
 
     @Test
     fun `a wav is a 44-byte RIFF header for 16 kHz mono 16-bit, then the samples`() {
@@ -123,5 +135,107 @@ class VoiceTest {
         note.aim = "0xabc:7"
         note.record(); note.send()
         assertEquals(emptyList<ByteArray>(), sent)
+    }
+
+    @Test
+    fun `a held note is sent on release, a locked one stays until sent`() {
+        note.record()
+        now += 2000; note.release()
+        assertEquals(1, sent.size)
+        assertEquals(VoiceState.Idle, note.state.value)
+        note.release(); note.lock() // idle: nothing
+        note.record(); note.lock()
+        assertEquals(VoiceState.Recording(3000, locked = true), note.state.value)
+        now += 2000; note.release()
+        assertEquals("locked: lifting the finger keeps it recording", 1, sent.size)
+        note.send()
+        assertEquals(2, sent.size)
+    }
+
+    @Test
+    fun `a pause stops the clock and the microphone, and resuming goes on from there`() {
+        note.record()
+        now += 3000; note.pause()
+        assertEquals(VoiceState.Paused(3000), note.state.value)
+        now += 60_000
+        assertEquals(3, note.seconds())
+        note.tick()
+        assertTrue("a paused note never sends itself", sent.isEmpty())
+        assertTrue(note.resume())
+        assertEquals(VoiceState.Recording(now, before = 3000, locked = true), note.state.value)
+        now += 2000
+        assertEquals(5, note.seconds())
+        assertFalse(note.state.value.capReached(now))
+        assertTrue(note.state.value.capReached(now + 55_000))
+        note.send()
+        assertEquals(listOf("start", "pause", "resume", "stop"), rec.calls)
+        assertEquals(1, sent.size)
+    }
+
+    @Test
+    fun `a paused note can be sent or deleted, and a microphone that will not come back leaves it paused`() {
+        note.record(); note.pause(); note.send()
+        assertEquals(1, sent.size)
+        assertEquals(VoiceState.Idle, note.state.value)
+        note.aim = "0xabc:7"
+        note.record(); note.pause(); note.discard()
+        assertEquals(VoiceState.Idle, note.state.value)
+        assertEquals("cancel", rec.calls.last())
+        assertEquals(null, note.aim)
+        note.record(); now += 1000; note.pause()
+        rec.failStart = true
+        assertFalse(note.resume())
+        assertEquals(VoiceState.Paused(1000), note.state.value)
+        note.pause(); note.resume().let { } // paused already / still failing: no change
+        assertEquals(VoiceState.Paused(1000), note.state.value)
+    }
+
+    @Test
+    fun `listening pauses the note and plays what was heard, once more stops it`() {
+        note.listen() // idle: nothing
+        assertTrue(player.played.isEmpty())
+        note.record(); now += 1000
+        note.listen()
+        assertEquals(VoiceState.Paused(1000), note.state.value)
+        assertArrayEquals(byteArrayOf(1, 0, 2, 0), player.played.single())
+        assertTrue(note.playing.value)
+        note.listen()
+        assertFalse(note.playing.value)
+        assertEquals(1, player.stops)
+        note.listen(); player.finish()
+        assertFalse("the end of the playback clears it", note.playing.value)
+        note.listen(); note.resume()
+        assertFalse("recording again silences the playback", note.playing.value)
+        note.listen(); note.send()
+        assertFalse(note.playing.value)
+        assertEquals(1, sent.size)
+    }
+
+    @Test
+    fun `where the finger went while holding, cancel to the left, lock upwards`() {
+        assertEquals(HoldMove.Hold, HoldMove.of(0f, 0f, 100f))
+        assertEquals(HoldMove.Hold, HoldMove.of(-99f, -99f, 100f))
+        assertEquals(HoldMove.Cancel, HoldMove.of(-100f, 0f, 100f))
+        assertEquals(HoldMove.Lock, HoldMove.of(0f, -100f, 100f))
+        assertEquals(HoldMove.Hold, HoldMove.of(100f, 100f, 100f))
+        assertEquals("the longer way wins", HoldMove.Cancel, HoldMove.of(-150f, -120f, 100f))
+        assertEquals(HoldMove.Lock, HoldMove.of(-120f, -150f, 100f))
+    }
+
+    @Test
+    fun `the time of a note reads as minutes and seconds`() {
+        assertEquals("0:00", Voice.clock(0))
+        assertEquals("0:07", Voice.clock(7))
+        assertEquals("1:05", Voice.clock(65))
+    }
+
+    @Test
+    fun `the Android recorder keeps what it heard through a pause`() {
+        val r = AudioRecorder(capBytes = 100_000)
+        r.start(); Thread.sleep(50)
+        val first = r.pause()
+        r.resume(); Thread.sleep(50)
+        assertTrue(r.stop().size >= first.size)
+        AudioPlayer().run { play(ByteArray(3200)) {}; stop(); stop() }
     }
 }

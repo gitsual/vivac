@@ -57,7 +57,7 @@ class MainActivity : ComponentActivity() {
     /** vivac's own versionCode, as Android has it installed. */
     private val ownVersion by lazy { packageManager.getPackageInfo(packageName, 0).longVersionCode }
     /** One voice note for the computer, recorded on the phone and sent as a WAV over the link. */
-    private val voice by lazy { dev.vivac.launcher.pc.VoiceNote(dev.vivac.launcher.pc.AudioRecorder(), send = { pc.voice(it) }) }
+    private val voice by lazy { dev.vivac.launcher.pc.VoiceNote(dev.vivac.launcher.pc.AudioRecorder(), player = dev.vivac.launcher.pc.AudioPlayer(), send = { pc.voice(it) }) }
 
     /** Locked half way through the recents gesture, Android leaves you on vivac: this hands the app back at the unlock. */
     private val lockReturn by lazy { dev.vivac.launcher.core.LockReturn(packageName) }

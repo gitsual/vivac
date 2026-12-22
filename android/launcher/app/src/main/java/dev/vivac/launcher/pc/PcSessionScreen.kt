@@ -45,6 +45,11 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.onClick
+import androidx.compose.ui.semantics.disabled
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
@@ -487,7 +492,11 @@ internal fun Composer(enabled: Boolean, w: String, session: NativeSession, voice
     val text = field.text
     // Text that comes from the computer puts the cursor at its end, where the person goes on typing.
     fun show(now: String) { field = TextFieldValue(now, TextRange(now.length)) }
-    val recording = voice?.note?.state?.collectAsState()?.value is VoiceState.Recording
+    val voiceState = voice?.note?.state?.collectAsState()?.value ?: VoiceState.Idle
+    // Held: the finger is still on the microphone. Hands-free: locked or paused, with its own buttons.
+    val held = voiceState is VoiceState.Recording && !voiceState.locked
+    val handsFree = voiceState != VoiceState.Idle && !held
+    val seconds = voiceSeconds(voice?.note, voiceState)
     // What the computer shows fills the field; while the person types it waits, then looks once more.
     LaunchedEffect(w, mirror, remote) {
         if (!mirror) return@LaunchedEffect
@@ -503,41 +512,146 @@ internal fun Composer(enabled: Boolean, w: String, session: NativeSession, voice
         field = now
         if (mirror) sync.typed(now.text)?.let { (erase, add) -> session.edit(w, erase, add) }
     }
+    if (handsFree && voice != null) return VoiceDraft(voice.note, voiceState, seconds)
     Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.Bottom) {
-        // A stop square: it presses Esc, which halts the agent; only lit while there is something to halt.
-        IconButton(Glyph.STOP, "Detener (Esc)", enabled && stoppable) { session.key(w, "esc") }
-        BasicTextField(
-            field,
-            ::change,
-            Modifier
-                .weight(1f)
-                .heightIn(min = 48.dp)
-                .testTag("composer")
-                .clip(Round)
-                .border(1.dp, Ink.borderControl, Round)
-                .padding(horizontal = 14.dp),
-            enabled = enabled,
-            textStyle = Type.body,
-            cursorBrush = SolidColor(Ink.text),
-            maxLines = 5,
-            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
-            keyboardActions = KeyboardActions(onSend = { send() }),
-            decorationBox = { field ->
-                Box(Modifier.heightIn(min = 48.dp).padding(vertical = 12.dp), contentAlignment = Alignment.CenterStart) {
-                    if (text.isEmpty()) Text("Mensaje", style = Type.body.copy(color = Ink.textMuted))
-                    field()
-                }
-            },
-        )
-        IconButton(Glyph.MIC, if (recording) "Enviar dictado" else "Dictar", enabled && voice != null) {
-            val port = voice ?: return@IconButton
-            if (recording) port.note.send() else port.permission.ask { ok ->
-                if (!ok) port.say("Sin permiso de micrófono") else { port.note.aim = w; if (!port.note.record()) { port.note.aim = null; port.say("No se pudo abrir el micrófono") } }
-            }
+        if (held) VoiceStrip(seconds, "‹ Desliza para cancelar", Modifier.weight(1f)) { LineIcon(Glyph.LOCK, Ink.textMuted, 18.dp) }
+        else {
+            // A stop square: it presses Esc, which halts the agent; only lit while there is something to halt.
+            IconButton(Glyph.STOP, "Detener (Esc)", enabled && stoppable) { session.key(w, "esc") }
+            BasicTextField(
+                field,
+                ::change,
+                Modifier
+                    .weight(1f)
+                    .heightIn(min = 48.dp)
+                    .testTag("composer")
+                    .clip(Round)
+                    .border(1.dp, Ink.borderControl, Round)
+                    .padding(horizontal = 14.dp),
+                enabled = enabled,
+                textStyle = Type.body,
+                cursorBrush = SolidColor(Ink.text),
+                maxLines = 5,
+                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
+                keyboardActions = KeyboardActions(onSend = { send() }),
+                decorationBox = { field ->
+                    Box(Modifier.heightIn(min = 48.dp).padding(vertical = 12.dp), contentAlignment = Alignment.CenterStart) {
+                        if (text.isEmpty()) Text("Mensaje", style = Type.body.copy(color = Ink.textMuted))
+                        field()
+                    }
+                },
+            )
         }
-        IconButton(Glyph.SEND, "Enviar", enabled && (mirror || text.isNotEmpty()), primary = true) { send() }
+        MicButton(voice, w, enabled && voice != null, held)
+        IconButton(Glyph.SEND, "Enviar", enabled && !held && (mirror || text.isNotEmpty()), primary = true) { send() }
     }
 }
+
+/** The seconds of the note in sight, kept moving while it records; the same timer sends the note at its cap. */
+@Composable
+private fun voiceSeconds(note: VoiceNote?, state: VoiceState): Int {
+    var seconds by remember { androidx.compose.runtime.mutableIntStateOf(0) }
+    LaunchedEffect(note, state) {
+        seconds = note?.seconds() ?: 0
+        while (note != null && state is VoiceState.Recording) {
+            delay(250)
+            note.tick()
+            seconds = note.seconds()
+        }
+    }
+    // Leaving vivac closes the microphone but keeps the note, paused, for the way back.
+    val lifecycle = androidx.lifecycle.compose.LocalLifecycleOwner.current.lifecycle
+    androidx.compose.runtime.DisposableEffect(lifecycle, note) {
+        val observer = androidx.lifecycle.LifecycleEventObserver { _, event -> if (event == androidx.lifecycle.Lifecycle.Event.ON_STOP) note?.pause() }
+        lifecycle.addObserver(observer)
+        onDispose { lifecycle.removeObserver(observer) }
+    }
+    return seconds
+}
+
+/** The recording in sight: a dot, the time, and what is going on; [trailing] closes the line. */
+@Composable
+private fun VoiceStrip(seconds: Int, status: String, modifier: Modifier = Modifier, live: Boolean = true, trailing: @Composable () -> Unit = {}) {
+    Row(
+        modifier.heightIn(min = 48.dp).clip(Round).border(1.dp, if (live) Ink.primary else Ink.borderControl, Round).padding(horizontal = 14.dp),
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Box(Modifier.size(10.dp).clip(CircleShape).background(if (live) Ink.primary else Ink.textMuted))
+        Text(Voice.clock(seconds), Modifier.testTag("voice-time"), style = Type.body.copy(fontFamily = dev.vivac.launcher.theme.Faces.mono))
+        Text(status, Modifier.weight(1f), style = Type.body.copy(color = Ink.textMuted), maxLines = 1, overflow = TextOverflow.Ellipsis)
+        trailing()
+    }
+}
+
+/** A note that no longer needs the finger: delete it, pause or go on, hear it, send it. */
+@Composable
+private fun VoiceDraft(note: VoiceNote, state: VoiceState, seconds: Int) {
+    val playing by note.playing.collectAsState()
+    val paused = state is VoiceState.Paused
+    Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.Bottom) {
+        IconButton(Glyph.TRASH, "Borrar dictado", true) { note.discard() }
+        VoiceStrip(seconds, if (paused) "En pausa" else "Grabando", Modifier.weight(1f), live = !paused)
+        if (paused) IconButton(Glyph.MIC, "Seguir grabando", true) { note.resume() }
+        else IconButton(Glyph.PAUSE, "Pausar dictado", true) { note.pause() }
+        if (playing) IconButton(Glyph.STOP, "Parar la escucha", true) { note.listen() }
+        else IconButton(Glyph.PLAY, "Escuchar dictado", true) { note.listen() }
+        IconButton(Glyph.SEND, "Enviar dictado", true, primary = true) { note.send() }
+    }
+}
+
+/**
+ * The microphone: hold it to record and let go to send; slide left to cancel, up to leave it recording hands-free.
+ * A short tap also leaves it recording hands-free.
+ */
+@Composable
+private fun MicButton(voice: VoicePort?, w: String, enabled: Boolean, held: Boolean) {
+    val reach = with(LocalDensity.current) { HOLD_REACH.toPx() }
+    fun begin(port: VoicePort, then: () -> Unit = {}) = port.permission.ask { ok ->
+        if (!ok) port.say("Sin permiso de micrófono")
+        else { port.note.aim = w; if (port.note.record()) then() else { port.note.aim = null; port.say("No se pudo abrir el micrófono") } }
+    }
+    Box(
+        Modifier
+            .size(48.dp)
+            .clip(Round)
+            .background(if (held) Ink.primary else Ink.surface)
+            .border(1.dp, Ink.borderControl, Round)
+            .semantics {
+                contentDescription = "Dictar"; role = Role.Button
+                // Without a finger to hold (a screen reader), it records hands-free.
+                if (!enabled || voice == null) disabled() else onClick { begin(voice) { voice.note.lock() }; true }
+            }
+            .then(if (!enabled || voice == null) Modifier else Modifier.pointerInput(voice, w) {
+                awaitEachGesture {
+                    val down = awaitFirstDown()
+                    down.consume()
+                    var pressed = true
+                    // Android may ask for the microphone first: by then the finger is gone and nothing is recorded.
+                    begin(voice) { if (!pressed) voice.note.discard() }
+                    while (true) {
+                        val change = awaitPointerEvent().changes.firstOrNull { it.id == down.id } ?: break
+                        change.consume()
+                        if (!change.pressed) {
+                            pressed = false
+                            if (change.uptimeMillis - down.uptimeMillis < HOLD_TAP_MS) voice.note.lock() else voice.note.release()
+                            break
+                        }
+                        val moved = change.position - down.position
+                        when (HoldMove.of(moved.x, moved.y, reach)) {
+                            HoldMove.Cancel -> { pressed = false; voice.note.discard(); break }
+                            HoldMove.Lock -> { pressed = false; voice.note.lock(); break }
+                            HoldMove.Hold -> {}
+                        }
+                    }
+                }
+            }),
+        contentAlignment = Alignment.Center,
+    ) { LineIcon(Glyph.MIC, if (held) Ink.onPrimary else if (enabled) Ink.text else Ink.textMuted, 20.dp) }
+}
+
+private val HOLD_REACH = 72.dp
+private const val HOLD_TAP_MS = 300L
 
 @Composable
 private fun IconButton(glyph: String, description: String, enabled: Boolean, primary: Boolean = false, onClick: () -> Unit) {

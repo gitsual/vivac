@@ -76,6 +76,7 @@ data class VoiceLook(val main: String, val status: String?, val canDiscard: Bool
         fun of(state: VoiceState, seconds: Int) = when (state) {
             VoiceState.Idle -> VoiceLook("Grabar", null, false)
             is VoiceState.Recording -> VoiceLook("Enviar", "Grabando $seconds s", true)
+            is VoiceState.Paused -> VoiceLook("Enviar", "En pausa $seconds s", true)
         }
     }
 }
@@ -105,7 +106,7 @@ fun VoiceBar(port: VoicePort, modifier: Modifier = Modifier) {
     }
     val look = VoiceLook.of(state, seconds)
     val main = {
-        if (state is VoiceState.Recording) port.note.send()
+        if (state != VoiceState.Idle) port.note.send()
         else port.permission.ask { ok ->
             when {
                 !ok -> port.say("Sin permiso de micrófono")

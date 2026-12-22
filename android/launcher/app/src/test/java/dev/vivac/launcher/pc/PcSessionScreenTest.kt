@@ -297,6 +297,100 @@ class PcSessionScreenTest {
         compose.onNodeWithContentDescription("Dictar").assertIsDisplayed()
     }
 
+    private var voiceNow = 1000L
+    private val voicePlayer = FakePlayer()
+    private val voiceRec = FakeRecorder()
+
+    private fun withVoice(mic: FakeMic = FakeMic()): VoiceNote {
+        val note = VoiceNote(voiceRec, clock = { voiceNow }, send = { error("never the focus-bound note") }, player = voicePlayer)
+        note.sendTo = { win, wav -> session.voice(win, wav) }
+        session.setOnline(true); session.setVisible(true)
+        session.hear("""caps {"v":1,"sess":1,"send":1}""")
+        session.hear("sess {\"s\":[${entry(w, "turn", "api")}]}")
+        model = session.model.value
+        compose.setContent { PcSessionScreen(model, w, session, online, onSelect = {}, onBack = {}, voice = VoicePort(note, mic, { sent += "say $it" })) }
+        return note
+    }
+
+    private fun hold(ms: Long = 600, then: androidx.compose.ui.test.TouchInjectionScope.() -> Unit = {}) =
+        compose.onNodeWithContentDescription("Dictar").performTouchInput { down(center); advanceEventTime(ms); then() }
+
+    @Test
+    fun `holding the mic records with the time in sight, and letting go sends it`() {
+        val note = withVoice()
+        hold()
+        assertTrue(note.state.value is VoiceState.Recording)
+        compose.onNodeWithTag("voice-time").assertTextContains("0:00")
+        compose.onNodeWithText("Desliza para cancelar", substring = true).assertIsDisplayed()
+        compose.onAllNodesWithTag("composer").assertCountEquals(0)
+        compose.onNodeWithContentDescription("Dictar").performTouchInput { advanceEventTime(600); up() }
+        assertEquals(listOf(w to 48), voices)
+        compose.onNodeWithTag("composer").assertIsDisplayed()
+    }
+
+    @Test
+    fun `sliding left while holding cancels the note`() {
+        val note = withVoice()
+        hold { moveBy(androidx.compose.ui.geometry.Offset(-400f, 0f)) }
+        assertEquals(VoiceState.Idle, note.state.value)
+        compose.onNodeWithContentDescription("Dictar").performTouchInput { up() }
+        assertTrue(voices.isEmpty())
+        assertEquals("cancel", voiceRec.calls.last())
+    }
+
+    @Test
+    fun `sliding up while holding leaves it recording hands-free`() {
+        val note = withVoice()
+        hold { moveBy(androidx.compose.ui.geometry.Offset(0f, -400f)); up() }
+        assertEquals(VoiceState.Recording(1000, locked = true), note.state.value)
+        assertTrue(voices.isEmpty())
+        compose.onNodeWithContentDescription("Borrar dictado").assertHeightIsAtLeast(48.dp)
+        compose.onNodeWithContentDescription("Pausar dictado").assertHeightIsAtLeast(48.dp)
+        compose.onNodeWithContentDescription("Escuchar dictado").assertHeightIsAtLeast(48.dp)
+        compose.onNodeWithContentDescription("Enviar dictado").assertHeightIsAtLeast(48.dp)
+        compose.onNodeWithText("Grabando").assertIsDisplayed()
+    }
+
+    @Test
+    fun `a hands-free note pauses, plays back, goes on and is deleted`() {
+        val note = withVoice()
+        compose.onNodeWithContentDescription("Dictar").performClick()
+        voiceNow += 5_000
+        compose.onNodeWithContentDescription("Pausar dictado").performClick()
+        assertEquals(VoiceState.Paused(5000), note.state.value)
+        compose.onNodeWithText("En pausa").assertIsDisplayed()
+        compose.onNodeWithTag("voice-time").assertTextContains("0:05")
+        compose.onNodeWithContentDescription("Escuchar dictado").performClick()
+        assertEquals(1, voicePlayer.played.size)
+        compose.onNodeWithContentDescription("Parar la escucha").performClick()
+        assertEquals(1, voicePlayer.stops)
+        compose.onNodeWithContentDescription("Seguir grabando").performClick()
+        assertTrue(note.state.value is VoiceState.Recording)
+        compose.onNodeWithContentDescription("Borrar dictado").performClick()
+        assertEquals(VoiceState.Idle, note.state.value)
+        assertTrue(voices.isEmpty())
+        compose.onNodeWithContentDescription("Dictar").assertIsDisplayed()
+    }
+
+    @Test
+    fun `at its cap a note from the composer is sent by itself`() {
+        withVoice()
+        compose.onNodeWithContentDescription("Dictar").performClick()
+        voiceNow += 61_000
+        compose.mainClock.advanceTimeBy(1_500)
+        compose.waitForIdle()
+        assertEquals(listOf(w to 48), voices)
+    }
+
+    @Test
+    fun `a microphone that will not open says so`() {
+        voiceRec.failStart = true
+        val note = withVoice()
+        hold()
+        assertEquals(VoiceState.Idle, note.state.value)
+        assertEquals(listOf("say No se pudo abrir el micrófono"), sent.filter { it.startsWith("say") })
+    }
+
     @Test
     fun `without microphone permission it says so and records nothing`() {
         val note = VoiceNote(FakeRecorder(), send = {})
