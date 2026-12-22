@@ -6,8 +6,11 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import java.io.File
 import java.io.FileOutputStream
+import java.io.FilterInputStream
 import java.io.IOException
 import java.io.InputStream
+import java.net.HttpURLConnection
+import java.net.URL
 import java.nio.file.Files
 import java.nio.file.StandardCopyOption
 import java.security.MessageDigest
@@ -42,6 +45,48 @@ class Opened(val from: Long, val stream: InputStream)
 
 fun interface ModelSource {
     fun open(model: SpeechModel, from: Long): Opened
+}
+
+/**
+ * [ModelSource] over HTTP, from the model's repository at one pinned commit, so the bytes cannot change under us.
+ * A range asked for travels with the redirect to the file's server.
+ */
+class HttpModelSource(private val base: String = PINNED) : ModelSource {
+    override fun open(model: SpeechModel, from: Long): Opened {
+        val connection = URL(base + model.file).openConnection() as HttpURLConnection
+        connection.connectTimeout = CONNECT_MS
+        connection.readTimeout = READ_MS
+        if (from > 0) connection.setRequestProperty("Range", "bytes=$from-")
+        val start = when (val code = connection.responseCode) {
+            HttpURLConnection.HTTP_PARTIAL -> from
+            HttpURLConnection.HTTP_OK -> 0L
+            HTTP_RANGE_REJECTED -> throw RangeRejected()
+            else -> throw IOException("HTTP $code")
+        }
+        return Opened(start, Announced(connection.inputStream, connection.contentLengthLong))
+    }
+
+    /**
+     * A connection that drops can look like the end of the file. Short of the announced [length] it is a failure, so
+     * what arrived is kept for a resume instead of being judged as a complete file of the wrong size.
+     */
+    private class Announced(body: InputStream, private val length: Long) : FilterInputStream(body) {
+        private var count = 0L
+
+        override fun read(buffer: ByteArray, offset: Int, size: Int): Int {
+            val n = super.read(buffer, offset, size)
+            if (n >= 0) count += n else if (count < length) throw IOException("connection cut")
+            return n
+        }
+    }
+
+    companion object {
+        const val PINNED = "https://huggingface.co/ggerganov/whisper.cpp/resolve/5359861c739e955e79d9a303bcbc70fb988958b1/"
+
+        private const val HTTP_RANGE_REJECTED = 416
+        private const val CONNECT_MS = 15_000
+        private const val READ_MS = 30_000
+    }
 }
 
 /** What a model's file has to match. */
