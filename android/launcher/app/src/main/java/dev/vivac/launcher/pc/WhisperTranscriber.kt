@@ -3,7 +3,9 @@ package dev.vivac.launcher.pc
 import java.io.File
 import java.util.concurrent.Executors
 import java.util.concurrent.ScheduledExecutorService
-import kotlin.coroutines.suspendCoroutine
+import java.util.concurrent.ScheduledFuture
+import java.util.concurrent.TimeUnit
+import kotlinx.coroutines.suspendCancellableCoroutine
 
 /**
  * How one run decodes. No-timestamps stays off for every length: with it, whisper.cpp corrupts audio longer than
@@ -32,32 +34,87 @@ interface WhisperApi {
     fun free(handle: Long)
 }
 
-/** [Transcriber] over a [WhisperApi]: one worker thread, so runs queue instead of competing for the cores. */
+/**
+ * [Transcriber] over a [WhisperApi]: one worker thread, so runs queue instead of competing for the cores and every
+ * load and free happens in order. The model is kept for the next dictation until [idleMs] pass or [release] is called.
+ *
+ * Cancelling the caller returns at once; the engine only looks at the request between steps, so the worker finishes
+ * behind, and the next run waits for it.
+ */
 class WhisperTranscriber(
     private val api: WhisperApi,
+    private val idleMs: Long = 30_000,
     cores: Int = Runtime.getRuntime().availableProcessors(),
     private val worker: ScheduledExecutorService = newWorker(),
 ) : Transcriber {
     private val params = WhisperParams(threads = (cores - SPARE_CORES).coerceIn(1, MAX_THREADS))
 
-    override suspend fun transcribe(pcm: ByteArray, model: File): Transcript = suspendCoroutine { done ->
-        // Whatever happens on the worker reaches the caller; a swallowed error would leave it waiting for ever.
-        worker.execute { done.resumeWith(runCatching { work(pcm, model) }) }
+    /** Held to cancel and to free, so a cancel can never reach a freed handle. */
+    private val lock = Any()
+    private var active: Run? = null
+
+    // Touched on the worker only; [handle] changes under [lock] because a cancel reads it.
+    private var handle = 0L
+    private var loaded = ""
+    private var idle: ScheduledFuture<*>? = null
+
+    private class Run {
+        @Volatile var cancelled = false
     }
 
-    override fun release() {}
+    override suspend fun transcribe(pcm: ByteArray, model: File): Transcript = suspendCancellableCoroutine { caller ->
+        val run = Run()
+        caller.invokeOnCancellation { cancel(run) }
+        // Whatever happens on the worker reaches the caller; a swallowed error would leave it waiting for ever.
+        worker.execute { caller.resumeWith(runCatching { work(run, pcm, model) }) }
+    }
 
-    private fun work(pcm: ByteArray, model: File): Transcript {
+    override fun release() = worker.execute(::unload)
+
+    private fun cancel(run: Run) = synchronized(lock) {
+        run.cancelled = true
+        if (active === run) api.cancel(handle)
+    }
+
+    private fun work(run: Run, pcm: ByteArray, model: File): Transcript {
+        idle?.cancel(false)
+        try {
+            return decode(run, pcm, model)
+        } finally {
+            if (handle != 0L) idle = worker.schedule(::unload, idleMs, TimeUnit.MILLISECONDS)
+        }
+    }
+
+    private fun decode(run: Run, pcm: ByteArray, model: File): Transcript {
+        // Nobody reads the answer of a cancelled run; this one only spares the work.
+        if (run.cancelled) return Transcript.NoSpeech
         if (!api.supported()) return Transcript.Failed(UNSUPPORTED)
-        val handle = api.load(model.path)
-        if (handle == 0L) return Transcript.Failed(LOAD_FAILED)
+        if (!load(model.path)) return Transcript.Failed(LOAD_FAILED)
+        synchronized(lock) {
+            if (run.cancelled) return Transcript.NoSpeech
+            active = run
+        }
         return try {
             read(api.run(handle, pcm, params.language, params.translate, params.noTimestamps, params.threads))
         } catch (_: RuntimeException) {
             Transcript.Failed(RUN_FAILED)
         } finally {
-            api.free(handle)
+            synchronized(lock) { active = null }
         }
+    }
+
+    private fun load(path: String): Boolean {
+        if (handle != 0L && loaded == path) return true
+        unload()
+        val fresh = api.load(path)
+        synchronized(lock) { handle = fresh }
+        loaded = path
+        return fresh != 0L
+    }
+
+    private fun unload() = synchronized(lock) {
+        if (handle != 0L) api.free(handle)
+        handle = 0
     }
 
     private fun read(bytes: ByteArray): Transcript {
