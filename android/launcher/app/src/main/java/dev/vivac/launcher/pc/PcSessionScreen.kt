@@ -227,13 +227,17 @@ private fun Chip(label: String, on: Boolean, enabled: Boolean = true, descriptio
 
 /**
  * The pinned Claude's conversation, newest at the bottom: what the person typed in a bubble on the right, the replies
- * as plain text, tool calls as one muted line. Scrolling up reads back; it stays at the bottom while it is there, and
- * a horizontal swipe asks for the next or previous session, as on the terminal.
+ * as plain text, tool calls as one muted line. Scrolling up reads back; every new turn brings it down to the newest
+ * (the list keeps the item in view by key, so without this a new turn would land below the screen), and a horizontal
+ * swipe asks for the next or previous session, as on the terminal.
  */
 @Composable
 internal fun Conversation(entries: List<HistEntry>, modifier: Modifier, swiped: (Int) -> Unit) {
     var drag by remember { mutableStateOf(0f) }
     val reach = with(LocalDensity.current) { 64.dp.toPx() }
+    val list = androidx.compose.foundation.lazy.rememberLazyListState()
+    val newest = entries.lastOrNull()?.id
+    LaunchedEffect(newest) { if (newest != null) list.animateScrollToItem(0) }
     androidx.compose.foundation.lazy.LazyColumn(
         modifier
             .fillMaxWidth()
@@ -247,6 +251,7 @@ internal fun Conversation(entries: List<HistEntry>, modifier: Modifier, swiped: 
                     onDragEnd = { if (drag <= -reach) swiped(1) else if (drag >= reach) swiped(-1) },
                 ) { _, delta -> drag += delta }
             },
+        state = list,
         reverseLayout = true,
         contentPadding = androidx.compose.foundation.layout.PaddingValues(10.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp, Alignment.Bottom),

@@ -385,4 +385,17 @@ class PcSessionScreenTest {
         setUp(entry(w, "turn", "api"), term = """{"w":"$w","l":["make"],"mode":"bypass"}""")
         compose.onAllNodesWithText("Modo: Bypass").assertCountEquals(0)
     }
+
+    @Test
+    fun `each new turn scrolls the conversation down to it`() {
+        setUp(entry(w, "turn", "api"), caps = full)
+        talk(*Array(40) { (if (it % 2 == 0) "u" else "a") to "turno $it" })
+        session.hear("hist {\"w\":\"$w\",\"add\":[{\"id\":\"new1\",\"r\":\"a\",\"t\":\"respuesta nueva\"}]}")
+        model = session.model.value
+        compose.onNodeWithText("respuesta nueva").assertIsDisplayed()
+        compose.onNodeWithTag("conversation").performScrollToNode(hasText("turno 0"))
+        session.hear("hist {\"w\":\"$w\",\"add\":[{\"id\":\"new2\",\"r\":\"u\",\"t\":\"y ahora qué\"}]}")
+        model = session.model.value
+        compose.onNodeWithText("y ahora qué").assertIsDisplayed()
+    }
 }
