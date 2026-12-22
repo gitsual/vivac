@@ -1,0 +1,2 @@
+# Native build files of the Android launcher (CMake staging directory).
+/.build/

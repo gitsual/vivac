@@ -39,6 +39,8 @@ android {
         cmake {
             path = file("src/main/cpp/CMakeLists.txt")
             version = "3.22.1"
+            // Kept out of android/: CMake writes absolute paths there, and the privacy scan reads every file in that tree.
+            buildStagingDirectory = rootProject.projectDir.resolve("../../.build/cxx")
         }
     }
 
