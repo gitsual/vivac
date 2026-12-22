@@ -171,7 +171,7 @@ kinds = [l.split(" ", 2)[1] for l in a.lines]
 if kinds[:3] != ["caps", "snap", "sess"]: fail("order after n on: %r" % kinds)
 caps = jn(a.lines[0])
 power = caps.pop("power", None)
-if caps != {"v": 1, "sess": 1, "send": 1, "dirs": 1, "edit": 1, "launch": ["claude", "codex"], "snaps": 1, "hist": 1, "mode": 1}: fail("caps: %r" % caps)
+if caps != {"v": 1, "sess": 1, "send": 1, "dirs": 1, "edit": 1, "launch": ["claude", "codex"], "snaps": 1, "hist": 1, "mode": 1, "model": 1}: fail("caps: %r" % caps)
 if not isinstance(power, list) or not set(power) <= {"off", "reboot", "suspend"}: fail("caps power: %r" % power)
 sess = jn(a.kind("sess")[0])["s"]
 by = {x["w"]: x for x in sess}
@@ -240,6 +240,20 @@ a.send("s m 0xa1:1 plan"); a.pump(3.0)
 sent = kcalls("send-key")[k0:]
 if not sent or any(not c.endswith("send-key --match id:1 shift+tab") or "kitty-7001" not in c for c in sent): fail("s m keys: %r" % sent)
 if len(sent) > 5: fail("s m pressed more than one round: %d" % len(sent))
+# 4d. the model: read off the status row; s model only names a model this phone was offered; s models opens /model
+t = jn(a.kind("term")[-1]) if '"0xa1:1"' in a.kind("term")[-1] else jn(a.wait(lambda l: l.startswith("n term ") and '"0xa1:1"' in l))
+if (t.get("model"), t.get("ctx")) != ("Opus 5.5", 80): fail("model and context: %r" % {k: t.get(k) for k in ("model", "ctx")})
+k0, t0 = len(kcalls("send-key")), len(kcalls("send-text"))
+a.send("s model 0xa1:1 Opus 5.5"); a.pump(0.8)
+if len(kcalls("send-key")) != k0 or len(kcalls("send-text")) != t0: fail("s model for a model never offered did something")
+a.send("s models 0xa1:1 extra"); a.pump(0.5)
+if len(kcalls("send-text")) != t0: fail("a malformed s models typed something")
+c0 = len(calls())
+a.send("s models 0xa1:1"); a.pump(1.5)
+typed = [c for c in calls()[c0:] if c.startswith("stdin ")]
+if base64.b64encode(b"/model").decode() not in " ".join(typed): fail("s models did not type /model: %r" % typed)
+if not any(c.endswith("send-key --match id:1 enter") for c in kcalls("send-key")[k0:]): fail("s models did not press enter")
+a.pump(3.5)
 a.send("n pin 0xa1:2"); a.wait(lambda l: l.startswith("n term ") and '"0xa1:2"' in l)
 a.send("n pin -"); a.pump(0.5); n = len(a.kind("term")); a.pump(1.0)
 if len(a.kind("term")) != n: fail("n term kept coming after n pin -")

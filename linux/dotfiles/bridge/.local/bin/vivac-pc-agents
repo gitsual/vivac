@@ -236,6 +236,7 @@ def classify(agent, text):
 
 
 TOKENS_LINE = re.compile(r"^[\d,.]+k?\s+tokens$")  # the context count Claude prints right above its prompt box
+PLACEHOLDER = re.compile(r'^Try "[^"]*"$')  # what an empty Claude prompt shows in grey
 INPUT_LINES = 12  # a taller box is not the input prompt
 INPUT_MAX = 4000
 
@@ -257,6 +258,8 @@ def split_term(agent, lines):
     box = lines[start + 1:end]
     rows = [box[0][1:].lstrip(" \u00a0")] + [b[2:] if b.startswith("  ") else b.strip() for b in box[1:]]
     typed = " ".join(r for r in rows if r)[:INPUT_MAX] if any(rows) else ""
+    if PLACEHOLDER.match(typed):  # the grey example of an empty box: without colours it reads like text
+        typed = ""
     body = list(lines[:start])
     while body and TOKENS_LINE.match(body[-1].strip()):
         body.pop()
@@ -613,6 +616,97 @@ def set_mode(target, want):
         if now is None or now == start:
             return False
     return now == want
+
+
+# --- Claude's model: read from the footer, changed through its /model picker ---------------------------------
+# The footer's first row is "MODEL │ folder [bar] NN%" (the status line); the picker lists numbered rows with the
+# cursor ❯ on one, and "s" takes the row under the cursor for this session only (the default stays as it was).
+MODEL_ROW = re.compile(r"^([^│⏵⏸]{1,40}?)\s+│.*?(?:\s(\d{1,3})%)?$")
+MENU_ROW = re.compile(r"^(❯\s*)?\d+\.\s+(.+?)(?:\s+✔)?(?:\s{2,}.*)?$")
+MODEL_SETTLE, MODEL_WAIT = 0.2, 3.0
+
+
+def foot_model(foot):
+    """Pure. (model, context %) from Claude's status rows; None for what is not there."""
+    for line in foot or []:
+        m = MODEL_ROW.match(line.strip())
+        if m:
+            pct = int(m.group(2)) if m.group(2) and int(m.group(2)) <= 100 else None
+            return m.group(1).strip(), pct
+    return None, None
+
+
+def model_menu(text):
+    """Pure. (cursor row, [model names]) while Claude's model picker is on screen, else None."""
+    lines = _clean(text)
+    if "Select model" not in lines:
+        return None
+    names, cursor = [], None
+    for line in lines[lines.index("Select model"):]:
+        m = MENU_ROW.match(line)
+        if m:
+            if m.group(1):
+                cursor = len(names)
+            names.append(re.sub(r"\s*\(recommended\)$", "", m.group(2).strip()))
+    return (cursor, names) if names and cursor is not None else None
+
+
+def _idle_empty(target):
+    """Whether that Claude shows its idle prompt box with nothing typed in it."""
+    _, typed, _ = split_term("claude", _clean(read_screen(target) or ""))
+    return typed == ""
+
+
+def _key(target, key):
+    return _kitty(target.path, ["send-key", "--match", "id:%d" % target.kid, key], target.kitty, timeout=SEND_TIMEOUT) is not None
+
+
+def _menu_after(target, change=None):
+    """Reads the screen until the picker is there (and its cursor differs from CHANGE), MODEL_WAIT at most."""
+    deadline = time.monotonic() + MODEL_WAIT
+    while True:
+        menu = model_menu(read_screen(target) or "")
+        if menu and (change is None or menu[0] != change):
+            return menu
+        if time.monotonic() >= deadline:
+            return menu
+        time.sleep(MODEL_SETTLE)
+
+
+def _open_models(target):
+    if target.agent != "claude" or not _idle_empty(target) or not send_text(target, "/model") or not _key(target, "enter"):
+        return None
+    return _menu_after(target)
+
+
+def list_models(target):
+    """The models Claude's picker offers, read by opening it and closing it again; only from an idle, empty prompt."""
+    menu = _open_models(target)
+    if menu is None:
+        return None
+    _key(target, "escape")
+    return menu[1]
+
+
+def set_model(target, name):
+    """Opens the picker, moves its cursor to NAME and takes it for this session only; anything off closes it."""
+    menu = _open_models(target)
+    if menu is None:
+        return False
+    cursor, names = menu
+    if name not in names:
+        _key(target, "escape")
+        return False
+    want = names.index(name)
+    while cursor != want:
+        if not _key(target, "down" if want > cursor else "up"):
+            return False
+        menu = _menu_after(target, cursor)
+        if menu is None or menu[0] == cursor:
+            _key(target, "escape")
+            return False
+        cursor = menu[0]
+    return _key(target, "s")
 
 
 # --- the conversation of a Claude window, from its own transcript ------------------------------------------

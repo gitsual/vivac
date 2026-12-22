@@ -276,6 +276,85 @@ with open(big, "w") as f:
 check([e["id"] for e in mod.read_history(big)] == [e["id"] for e in mod.history(LOG)], "only the tail of a big file is read")
 check(mod.read_history(os.path.join(home, "missing.jsonl")) is None, "a missing file gives None")
 
+PLACEHOLDER = '● done\n─────\n❯ Try "create a util logging.py that…"\n─────\n  Opus 5.6 │ proj\n'
+check(mod.split_term("claude", mod._clean(PLACEHOLDER))[1] == "", "Claude's grey example in an empty box is no typed text: %r" % (mod.split_term("claude", mod._clean(PLACEHOLDER))[1],))
+check(mod.split_term("claude", mod._clean(PLACEHOLDER.replace("Try ", "please Try ")))[1].startswith("please"), "real text that mentions Try stays")
+# --- Claude's model and context, from its footer, and the model picker of /model (real 2.1.355 screens) -----------
+check(mod.foot_model(["Opus 5.5 │ hipurbia ██░░░░░░░░ 29%", "⏵⏵ bypass permissions on"]) == ("Opus 5.5", 29), "model and context")
+check(mod.foot_model(["Opus 5.6 │ trust-probe", "⏸ manual mode on"]) == ("Opus 5.6", None), "model without context")
+check(mod.foot_model(["⏵⏵ auto mode on (shift+tab to cycle) · ← 2 agents"]) == (None, None), "no model row")
+check(mod.foot_model([]) == (None, None), "no footer")
+PICKER = """  Select model
+  Your pick is the default for new sessions. For other models, use --model.
+
+    1.  Default (recommended)  Opus 5.6 · For complex work and everyday tasks
+  ❯ 2.  Opus 5.6 ✔             For complex work and everyday tasks
+    3.  Opus 5.5               For complex work and everyday tasks
+    4.  Fable 5.2              For your toughest challenges
+    5.  Sonnet 5.6             Most efficient for simpler tasks
+    7.  Haiku 5.5              Fastest for quick answers
+    ▸   More models
+
+  ↑/↓ to navigate · s to use this session only · enter to save · esc to cancel
+"""
+check(mod.model_menu(PICKER) == (1, ["Default", "Opus 5.6", "Opus 5.5", "Fable 5.2", "Sonnet 5.6", "Haiku 5.5"]),
+      "model_menu: %r" % (mod.model_menu(PICKER),))
+check(mod.model_menu("❯ 1. hello\n") is None and mod.model_menu("") is None, "no picker on screen")
+
+IDLE = "● done\n─────\n❯ \n─────\n  Opus 5.6 │ proj\n  ⏸ manual mode on\n"
+class Fake:
+    """A Claude window: typing /model then Enter opens the picker, up/down move its cursor, s or esc close it."""
+    def __init__(self, typed=""):
+        self.open, self.cursor, self.typed, self.keys, self.text = False, 1, typed, [], []
+    def screen(self, t):
+        if not self.open:
+            return IDLE.replace("❯ ", "❯ " + self.typed)
+        rows = PICKER.splitlines()
+        out = []
+        n = 0
+        for r in rows:
+            if re.match(r"^\s*(❯\s*)?\d+\.", r):
+                r = ("  ❯ " if n == self.cursor else "    ") + re.sub(r"^\s*(❯\s*)?", "", r)
+                n += 1
+            out.append(r)
+        return "\n".join(out) + "\n"
+    def kitty(self, path, args, kitty=None, stdin=None, timeout=0):
+        if args[0] == "send-text":
+            self.text.append(stdin.decode())
+            self.typed += stdin.decode()
+        elif args[0] == "send-key":
+            k = args[-1]
+            self.keys.append(k)
+            if k == "enter" and self.typed == "/model":
+                self.open, self.typed, self.cursor = True, "", 1
+            elif self.open and k == "down":
+                self.cursor = min(self.cursor + 1, 5)
+            elif self.open and k == "up":
+                self.cursor = max(self.cursor - 1, 0)
+            elif self.open and k in ("s", "escape"):
+                self.open = False
+        return b""
+f = Fake()
+mod._kitty, mod.read_screen, mod.MODEL_SETTLE = f.kitty, f.screen, 0.0
+check(mod.list_models(t) == ["Default", "Opus 5.6", "Opus 5.5", "Fable 5.2", "Sonnet 5.6", "Haiku 5.5"] and not f.open
+      and f.text == ["/model"] and f.keys == ["enter", "escape"], "list_models: %r %r" % (f.text, f.keys))
+f = Fake()
+mod._kitty, mod.read_screen = f.kitty, f.screen
+check(mod.set_model(t, "Sonnet 5.6") is True and f.keys == ["enter", "down", "down", "down", "s"] and not f.open,
+      "set_model goes down to it and takes it for this session only: %r" % f.keys)
+f = Fake()
+mod._kitty, mod.read_screen = f.kitty, f.screen
+check(mod.set_model(t, "Default") is True and f.keys == ["enter", "up", "s"], "set_model up: %r" % f.keys)
+f = Fake()
+mod._kitty, mod.read_screen = f.kitty, f.screen
+check(mod.set_model(t, "Gpt 9") is False and f.keys == ["enter", "escape"] and not f.open, "an unknown model closes the picker: %r" % f.keys)
+f = Fake(typed="half a prompt")
+mod._kitty, mod.read_screen = f.kitty, f.screen
+check(mod.set_model(t, "Opus 5.5") is False and mod.list_models(t) is None and f.keys == [] and f.text == [],
+      "a prompt with text in it is never touched")
+mod.read_screen = lambda t: fixture_screen if False else "● Working… (3s · esc to interrupt)\n"
+check(mod.list_models(t) is None, "no idle prompt box: nothing typed")
+
 win = {"id": 3, "foreground_processes": [{"pid": 10, "cmdline": ["bash"]}, {"pid": 11, "cmdline": ["claude", "--x"]}]}
 check(mod.agent_pid(win) == 11, "agent_pid: %r" % mod.agent_pid(win))
 check(mod.agent_pid({"id": 3, "foreground_processes": [{"pid": 10, "cmdline": ["bash"]}]}) is None, "no agent, no pid")

@@ -74,7 +74,9 @@ for claude "mode" is its permission mode (auto manual edits plan bypass) when it
 also gets "n hist {"w","all":[...]}" (caps.hist): its conversation from its own transcript, the newest prompts (r
 "u"), replies ("a") and tool calls ("t") with stable ids, at most 80 entries and 24000 characters; afterwards only
 "n hist {"w","add":[...]}" with the entries it has not had. "s m W MODE" (caps.mode) presses Shift+Tab in W until
-its footer shows MODE, at most one round of the cycle.
+its footer shows MODE, at most one round of the cycle. The status row "MODEL │ … NN%" gives "model" and "ctx" in
+n term (caps.model); "s models W" opens Claude's /model picker from an idle, empty prompt, reads it, closes it and
+answers "n models {"w","m":[names]}"; "s model W NAME" (only a NAME so offered) takes it for that session only.
 "n dirs" asks for the folders a new session may start in; the answer "n dirs {"d":[{"i","label"}]}" (at most 12:
 the cwd of the live agent windows, then ~/.config/vivac/pc-dirs, each under $HOME) is frozen for that client until its
 next request, and "s new AGENT IDX" (AGENT claude or codex, IDX in that list, one per 5 s) runs kitty --detach
@@ -345,7 +347,7 @@ def load_agents():
 
 AGENTS = load_agents()
 AGENT_BIN = AGENTS.agent_bins() if AGENTS else {}  # the closed map of what "s new" may run
-CAPS = {"v": 1, "sess": 1, "send": 1, "dirs": 1, "edit": 1, "launch": sorted(AGENT_BIN), "snaps": 1, "hist": 1, "mode": 1}
+CAPS = {"v": 1, "sess": 1, "send": 1, "dirs": 1, "edit": 1, "launch": sorted(AGENT_BIN), "snaps": 1, "hist": 1, "mode": 1, "model": 1}
 SESIONES = os.environ.get("VIVAC_SESIONES") or shutil.which("sesiones") or os.path.expanduser("~/bin/sesiones")
 SYSTEMCTL = os.environ.get("VIVAC_SYSTEMCTL") or "systemctl"
 BUSCTL = os.environ.get("VIVAC_BUSCTL") or "busctl"
@@ -412,6 +414,7 @@ class Client(threading.Thread):
         self.pin = None  # (W, Target) the phone pinned, or None
         self.term_sent = None  # the lines last sent as n term
         self.hist_sent = None  # (W, transcript path, ids) of the conversation last sent as n hist
+        self.models_frozen = {}  # W -> the model names last offered to this client for that window
         self.dirs_frozen = None  # [full path] the phone saw in its last "n dirs" answer; "s new" indexes into it
         self.launched_at = None  # monotonic time of this client's last launch
         self.snaps_frozen = []  # the photo paths of the last "n snaps" sent, by index
@@ -766,7 +769,7 @@ class Client(threading.Thread):
     def screen(self, rest, line):
         if rest in ("on", "off"):
             run_phone_screen(rest)
-        elif rest[:2] in ("k ", "t ", "e ", "m "):
+        elif rest[:2] in ("k ", "t ", "e ", "m ") or rest.split(" ", 1)[0] in ("models", "model"):
             self.targeted(rest, line)
         elif rest.startswith("new "):
             self.launch_new(rest[4:], line)
@@ -795,6 +798,16 @@ class Client(threading.Thread):
                 self.warn("s", line)
                 return
             job = ("e", w, (int(count), text), None)
+        elif verb == "models":
+            if tail:
+                self.warn("s", line)
+                return
+            job = ("models", w, None, None)
+        elif verb == "model":
+            if tail not in self.models_frozen.get(w, []):
+                self.warn("s", line)
+                return
+            job = ("model", w, tail, None)
         elif verb == "m":
             if tail not in AGENTS.MODES.values():
                 self.warn("s", line)
@@ -831,6 +844,14 @@ class Client(threading.Thread):
                     AGENTS.press(target, arg, askid)
                 elif kind == "e":
                     AGENTS.edit(target, *arg)
+                elif kind == "models":
+                    names = AGENTS.list_models(target)
+                    if names:
+                        self.models_frozen[w] = names
+                        self.send(encode_n("models", {"w": w, "m": names}))
+                elif kind == "model":
+                    if not AGENTS.set_model(target, arg):
+                        log("s model %s: did not take %s" % (w, arg))
                 elif kind == "m":
                     if target.agent != "claude" or not AGENTS.set_mode(target, arg):
                         log("s m %s: %s did not take mode %s" % (w, target.agent, arg))
@@ -1352,6 +1373,11 @@ class HyprFeed:
                     seen[w] = {"w": w, "l": body}
                     if typed is not None:
                         seen[w].update({"in": typed, "foot": foot})
+                        model, ctx = AGENTS.foot_model(foot)
+                        if model:
+                            seen[w]["model"] = model
+                        if ctx is not None:
+                            seen[w]["ctx"] = ctx
                     mode = AGENTS.foot_mode(raw) if target.agent == "claude" else None
                     if mode:
                         seen[w]["mode"] = mode
