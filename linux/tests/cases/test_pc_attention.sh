@@ -203,6 +203,94 @@ if codex(at, "turn") is not None or stored(r) or read(r + "/state/attention.json
 r, clock, at = fresh_codex("codex-noproc")
 codex(at, "working", pid=888)
 if stored(r): fail("stored a process that is not there")
+
+# --- what counts as seen -------------------------------------------------------------------------
+def seen(root): return read(root + "/state/attention.json")["claude"]
+# saw (a pin, an s verb): the replies up to that moment, not newer ones; kept across a restart
+r, clock, at = fresh("saw")
+reply(r, SID1, T0 + 60)
+if one(at) != "done": fail("saw: not lit first")
+at.saw("0xa:1")
+if one(at) is not None or one(at) is not None: fail("saw did not clear")
+if seen(r) != {SID1: T0 + 60}: fail("seen holds the reply's time: %r" % seen(r))
+ino = os.stat(r + "/state/attention.json").st_ino
+one(at)
+if os.stat(r + "/state/attention.json").st_ino != ino: fail("a seen session is written again and again")
+if one(make(r, clock)) is not None: fail("seen did not survive a restart")
+reply(r, SID1, T0 + 3700)  # newer than the mark
+if one(at) != "done": fail("a mark left over hid a later turn")
+# a mark made while the screen is not idle still counts when it turns idle
+r, clock, at = fresh("saw-early")
+reply(r, SID1, T0 + 60); at.saw("0xa:1")
+one(at, state="")
+if one(at) is not None: fail("a mark was lost before the idle screen")
+# Codex: saw clears a finished turn, the next one lights again
+r, clock, at = fresh_codex("saw-codex")
+codex(at, "working"); codex(at, "turn"); at.saw("0xa:1")
+if codex(at, "turn") is not None: fail("saw did not clear Codex")
+codex(at, "working"); clock.t += 5
+if codex(at, "turn") != "done": fail("a later Codex turn did not light")
+# pinned counts as seen on every scan: finishing while watched never lights, and stays dark after
+r, clock, at = fresh("pinned")
+reply(r, SID1, T0 + 60)
+if one(at, pid=201) != "done": fail("pinned: not lit first")
+if scan(at, {"0xa:1": meta()}, pinned={"0xa:1"})["0xa:1"] is not None: fail("pinned did not clear")
+reply(r, SID1, T0 + 4000)
+if scan(at, {"0xa:1": meta()}, pinned={"0xa:1"})["0xa:1"] is not None: fail("a turn finishing while pinned lit")
+if one(at) is not None: fail("it lit after unpinning")
+r, clock, at = fresh_codex("pinned-codex")
+codex(at, "working", pinned={"0xa:1"})
+if codex(at, "turn", pinned={"0xa:1"}) is not None or codex(at, "turn") is not None: fail("Codex finishing while pinned lit")
+# PC focus: the kitty of the active window AND the window it shows
+r, clock, at = fresh("focus")
+claude(r, 202, SID2); reply(r, SID1, T0 + 60); reply(r, SID2, T0 + 60)
+def two(front1, front2, focus):
+    return scan(at, {"0xa:1": meta(front=front1), "0xa:2": meta(pid=202, front=front2)}, focus=focus)
+asked = []
+def focused(pid):
+    def f(): asked.append(pid); return pid
+    return f
+if two(False, False, focused(7001)) != {"0xa:1": "done", "0xa:2": "done"}: fail("a window not in front was cleared")
+if two(True, False, focused(9999)) != {"0xa:1": "done", "0xa:2": "done"}: fail("another kitty was focused")
+if two(True, False, focused(None)) != {"0xa:1": "done", "0xa:2": "done"}: fail("an empty desktop cleared something")
+if two(True, False, focused(7001)) != {"0xa:1": None, "0xa:2": "done"}: fail("only the tab in front is seen")
+if two(False, False, focused(7001)) != {"0xa:1": None, "0xa:2": "done"}: fail("seen was forgotten")
+# the active window is only asked for when something would light
+del asked[:]
+at.saw("0xa:2")
+two(True, True, focused(7001))
+scan(at, {"0xa:1": meta(front=True, state="working"), "0xa:2": meta(front=True, state="needs")}, focus=focused(7001))
+if asked: fail("focus was read with nothing to clear: %r" % asked)
+# back to working: a lit reply is seen, one that was not lit yet is not swallowed
+r, clock, at = fresh("working")
+reply(r, SID1, T0 + 60)
+if one(at) != "done" or one(at, state="working") is not None or one(at) is not None: fail("back to working did not clear")
+reply(r, SID1, T0 + 4000)
+one(at, state="working")  # a late screen read: the new reply was never lit
+if one(at) != "done": fail("a stale working read swallowed a new reply")
+r, clock, at = fresh_codex("working-codex")
+codex(at, "working"); codex(at, "turn"); codex(at, "working")
+if stored(r)["301:5000"][0] != "working": fail("working did not replace done: %r" % stored(r))
+# nothing above ever clears a prompt
+r, clock, at = fresh("ask")
+at.saw("0xa:1")
+if scan(at, {"0xa:1": meta(state="needs", front=True)}, pinned={"0xa:1"}, focus=lambda: 7001)["0xa:1"] != "ask": fail("looking cleared ask")
+# 30 days: an old reply stops lighting and its entry leaves the file; closing a window does not remove it
+r, clock, at = fresh("age")
+claude(r, 202, SID2); reply(r, SID1, T0 + 60); reply(r, SID2, T0 + 60); at.saw("0xa:1")
+one(at); scan(at, {})
+if seen(r) != {SID1: T0 + 60}: fail("closing a window forgot its session: %r" % seen(r))
+clock.t = T0 + 31 * 86400
+if scan(at, {"0xa:2": meta(pid=202)})["0xa:2"] is not None: fail("a reply older than 30 days lit")
+if seen(r): fail("an old entry stayed: %r" % seen(r))
+# first run: earlier turns are dark, then only the one that finishes lights
+r = box("later"); clock = Clock(); claude(r, 201, SID1); claude(r, 202, SID2)
+reply(r, SID1, T0 - 60); reply(r, SID2, T0 - 60)
+at = make(r, clock)
+both = {"0xa:1": meta(), "0xa:2": meta(pid=202)}
+if scan(at, both) != {"0xa:1": None, "0xa:2": None}: fail("first run lit old turns")
+clock.t = T0 + 100; reply(r, SID2, T0 + 90)
+if scan(at, both) != {"0xa:1": None, "0xa:2": "done"}: fail("only the new turn lights")
 print("attention ok")
 PY
 echo "ok: pc attention"

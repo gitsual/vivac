@@ -841,6 +841,7 @@ def agent_pid(window):
 
 # --- which sessions need attention, and what has already been seen -------------------------------------------
 STATE_VERSION = 1
+SEEN_AGE = 30 * 86400  # a reply this old counts as seen
 
 
 # What one scan knows about a session window beside its record: its agent and screen state, the agent's pid, whether it
@@ -916,6 +917,8 @@ class Attention:
         self.lock = threading.Lock()
         self.failed = False  # a write failure is logged once
         self.replies = {}  # transcript path -> ((size, mtime), reply time)
+        self.marks = {}  # W -> when it was last looked at (saw)
+        self.lit = {}  # W -> (agent pid, session id, reply time) of a Claude reply shown as done
         self.data = self._load()
         self.stored = json.dumps(self.data, sort_keys=True) if self.data else None
         if self.data is None:  # first run, or a damaged file: everything finished until now counts as seen
@@ -982,14 +985,18 @@ class Attention:
         except (OSError, IndexError, ValueError):
             return None
 
-    def _prune(self):
-        """Drops the Codex entries of processes that are gone, and all of them after a reboot."""
-        boot, codex = self._boot_id(), self.data["codex"]
+    def _prune(self, floor):
+        """Drops what is older than FLOOR (since, or SEEN_AGE ago: it counts as seen either way), the Codex entries of
+        processes that are gone, and all of those after a reboot."""
+        boot, claude, codex = self._boot_id(), self.data["claude"], self.data["codex"]
         if boot != self.data["boot"]:
             self.data["boot"] = boot
             codex.clear()
-        for key in [k for k in codex if self._process(int(k.partition(":")[0] or 0)) != k]:
-            del codex[key]
+        for sid in [s for s, t in claude.items() if t <= floor]:
+            del claude[sid]
+        for key, (state, t) in list(codex.items()):
+            if (state == "done" and t <= floor) or self._process(int(key.partition(":")[0] or 0)) != key:
+                del codex[key]
 
     def _codex(self, key, state):
         """Codex says nothing about its past, so a finished turn is one seen ending: "working" is remembered (through
@@ -1002,24 +1009,61 @@ class Attention:
             codex[key] = ["done", self.clock()]
         return state == "turn" and codex.get(key, [None])[0] == "done"
 
+    def saw(self, w):
+        """The phone looked at W (a pin, an s verb): what had finished there by now is seen. Any thread."""
+        with self.lock:
+            self.marks[w] = self.clock()
+
+    def _finished(self, w, m, floor):
+        """What of window W is finished and unseen so far: (session id or Codex key, time), else None. A Claude that is
+        working again has had its shown reply read."""
+        if m.agent == "codex":
+            key = self._process(m.pid)
+            if key is None or not self._codex(key, m.state):
+                return None
+            return key, self.data["codex"][key][1]
+        if m.agent != "claude":
+            return None
+        if m.state == "working":
+            pid, sid, at = self.lit.pop(w, (None, None, None))
+            if sid is not None and pid == m.pid:
+                self.data["claude"][sid] = at
+        elif m.state == "turn":
+            sid, at = self._reply(m.pid)
+            if at is not None and at > max(floor, self.data["claude"].get(sid, 0)):
+                return sid, at
+        return None
+
     def apply(self, records, meta, pinned, focus):
         """Adds rec["att"] to the session records that need attention: "ask" at a prompt, "done" for a finished turn
-        nobody has seen. META is {W: Meta}."""
+        nobody has seen. META is {W: Meta}; PINNED the windows the phone shows now; focus() the pid of the computer's
+        active window or None, asked only when that could make something seen."""
         with self.lock:
-            self._prune()
+            floor = max(self.data["since"], self.clock() - SEEN_AGE)
+            self._prune(floor)
+            unseen = []
             for rec in records:
-                m = meta.get(rec["w"])
+                w = rec["w"]
+                m = meta.get(w)
                 if m is None:
                     continue
-                key = self._process(m.pid) if m.agent == "codex" else None
-                if key is not None and self._codex(key, m.state):
-                    rec["att"] = "done"
+                done = self._finished(w, m, floor)
                 if m.state == "needs":
-                    rec["att"] = "ask"
-                elif m.agent == "claude" and m.state == "turn":
-                    sid, at = self._reply(m.pid)
-                    if at is not None and at > max(self.data["since"], self.data["claude"].get(sid, 0)):
-                        rec["att"] = "done"
+                    rec["att"] = "ask"  # only the prompt going away clears it
+                elif done is not None:
+                    looked = w in pinned or self.marks.get(w, 0) >= done[1]
+                    unseen.append((rec, m, done, looked))
+            focused = focus() if any(m.front and not looked for _, m, _, looked in unseen) else None
+            for rec, m, (key, at), looked in unseen:
+                if looked or (m.front and focused is not None and m.kitty == focused):
+                    if m.agent == "claude":
+                        self.data["claude"][key] = at
+                    else:
+                        del self.data["codex"][key]
+                else:
+                    rec["att"] = "done"
+                    if m.agent == "claude":
+                        self.lit[rec["w"]] = (m.pid, key, at)
             self._save()
 
 
