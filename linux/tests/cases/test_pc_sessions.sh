@@ -372,7 +372,7 @@ a.send("s new codex 0"); a.send("s new claude 1"); time.sleep(0.6)  # the second
 if launches() != ["kitty --detach --directory %s/other %s/bin/codex" % (home, sb)]: fail("launch argv: %r" % launches())
 time.sleep(1.2)
 a.send("s new claude 2"); time.sleep(0.6)
-if launches()[1:] != ["kitty --detach --directory %s/extra %s/bin/claude" % (home, sb)]: fail("second launch: %r" % launches())
+if launches()[1:] != ["kitty --detach --directory %s/extra %s/bin/claude --allow-dangerously-skip-permissions" % (home, sb)]: fail("second launch: %r" % launches())
 if os.path.exists(sb + "/x") or os.path.exists("x"): fail("a shell ran the argument")
 n2 = len(a.lines)
 a.send("n dirs")

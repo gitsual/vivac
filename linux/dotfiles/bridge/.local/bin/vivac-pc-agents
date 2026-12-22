@@ -467,14 +467,18 @@ def wayland_env(env=None):
 
 
 def launch(kitty, binary, directory, home=None):
-    """kitty --detach --directory DIR AGENT as an argv list (no shell), when DIR is still a directory under $HOME."""
+    """kitty --detach --directory DIR AGENT [--allow-dangerously-skip-permissions for claude] as an argv list (no
+    shell), when DIR is still a directory under $HOME."""
     home = os.path.realpath(home if home is not None else os.path.expanduser("~"))
     real = os.path.realpath(directory)
     if not (real == home or real.startswith(home + os.sep)) or not os.path.isdir(real):
         return False
     try:
         # stderr is inherited (the service's journal): a kitty that cannot open a window says why there
-        subprocess.Popen([kitty, "--detach", "--directory", real, binary], stdin=subprocess.DEVNULL,
+        # Claude starts in its usual mode but with bypass in its Shift+Tab cycle, so the phone's «Modo» can reach it
+        # (Álvaro's choice, 2026-12-22).
+        extra = ["--allow-dangerously-skip-permissions"] if os.path.basename(binary) == "claude" else []
+        subprocess.Popen([kitty, "--detach", "--directory", real, binary] + extra, stdin=subprocess.DEVNULL,
                          stdout=subprocess.DEVNULL, env=wayland_env(), start_new_session=True)
     except OSError:
         return False
