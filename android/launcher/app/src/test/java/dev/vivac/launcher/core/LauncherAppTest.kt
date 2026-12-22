@@ -3,6 +3,7 @@ package dev.vivac.launcher.core
 import android.content.Context
 import android.view.View
 import android.widget.TextView
+import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.SemanticsNodeInteraction
 import androidx.compose.ui.test.assertCountEquals
@@ -2161,5 +2162,41 @@ class LauncherAppTest {
         val raw = androidx.test.core.app.ApplicationProvider.getApplicationContext<android.content.Context>().getSharedPreferences("vivac.pc", android.content.Context.MODE_PRIVATE).getString("lastSeen", "")!!
         assertTrue(raw.contains("api"))
         assertFalse(raw.contains("SECRET"))
+    }
+
+    @Test
+    fun `text left unsent in one window is still there after visiting another`() {
+        val caps = """n caps {"v":1,"sess":1,"send":1}"""
+        val snap = """n snap {"set":11,"shown":11,"focus":"","ws":[""" + (11..20).joinToString(",") { """{"id":$it,"windows":[]}""" } + "]}"
+        val sess = """n sess {"s":[{"w":"0xabc:7","a":"0xabc","ws":3,"agent":"claude","state":"turn","title":"api","last":"","dir":""},{"w":"0xabc:9","a":"0xabc","ws":4,"agent":"hermes","state":"","title":"tele","last":"","dir":""}]}"""
+        val conn = dev.vivac.launcher.pc.FakeConn("OK arch").apply { onNativeOn = listOf(caps, snap, sess) }
+        val link = dev.vivac.launcher.pc.PcLink(
+            object : dev.vivac.launcher.pc.PairingStore {
+                override fun load() = dev.vivac.launcher.pc.Pairing("t0k", "arch", null, 8223)
+                override fun save(p: dev.vivac.launcher.pc.Pairing) = Unit
+            },
+            { _, _, _ -> conn },
+            backoff = dev.vivac.launcher.pc.Backoff(unitMs = 1), keepAliveMs = 50,
+        )
+        launcher = Launcher(FakeSource(listOf(termux, maps, settings)), store, actions, widgets).also { it.refresh() }
+        compose.setContent { LauncherApp(launcher, "mar 17 nov · 15:48", facts, actions, views, pc = link) }
+        compose.waitUntil(5000) { launcher.pcPage }
+        compose.runOnUiThread { launcher.showPage(Launcher.NATIVE_PAGE) }
+        compose.mainClock.advanceTimeBy(2_000)
+        compose.waitForIdle()
+        compose.waitUntil(5000) { compose.onAllNodesWithText("api").fetchSemanticsNodes().isNotEmpty() }
+        val open = { title: String -> compose.onNodeWithText(title).performClick(); compose.waitForIdle() }
+        val back = { compose.runOnUiThread { compose.activity.onBackPressedDispatcher.onBackPressed() }; compose.waitForIdle() }
+        open("api")
+        compose.onNodeWithTag("composer").performTextInput("sin enviar")
+        back()
+        open("tele")
+        compose.onNodeWithTag("composer").performTextInput("para hermes")
+        back()
+        open("api")
+        compose.onNodeWithTag("composer").assertTextContains("sin enviar")
+        back()
+        open("tele")
+        compose.onNodeWithTag("composer").assertTextContains("para hermes")
     }
 }

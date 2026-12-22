@@ -10,6 +10,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -28,7 +29,7 @@ import dev.vivac.launcher.ui.PendingButton
  * (the qwen4 strip on the GPU, the answer actions, the handoff to Claude) marked «Pendiente». Nothing here can launch Hermes.
  */
 @Composable
-fun HermesScreen(model: Workspaces, w: String, session: NativeSession, online: Boolean, voice: VoicePort?, modifier: Modifier = Modifier, onBack: () -> Unit) {
+fun HermesScreen(model: Workspaces, w: String, session: NativeSession, online: Boolean, voice: VoicePort?, modifier: Modifier = Modifier, draft: Draft = remember(w) { Draft() }, onBack: () -> Unit) {
     val current = model.sessions.firstOrNull { it.w == w }
     Column(modifier.fillMaxSize().imePadding().padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         Box(
@@ -43,6 +44,6 @@ fun HermesScreen(model: Workspaces, w: String, session: NativeSession, online: B
         Terminal(model.term?.takeIf { it.w == w }?.lines, Modifier.weight(1f)) {}
         PendingButton("Mejor otra cosa", Glyph.MORE)
         PendingButton("Pasar a Claude", Glyph.CLAUDE)
-        Composer(online && model.caps?.send == true && current != null, w, session, voice, modifier = Modifier.leavingRoomForTerminal(12.dp))
+        Composer(online && model.caps?.send == true && current != null, w, session, voice, modifier = Modifier.leavingRoomForTerminal(12.dp), draft = draft)
     }
 }

@@ -43,6 +43,8 @@ class MainActivity : ComponentActivity() {
     private lateinit var widgets: Widgets
     private lateinit var launcher: Launcher
     private var watcher: LauncherApps.Callback? = null
+    /** Kept through recreations: the composers' unsent text. */
+    private val speech by lazy { androidx.lifecycle.ViewModelProvider(this)[dev.vivac.launcher.pc.SpeechHost::class.java] }
 
     private var facts by mutableStateOf<PhoneFacts?>(null)
     /** Mobile signal, Wi-Fi and Tailscale, followed while vivac is in front. */
@@ -94,7 +96,7 @@ class MainActivity : ComponentActivity() {
             val counts by Dots.liveCounts.collectAsState()
             CompositionLocalProvider(LocalDots provides dots, dev.vivac.launcher.apps.LocalCounts provides counts, dev.vivac.launcher.apps.LocalAppIcons provides icons) {
                 val connections by status.live.collectAsState()
-                facts?.let { LauncherApp(launcher, stamp, it, actions, views, drag, connections, pc, voice, installer = apkInstaller, ownVersion = ownVersion) }
+                facts?.let { LauncherApp(launcher, stamp, it, actions, views, drag, connections, pc, voice, installer = apkInstaller, ownVersion = ownVersion, drafts = speech.drafts) }
             }
         }
     }

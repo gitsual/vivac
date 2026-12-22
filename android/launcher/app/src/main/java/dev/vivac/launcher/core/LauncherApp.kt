@@ -71,6 +71,8 @@ fun LauncherApp(
     ownVersion: Long = 0,
     /** The computer's workspaces 11-20, drawn by whoever gives it; it shows between the touchpad and the camp while the computer answers. */
     native: (@Composable (Modifier) -> Unit)? = null,
+    /** The composers' unsent text by window; the activity's outlives its recreation. */
+    drafts: dev.vivac.launcher.pc.Drafts = remember { dev.vivac.launcher.pc.Drafts() },
 ) {
     val micPort = mic ?: dev.vivac.launcher.pc.rememberMicPermission()
     val voicePort = voice?.let { remember(it, micPort) { dev.vivac.launcher.pc.VoicePort(it, micPort, actions::say) } }
@@ -329,6 +331,7 @@ fun LauncherApp(
                                 onSelect = { ordenador = ordenador.session(it.w, it.agent) },
                                 onBack = { ordenador = ordenador.back() },
                                 voice = voicePort,
+                                draft = drafts.of(screen.w),
                             )
                             is dev.vivac.launcher.pc.OrdenadorScreen.Others -> dev.vivac.launcher.pc.OtherWindowsScreen(
                                 model, pcOnline != null,
@@ -341,7 +344,7 @@ fun LauncherApp(
                             is dev.vivac.launcher.pc.OrdenadorScreen.Touchpad -> pcOnline?.let { online ->
                                 dev.vivac.launcher.pc.PadScreen(online, { line -> pc?.send(line) }, { ordenador = ordenador.back() }, Modifier, voicePort, screenAsked, setScreen, launcher::setPcLinkEnabled, leave = "Volver")
                             } ?: androidx.compose.runtime.LaunchedEffect(Unit) { ordenador = ordenador.back() }
-                            is dev.vivac.launcher.pc.OrdenadorScreen.Hermes -> dev.vivac.launcher.pc.HermesScreen(model, screen.w, nativeSession, pcOnline != null, voicePort) { ordenador = ordenador.back() }
+                            is dev.vivac.launcher.pc.OrdenadorScreen.Hermes -> dev.vivac.launcher.pc.HermesScreen(model, screen.w, nativeSession, pcOnline != null, voicePort, draft = drafts.of(screen.w)) { ordenador = ordenador.back() }
                             else -> dev.vivac.launcher.pc.NewSessionScreen(model, nativeSession, pcOnline != null) { ordenador = ordenador.back() }
                         }
                     }

@@ -92,6 +92,8 @@ fun PcSessionScreen(
     modifier: Modifier = Modifier,
     /** Whether the keyboard is up; a long text then takes the room of the secondary rows. */
     keyboard: Boolean = WindowInsets.ime.getBottom(LocalDensity.current) > 0,
+    /** The window's unsent text; the caller keeps it to find it again after leaving the screen. */
+    draft: Draft = remember(w) { Draft() },
 ) {
     val tabs = model.sessions.filter { it.agent != "none" }.sortedWith(compareBy({ it.ws }, { it.w }))
     val current = model.sessions.firstOrNull { it.w == w }
@@ -151,7 +153,7 @@ fun PcSessionScreen(
             }
         }
         Composer(canSend && current != null, w, session, voice, mirror = model.caps?.edit == true, remote = term?.input, stoppable = current?.state == "working" || current?.state == "needs",
-            modifier = Modifier.leavingRoomForTerminal(8.dp), onLines = { lines = it }, asking = current?.ask != null)
+            modifier = Modifier.leavingRoomForTerminal(8.dp), onLines = { lines = it }, asking = current?.ask != null, draft = draft)
     }
 }
 
@@ -507,9 +509,10 @@ internal fun Composer(
     onLines: (Int) -> Unit = {},
     /** A question is waiting above: the field then stops at [ASKING_LINES], so its answers stay in reach. */
     asking: Boolean = false,
+    draft: Draft = remember(w) { Draft() },
 ) {
-    val sync = remember(w) { InputSync() }
-    var field by remember(w) { mutableStateOf(TextFieldValue("")) }
+    val sync = draft.sync
+    var field by draft::field
     val text = field.text
     // Text that comes from the computer puts the cursor at its end, where the person goes on typing.
     fun show(now: String) { field = TextFieldValue(now, TextRange(now.length)) }
@@ -519,11 +522,12 @@ internal fun Composer(
     val handsFree = voiceState != VoiceState.Idle && !held
     val seconds = voiceSeconds(voice?.note, voiceState)
     // What the computer shows fills the field; while the person types it waits, then looks once more.
-    LaunchedEffect(w, mirror, remote) {
+    LaunchedEffect(draft, mirror, remote) {
         if (!mirror) return@LaunchedEffect
         sync.heard(remote)?.let(::show) ?: run { delay(1_600); sync.heard(remote)?.let(::show) }
     }
     fun send() {
+        val text = field.text
         // The prompt shows in the conversation now; the computer's copy replaces it when its transcript has it.
         if (mirror) { session.key(w, "enter"); sync.sent(); session.echo(w, text); show("") }
         else if (text.isNotEmpty()) { session.text(w, text); session.key(w, "enter"); session.echo(w, text); show("") }
