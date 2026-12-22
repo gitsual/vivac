@@ -38,7 +38,7 @@ class HermesScreenTest {
         compose.onAllNodesWithTag("terminal").assertCountEquals(1)
         compose.onNodeWithText("hermes ready", substring = true).assertIsDisplayed()
         compose.onNodeWithText("Hermes").assertIsDisplayed()
-        compose.onNodeWithContentDescription("Interrumpir (Esc)").assertIsDisplayed()
+        compose.onNodeWithContentDescription("Detener (Esc)").assertIsDisplayed()
     }
 
     @Test

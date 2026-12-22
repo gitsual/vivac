@@ -233,7 +233,7 @@ class PcSessionScreenTest {
         setUp(entry(w, "needs", "api", ask), caps = """{"v":1,"sess":1}""")
         compose.onNodeWithText("Requiere PC actualizado").assertIsDisplayed()
         compose.onNodeWithContentDescription("Sí, esta vez, requiere PC actualizado").assertIsNotEnabled().performClick()
-        compose.onNodeWithContentDescription("Interrumpir (Esc)").assertIsNotEnabled().performClick()
+        compose.onNodeWithContentDescription("Detener (Esc)").assertIsNotEnabled().performClick()
         compose.onNodeWithContentDescription("Dictar").assertIsNotEnabled().performClick()
         compose.onNodeWithTag("composer").assertIsNotEnabled()
         assertEquals(emptyList<String>(), sent)
@@ -245,7 +245,7 @@ class PcSessionScreenTest {
         online = false
         compose.waitForIdle()
         compose.onNodeWithText("Sí, esta vez").assertIsNotEnabled().performClick()
-        compose.onNodeWithContentDescription("Interrumpir (Esc)").assertIsNotEnabled()
+        compose.onNodeWithContentDescription("Detener (Esc)").assertIsNotEnabled()
         compose.onNodeWithTag("composer").assertIsNotEnabled()
         assertEquals(emptyList<String>(), sent)
     }
@@ -268,11 +268,17 @@ class PcSessionScreenTest {
     }
 
     @Test
-    fun `Esc is 48 dp, interrupts that window, and there is no control for Ctrl C`() {
-        setUp(entry(w, "turn", "api"))
-        compose.onNodeWithContentDescription("Interrumpir (Esc)").assertHeightIsAtLeast(48.dp).performClick()
+    fun `Detener is a 48 dp stop square that only works while Claude works, and there is no control for Ctrl C`() {
+        setUp(entry(w, "working", "api"))
+        compose.onNodeWithContentDescription("Detener (Esc)").assertHeightIsAtLeast(48.dp).performClick()
         assertEquals(listOf("s k $w esc"), sent)
         compose.onAllNodesWithText("Ctrl", substring = true, ignoreCase = true).assertCountEquals(0)
+    }
+
+    @Test
+    fun `with Claude waiting there is nothing to stop`() {
+        setUp(entry(w, "turn", "api"))
+        compose.onNodeWithContentDescription("Detener (Esc)").assertIsNotEnabled()
     }
 
     @Test
@@ -309,7 +315,7 @@ class PcSessionScreenTest {
         setUp(entry("0xabc:8", "turn", "other"))
         compose.onNodeWithText("Sesión cerrada").assertIsDisplayed()
         compose.onNodeWithTag("composer").assertIsNotEnabled()
-        compose.onNodeWithContentDescription("Interrumpir (Esc)").assertIsNotEnabled()
+        compose.onNodeWithContentDescription("Detener (Esc)").assertIsNotEnabled()
     }
 
     private val full = """{"v":1,"sess":1,"send":1,"hist":1,"mode":1}"""

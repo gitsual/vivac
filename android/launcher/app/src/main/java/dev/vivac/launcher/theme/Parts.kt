@@ -45,6 +45,8 @@ object Glyph {
     const val ARROW = "M5 12h14M13 6l6 6-6 6"
     const val INFO = "M12 3a9 9 0 1 0 0 18a9 9 0 1 0 0-18z M12 11v6 M12 7.5v.5"
     const val SQUARE = "M5 5h14v14H5z"
+    /** Stop: a rounded square, as on any player's stop button. */
+    const val STOP = "M8 6h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2z"
     const val PLUS = "M12 5v14M5 12h14"
     const val MINUS = "M5 12h14"
     const val CHECK = "M5 12l5 5l9-10"

@@ -138,7 +138,7 @@ fun PcSessionScreen(
                 }
             }
         }
-        Composer(canSend && current != null, w, session, voice, mirror = model.caps?.edit == true, remote = term?.input)
+        Composer(canSend && current != null, w, session, voice, mirror = model.caps?.edit == true, remote = term?.input, stoppable = current?.state == "working" || current?.state == "needs")
     }
 }
 
@@ -481,7 +481,7 @@ private fun AskButton(label: String, enabled: Boolean, description: String, onCl
  * Enviar only presses Enter. Without it the field is sent as a line, then Enter.
  */
 @Composable
-internal fun Composer(enabled: Boolean, w: String, session: NativeSession, voice: VoicePort?, mirror: Boolean = false, remote: String? = null) {
+internal fun Composer(enabled: Boolean, w: String, session: NativeSession, voice: VoicePort?, mirror: Boolean = false, remote: String? = null, stoppable: Boolean = true) {
     val sync = remember(w) { InputSync() }
     var field by remember(w) { mutableStateOf(TextFieldValue("")) }
     val text = field.text
@@ -504,7 +504,8 @@ internal fun Composer(enabled: Boolean, w: String, session: NativeSession, voice
         if (mirror) sync.typed(now.text)?.let { (erase, add) -> session.edit(w, erase, add) }
     }
     Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.Bottom) {
-        IconButton(Glyph.REPLY, "Interrumpir (Esc)", enabled) { session.key(w, "esc") }
+        // A stop square: it presses Esc, which halts the agent; only lit while there is something to halt.
+        IconButton(Glyph.STOP, "Detener (Esc)", enabled && stoppable) { session.key(w, "esc") }
         BasicTextField(
             field,
             ::change,
