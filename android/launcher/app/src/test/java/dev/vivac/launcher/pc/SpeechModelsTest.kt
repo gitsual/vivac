@@ -1,6 +1,7 @@
 package dev.vivac.launcher.pc
 
 import java.io.File
+import java.io.IOException
 import java.io.InputStream
 import java.security.MessageDigest
 import org.junit.Assert.assertArrayEquals
@@ -36,7 +37,27 @@ class SpeechModelsTest {
     private val file get() = File(dir, small.file)
     private val part get() = File(dir, small.file + ".part")
 
-    private fun store(source: ModelSource) = ModelStore(dir, source, expect = { ModelCheck(content.size.toLong(), sha(content)) })
+    private var free = Long.MAX_VALUE
+
+    private fun store(source: ModelSource) =
+        ModelStore(dir, source, expect = { ModelCheck(content.size.toLong(), sha(content)) }, freeSpace = { free })
+
+    private val half = content.size / 2
+    private val margin = 50L * 1024 * 1024
+
+    /** Delivers the first [upTo] bytes, then the connection drops. */
+    private fun drops(upTo: Int) = object : InputStream() {
+        private val inner = content.copyOf(upTo).inputStream()
+        override fun read(): Int = error("read in blocks")
+        override fun read(b: ByteArray, off: Int, len: Int): Int = inner.read(b, off, len).also { if (it < 0) throw IOException("cut") }
+    }
+
+    private fun halfHere() {
+        dir.mkdirs()
+        part.writeBytes(content.copyOf(half))
+    }
+
+    private fun rest() = content.copyOfRange(half, content.size).inputStream()
 
     @Test fun `the two models are the published ones`() {
         assertEquals("ggml-small-q5_1.bin", SpeechModel.SMALL.file)
@@ -62,7 +83,6 @@ class SpeechModelsTest {
         lateinit var store: ModelStore
         var seen: ModelState? = null
         var usable = true
-        val half = content.size / 2
         val stream = object : InputStream() {
             var at = 0
             override fun read(): Int = error("read in blocks")
@@ -142,6 +162,103 @@ class SpeechModelsTest {
         store.download(small)
 
         assertEquals(listOf(0L), source.asked)
+        assertEquals(ModelState.Ready, store.state(small))
+    }
+
+    @Test fun `a network failure keeps what arrived, and a retry asks only for the rest`() {
+        val source = FakeSource({ Opened(0, drops(half)) }, { Opened(it, rest()) })
+        val store = store(source)
+
+        store.download(small)
+
+        assertEquals(ModelState.Failed(ModelFailure.Network), store.state(small))
+        assertEquals(half.toLong(), part.length())
+        assertFalse(file.exists())
+
+        store.download(small)
+
+        assertEquals(listOf(0L, half.toLong()), source.asked)
+        assertEquals(ModelState.Ready, store.state(small))
+        assertArrayEquals(content, file.readBytes())
+    }
+
+    @Test fun `a partial file from before shows as such`() {
+        halfHere()
+
+        assertEquals(ModelState.Missing(half.toLong()), store(serves(content)).state(small))
+    }
+
+    @Test fun `a source that sends the whole file replaces the partial one`() {
+        halfHere()
+        val source = serves(content)
+        val store = store(source)
+
+        store.download(small)
+
+        assertEquals(listOf(half.toLong()), source.asked)
+        assertEquals(ModelState.Ready, store.state(small))
+        assertArrayEquals(content, file.readBytes())
+    }
+
+    @Test fun `a rejected range deletes the partial file and starts over`() {
+        halfHere()
+        var partAtRestart = true
+        val source = FakeSource({ throw RangeRejected() }, { partAtRestart = part.exists(); Opened(0, content.inputStream()) })
+        val store = store(source)
+
+        store.download(small)
+
+        assertEquals(listOf(half.toLong(), 0L), source.asked)
+        assertFalse(partAtRestart)
+        assertEquals(ModelState.Ready, store.state(small))
+    }
+
+    @Test fun `a range rejected from the start is a failure, not a loop`() {
+        val source = FakeSource({ throw RangeRejected() })
+        val store = store(source)
+
+        store.download(small)
+
+        assertEquals(listOf(0L), source.asked)
+        assertEquals(ModelState.Failed(ModelFailure.Network), store.state(small))
+    }
+
+    @Test fun `an unreachable source and a refused network are network failures`() {
+        listOf(IOException("no route"), SecurityException("no network permission")).forEach { cause ->
+            val store = store(FakeSource({ throw cause }))
+
+            store.download(small)
+
+            assertEquals(ModelState.Failed(ModelFailure.Network), store.state(small))
+        }
+    }
+
+    @Test fun `without room for the missing bytes and 50 MB more, nothing is asked for`() {
+        val source = serves(content)
+        val store = store(source)
+        free = content.size + margin - 1
+
+        store.download(small)
+
+        assertEquals(ModelState.Failed(ModelFailure.NoSpace), store.state(small))
+        assertEquals(emptyList<Long>(), source.asked)
+    }
+
+    @Test fun `only the missing bytes need room`() {
+        halfHere()
+        free = (content.size - half) + margin
+        val store = store(FakeSource({ Opened(it, rest()) }))
+
+        store.download(small)
+
+        assertEquals(ModelState.Ready, store.state(small))
+    }
+
+    @Test fun `free space comes from the models folder unless told otherwise`() {
+        val store = ModelStore(dir, serves(content), expect = { ModelCheck(content.size.toLong(), sha(content)) })
+
+        store.download(small)
+
         assertEquals(ModelState.Ready, store.state(small))
     }
 }

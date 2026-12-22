@@ -3,6 +3,7 @@ package dev.vivac.launcher.pc
 import androidx.compose.runtime.mutableStateMapOf
 import java.io.File
 import java.io.FileOutputStream
+import java.io.IOException
 import java.io.InputStream
 import java.nio.file.Files
 import java.nio.file.StandardCopyOption
@@ -26,6 +27,9 @@ sealed interface ModelState {
 
 enum class ModelFailure { Network, NoSpace, Corrupt }
 
+/** The source has nothing from the asked offset: what is here does not belong to the file it serves. */
+class RangeRejected : IOException("range rejected")
+
 /** The model's bytes from [from] onwards; [from] is where the source really starts, which may not be what was asked. */
 class Opened(val from: Long, val stream: InputStream)
 
@@ -38,7 +42,8 @@ data class ModelCheck(val bytes: Long, val sha256: String)
 
 /**
  * The model files in [dir]. A file under its final name has been verified, so it is not hashed again: a download is
- * written to `<file>.part` and renamed only after its size and SHA-256 match.
+ * written to `<file>.part` and renamed only after its size and SHA-256 match. A download that fails keeps the partial
+ * file, and the next one resumes from it.
  *
  * [download] blocks, so it belongs off the main thread; [state] is observable from Compose.
  */
@@ -46,6 +51,7 @@ class ModelStore(
     private val dir: File,
     private val source: ModelSource,
     private val expect: (SpeechModel) -> ModelCheck = { ModelCheck(it.bytes, it.sha256) },
+    private val freeSpace: (File) -> Long = File::getUsableSpace,
 ) {
     private val states = mutableStateMapOf<SpeechModel, ModelState>().apply {
         SpeechModel.entries.forEach { put(it, onDisk(it)) }
@@ -56,17 +62,36 @@ class ModelStore(
     fun download(model: SpeechModel) {
         val check = expect(model)
         if (!claim(model, check)) return
-        dir.mkdirs()
-        val part = part(model)
-        write(model, check, source.open(model, 0), part)
-        states[model] = ModelState.Verifying
-        states[model] = if (matches(part, check)) {
-            Files.move(part.toPath(), file(model).toPath(), StandardCopyOption.ATOMIC_MOVE)
-            ModelState.Ready
-        } else {
-            part.delete()
-            ModelState.Failed(ModelFailure.Corrupt)
+        states[model] = try {
+            dir.mkdirs()
+            fetch(model, check)
+        } catch (_: IOException) {
+            ModelState.Failed(ModelFailure.Network)
+        } catch (_: SecurityException) {
+            // What Android throws when the Network permission has been taken away.
+            ModelState.Failed(ModelFailure.Network)
         }
+    }
+
+    private fun fetch(model: SpeechModel, check: ModelCheck): ModelState {
+        val part = part(model)
+        val from = part.length()
+        if (freeSpace(dir) < check.bytes - from + SPARE_SPACE) return ModelState.Failed(ModelFailure.NoSpace)
+        val opened = try {
+            source.open(model, from)
+        } catch (rejected: RangeRejected) {
+            if (from == 0L) throw rejected
+            part.delete()
+            return fetch(model, check)
+        }
+        write(model, check, opened, part)
+        states[model] = ModelState.Verifying
+        if (!matches(part, check)) {
+            part.delete()
+            return ModelState.Failed(ModelFailure.Corrupt)
+        }
+        Files.move(part.toPath(), file(model).toPath(), StandardCopyOption.ATOMIC_MOVE)
+        return ModelState.Ready
     }
 
     /** One download of a model at a time, and none of one that is already here. */
@@ -83,7 +108,8 @@ class ModelStore(
     private fun write(model: SpeechModel, check: ModelCheck, opened: Opened, part: File) {
         var done = opened.from
         opened.stream.use { from ->
-            FileOutputStream(part).use { to ->
+            // A source that starts from zero replaces what was here.
+            FileOutputStream(part, opened.from > 0).use { to ->
                 val buffer = ByteArray(BLOCK)
                 while (true) {
                     val n = from.read(buffer)
@@ -117,5 +143,10 @@ class ModelStore(
 
     private fun part(model: SpeechModel) = File(dir, model.file + ".part")
 
-    private companion object { const val BLOCK = 64 * 1024 }
+    private companion object {
+        const val BLOCK = 64 * 1024
+
+        /** Room left to the rest of the phone after a download. */
+        const val SPARE_SPACE = 50L * 1024 * 1024
+    }
 }
