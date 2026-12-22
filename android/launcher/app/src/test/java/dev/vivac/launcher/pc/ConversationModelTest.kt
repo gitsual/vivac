@@ -55,7 +55,7 @@ class ConversationModelTest {
         assertNull(Pad.mode(w, "root"))
         assertNull(Pad.mode("bad", "plan"))
         val sent = mutableListOf<String>()
-        val s = NativeSession(sendVoice = { _, _ -> }, send = { sent += it })
+        val s = NativeSession(sendVoice = { _, _ -> }, send = { sent.add(it) })
         s.setOnline(true); s.setVisible(true)
         s.hear("caps {\"v\":1,\"sess\":1,\"send\":1}")
         sent.clear()
@@ -68,7 +68,7 @@ class ConversationModelTest {
 
     @Test
     fun `a lost computer forgets the conversation`() {
-        val s = NativeSession(sendVoice = { _, _ -> }, send = {})
+        val s = NativeSession(sendVoice = { _, _ -> }, send = { true })
         s.setOnline(true); s.setVisible(true)
         s.hear("hist $all")
         assertEquals(3, s.model.value.hist?.entries?.size)
@@ -94,7 +94,7 @@ class ConversationModelTest {
         assertNull(Pad.model(w, "two\nlines"))
         assertNull(Pad.model("bad", "Opus 5.5"))
         val sent = mutableListOf<String>()
-        val s = NativeSession(sendVoice = { _, _ -> }, send = { sent += it })
+        val s = NativeSession(sendVoice = { _, _ -> }, send = { sent.add(it) })
         s.setOnline(true); s.setVisible(true)
         s.hear("caps {\"v\":1,\"sess\":1,\"send\":1}")
         sent.clear()

@@ -30,7 +30,7 @@ class PcHostTest {
     fun `the computer's answer gets through the line parser to the session`() {
         val parsed = Pad.inbound("n $line")
         assertEquals(Inbound.Native("snaps", line.removePrefix("snaps ")), parsed)
-        val s = NativeSession { }
+        val s = NativeSession { true }
         s.setOnline(true)
         (parsed as Inbound.Native).let { s.hear("${it.kind} ${it.json}") }
         assertEquals(listOf("off", "reboot", "suspend"), s.model.value.host?.power)
@@ -49,7 +49,7 @@ class PcHostTest {
     @Test
     fun `the session asks while online, and acts only on what the computer offered`() {
         val sent = mutableListOf<String>()
-        val s = NativeSession { sent += it }
+        val s = NativeSession { sent.add(it) }
         s.requestHost(); s.saveSnap(); s.loadSnap(0); s.power("off")
         assertEquals(emptyList<String>(), sent)
         s.setOnline(true)

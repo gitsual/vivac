@@ -13,7 +13,8 @@ import kotlinx.coroutines.flow.asStateFlow
 class NativeSession(
     /** Sends a voice note for one window: its line and its bytes together (the link's `voiceTo`). */
     private val sendVoice: (String, ByteArray) -> Unit = { _, _ -> },
-    private val send: (String) -> Unit,
+    /** Writes one line to the computer; false when it was not taken. */
+    private val send: (String) -> Boolean,
 ) {
     private val live = MutableStateFlow(Workspaces())
     val model: StateFlow<Workspaces> = live.asStateFlow()
@@ -128,15 +129,15 @@ class NativeSession(
         if (can { it.send && it.model }) Pad.model(w, name)?.let(send)
     }
 
-    /** Text typed into one window, on the computer's say-so. */
-    @Synchronized fun text(w: String, text: String) {
-        if (can { it.send }) Pad.text(w, text)?.let(send)
-    }
+    /** Text typed into one window, on the computer's say-so; false when it was not taken. */
+    @Synchronized fun text(w: String, text: String): Boolean = can { it.send } && Pad.text(w, text)?.let(send) == true
 
-    /** An edit of one window's prompt (erase, then type), so the message field and the prompt stay the same. */
-    @Synchronized fun edit(w: String, erase: Int, text: String) {
-        if (can { it.send && it.edit }) Pad.edit(w, erase, text)?.let(send)
-    }
+    /**
+     * An edit of one window's prompt (erase, then type), so the message field and the prompt stay the same. False when
+     * it was not taken; an edit with nothing to write leaves nothing pending.
+     */
+    @Synchronized fun edit(w: String, erase: Int, text: String): Boolean =
+        can { it.send && it.edit } && (Pad.edit(w, erase, text)?.let(send) ?: true)
 
     /** A voice note for one window: only to a computer that said it takes them (an old one would read the bytes as lines). */
     @Synchronized fun voice(w: String, wav: ByteArray) {

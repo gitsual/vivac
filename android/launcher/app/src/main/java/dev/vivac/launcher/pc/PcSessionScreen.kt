@@ -526,16 +526,27 @@ internal fun Composer(
         if (!mirror) return@LaunchedEffect
         sync.heard(remote)?.let(::show) ?: run { delay(1_600); sync.heard(remote)?.let(::show) }
     }
+    /** Makes the computer's prompt read [now]; refused, the difference stays pending. */
+    fun deliver(now: String) { sync.typed(now) { erase, add -> session.edit(w, erase, add) } }
     fun send() {
         val text = field.text
+        // Enter only once the computer has the text; refused, the field keeps it.
+        if (mirror) {
+            deliver(text)
+            if (sync.pending) return
+        } else if (text.isEmpty() || !session.text(w, text)) return
+        session.key(w, "enter")
+        if (mirror) sync.sent()
         // The prompt shows in the conversation now; the computer's copy replaces it when its transcript has it.
-        if (mirror) { session.key(w, "enter"); sync.sent(); session.echo(w, text); show("") }
-        else if (text.isNotEmpty()) { session.text(w, text); session.key(w, "enter"); session.echo(w, text); show("") }
+        session.echo(w, text)
+        show("")
     }
+    // An edit refused while the computer was away goes as soon as it is back.
+    LaunchedEffect(draft, enabled, mirror) { if (enabled && mirror && sync.pending) deliver(field.text) }
     fun change(now: TextFieldValue) {
         if (now.text.contains('\n')) { change(TextFieldValue(now.text.replace("\n", ""))); send(); return }
         field = now
-        if (mirror) sync.typed(now.text)?.let { (erase, add) -> session.edit(w, erase, add) }
+        if (mirror) deliver(now.text)
     }
     if (handsFree && voice != null) return VoiceDraft(voice.note, voiceState, seconds)
     ComposerCard(

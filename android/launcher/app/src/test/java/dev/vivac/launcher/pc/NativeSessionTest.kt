@@ -2,13 +2,15 @@ package dev.vivac.launcher.pc
 
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 
 @RunWith(AndroidJUnit4::class)
 class NativeSessionTest {
     private val sent = mutableListOf<String>()
-    private val session = NativeSession { sent += it }
+    private val session = NativeSession { sent.add(it) }
 
     @Test
     fun `it subscribes only while the page is visible and the computer is online, and says so once`() {
@@ -174,7 +176,7 @@ class NativeSessionTest {
     @Test
     fun `voice goes only with caps send, as its line and bytes`() {
         val voices = mutableListOf<Pair<String, Int>>()
-        val s = NativeSession(sendVoice = { win, wav -> voices += win to wav.size }, send = { sent += it })
+        val s = NativeSession(sendVoice = { win, wav -> voices += win to wav.size }, send = { sent.add(it) })
         s.setOnline(true); s.setVisible(true)
         s.voice(w, ByteArray(5))
         s.hear("""caps {"sess":1}""")
@@ -192,5 +194,20 @@ class NativeSessionTest {
         session.hear(caps)
         session.voice(w, ByteArray(5))
         assertEquals(emptyList<String>(), sent)
+    }
+
+    @Test
+    fun `edit and text say whether the line was accepted`() {
+        var taking = false
+        val s = NativeSession { taking }
+        s.setOnline(true)
+        assertFalse("no capabilities yet", s.text("0xabc:7", "ls"))
+        s.hear("""caps {"v":1,"sess":1,"send":1,"edit":1}""")
+        assertFalse(s.text("0xabc:7", "ls"))
+        assertFalse(s.edit("0xabc:7", 0, "ls"))
+        taking = true
+        assertTrue(s.text("0xabc:7", "ls"))
+        assertTrue(s.edit("0xabc:7", 0, "ls"))
+        assertTrue("nothing to write is nothing pending", s.edit("0xabc:7", 0, ""))
     }
 }

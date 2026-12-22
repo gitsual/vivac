@@ -59,7 +59,9 @@ class PcSessionScreenTest {
 
     private val edit = """{"v":1,"sess":1,"send":1,"edit":1}"""
 
-    private val session = NativeSession(sendVoice = { win, wav -> voices += win to wav.size }, send = { sent += it })
+    /** The link drops the line: nothing is accepted. */
+    private var refusing = false
+    private val session = NativeSession(sendVoice = { win, wav -> voices += win to wav.size }, send = { !refusing && sent.add(it) })
 
     private fun entry(key: String, state: String, title: String, ask: String = "", ws: Int = 12) =
         """{"w":"$key","a":"0xabc","ws":$ws,"agent":"claude","state":"$state","title":"$title","last":"","dir":"~/proj"$ask}"""
@@ -738,5 +740,49 @@ class PcSessionScreenTest {
         showShort(ask, tall = 720)
         type(prompt)
         compose.onNodeWithText("Sí, esta vez").assertIsDisplayed()
+    }
+
+    private fun send() {
+        compose.onNodeWithContentDescription("Enviar").performClick()
+        compose.waitForIdle()
+    }
+
+    @Test
+    fun `with caps edit Enter is not pressed until the computer has the text`() {
+        setUp(entry(w, "turn", "api"), caps = edit, term = """{"w":"$w","l":["make"],"in":""}""")
+        refusing = true
+        compose.onNodeWithTag("composer").performTextInput("ls")
+        send()
+        assertEquals(emptyList<String>(), sent)
+        compose.onNodeWithTag("composer").assertTextContains("ls")
+        refusing = false
+        send()
+        assertEquals(listOf("s e $w 0 ls", "s k $w enter"), sent)
+        compose.onAllNodesWithText("ls").assertCountEquals(0)
+    }
+
+    @Test
+    fun `an edit refused offline is sent once the computer is back, without Enter`() {
+        setUp(entry(w, "turn", "api"), caps = edit, term = """{"w":"$w","l":["make"],"in":""}""")
+        refusing = true
+        compose.onNodeWithTag("composer").performTextInput("ls")
+        online = false
+        compose.waitForIdle()
+        compose.mainClock.advanceTimeBy(2_000)
+        compose.onNodeWithTag("composer").assertTextContains("ls")
+        refusing = false
+        online = true
+        compose.waitForIdle()
+        assertEquals(listOf("s e $w 0 ls"), sent)
+    }
+
+    @Test
+    fun `without caps edit a refused message stays in the field and presses nothing`() {
+        setUp(entry(w, "turn", "api"))
+        refusing = true
+        compose.onNodeWithTag("composer").performTextInput("ls")
+        send()
+        compose.onNodeWithTag("composer").assertTextContains("ls")
+        assertEquals(emptyList<String>(), sent)
     }
 }

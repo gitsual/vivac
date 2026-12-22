@@ -1,6 +1,8 @@
 package dev.vivac.launcher.pc
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.Assert.assertNull
 import org.junit.Test
 
@@ -50,5 +52,15 @@ class InputSyncTest {
         assertEquals(0 to "a", sync.typed("a"))
         now = 9_000
         assertNull(sync.heard(null))
+    }
+
+    @Test
+    fun `a refused edit stays pending, the computer's view ignored, until it goes through`() {
+        assertEquals(0 to "hola", sync.typed("hola") { _, _ -> false })
+        assertTrue(sync.pending)
+        now += 10_000
+        assertNull(sync.heard("otra cosa"))
+        assertEquals("the whole difference again", 0 to "hola", sync.typed("hola") { _, _ -> true })
+        assertFalse(sync.pending)
     }
 }

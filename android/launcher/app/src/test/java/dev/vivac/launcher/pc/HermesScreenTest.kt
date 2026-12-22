@@ -36,7 +36,7 @@ class HermesScreenTest {
     private val w = "0xabc:9"
     private val sent = mutableListOf<String>()
     private var backs = 0
-    private val session = NativeSession { sent += it }
+    private val session = NativeSession { sent.add(it) }
 
     private fun show(tall: Int? = null) {
         session.setOnline(true); session.setVisible(true)

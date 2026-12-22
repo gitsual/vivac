@@ -15,20 +15,27 @@ class InputSync(private val clock: () -> Long = System::currentTimeMillis, priva
     private var base = ""
     private var typedAt: Long? = null
 
-    /** The field now reads [now]: the edit to send, erase count and text, or null when the computer already has it. */
-    fun typed(now: String): Pair<Int, String>? {
+    /** The field holds text the computer has not taken yet. */
+    val pending: Boolean get() = text != base
+
+    /**
+     * The field now reads [now]: the edit to send, erase count and text, or null when the computer already has it.
+     * [accept] sends it; refused, it stays pending and the next call sends the whole difference again.
+     */
+    fun typed(now: String, accept: (erase: Int, add: String) -> Boolean = { _, _ -> true }): Pair<Int, String>? {
         text = now
         typedAt = clock()
         if (now == base) return null
         val same = commonPrefix(base, now)
         val edit = base.codePointCount(same, base.length) to now.substring(same)
-        base = now
+        if (accept(edit.first, edit.second)) base = now
         return edit
     }
 
     /** The computer's prompt reads [remote] (null: no prompt seen): the text the field takes, or null to leave it. */
     fun heard(remote: String?): String? {
-        if (remote == null || remote == base || remote == base.trimEnd()) return null
+        // What the computer has not taken would be lost under its older view.
+        if (remote == null || pending || remote == base || remote == base.trimEnd()) return null
         val at = typedAt
         if (at != null && clock() - at < holdMs) return null
         base = remote

@@ -28,7 +28,7 @@ class NewSessionScreenTest {
     private val sent = mutableListOf<String>()
     private var backs = 0
     private var online by mutableStateOf(true)
-    private val session = NativeSession { sent += it }
+    private val session = NativeSession { sent.add(it) }
 
     private fun show(caps: String = """{"v":1,"sess":1,"send":1,"dirs":1,"launch":["claude","codex"]}""", dirs: String? = """{"d":[{"i":0,"label":"~/m2/a"},{"i":1,"label":"~/m2/b"}]}""") {
         session.setOnline(true); session.setVisible(true)

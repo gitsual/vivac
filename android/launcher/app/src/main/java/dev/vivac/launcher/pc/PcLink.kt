@@ -117,14 +117,14 @@ class PcLink(
     /** What the computer sends about its workspaces, unasked: `snap {json}`, `ws {json}` or `meta {json}`. */
     val nativeLines: SharedFlow<String> = news.asSharedFlow()
 
-    /** Sends [line] to the computer; dropped while it is not there, never kept for later. */
-    fun send(line: String) = post(Out(line))
+    /** Sends [line] to the computer; dropped while it is not there, never kept for later. False when dropped. */
+    fun send(line: String): Boolean = post(Out(line))
 
     /** Turns the computer's screen sharing on or off. */
-    fun screen(on: Boolean) = send(Pad.screen(on))
+    fun screen(on: Boolean) { send(Pad.screen(on)) }
 
     /** Sends a voice note (a whole WAV file): its line, then exactly its bytes. The computer does not answer. */
-    fun voice(wav: ByteArray) = post(Out(Pad.voice(wav.size), wav))
+    fun voice(wav: ByteArray) { post(Out(Pad.voice(wav.size), wav)) }
 
     /** Sends a voice note to one window (`s v W N` then the bytes); nothing for a bad key or size. Only for a computer that sent `caps.send`. */
     fun voiceTo(w: String, wav: ByteArray) {
@@ -132,9 +132,7 @@ class PcLink(
         post(Out(line, wav))
     }
 
-    private fun post(out: Out) {
-        if (live.value is PcState.Online) outbox.trySend(out)
-    }
+    private fun post(out: Out): Boolean = live.value is PcState.Online && outbox.trySend(out).isSuccess
 
     /**
      * Asks the computer for the launcher build it holds ([Pad.UPDATE]). The APK comes whole in memory (a few MB;

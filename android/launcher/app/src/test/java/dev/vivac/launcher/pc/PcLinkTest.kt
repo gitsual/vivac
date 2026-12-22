@@ -193,6 +193,18 @@ class PcLinkTest {
     }
 
     @Test
+    fun `send says whether the line was taken, never while the computer is not there`() {
+        val usb = FakeConn("OK arch")
+        val l = link { usb }
+        assertFalse(l.send("m 1 1"))
+        running(l) {
+            l.state.first { it is PcState.Online }
+            assertTrue(l.send("m 2 2"))
+        }
+        assertFalse(l.send("m 3 3"))
+    }
+
+    @Test
     fun `the first line after the key is that the link is on`() {
         val usb = FakeConn("OK arch")
         val l = link { usb }
