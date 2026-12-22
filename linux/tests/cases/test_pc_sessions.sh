@@ -419,9 +419,9 @@ subprocess.run([tool, "link", "on"], check=True, stdout=subprocess.DEVNULL)
 
 # 9. att: "ask" at a prompt, "done" for an unseen reply, omitted otherwise; a change of att alone sends one line
 import datetime
-def entry(kind, text="MARKER-secret"):
+def entry(kind, text="MARKER-secret", into=None):
     now = datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.%f")[:-3] + "Z"
-    open(log, "a").write(json.dumps({"type": kind, "uuid": "bbbb0001-0", "timestamp": now,
+    open(into or log, "a").write(json.dumps({"type": kind, "uuid": "bbbb0001-0", "timestamp": now,
                                      "message": {"role": kind, "content": [{"type": "text", "text": text}]}}) + "\n")
 def recs(l): return {x["w"]: x for x in jn(l)["s"]}
 def latest(c): return recs(c.kind("sess")[-1])
@@ -476,7 +476,58 @@ for _ in range(50):
 c = Pad(); c.send("n on")
 att(c, "0xa1:1", "done")
 
-# 10. an Attention that fails is logged and the records go out without att
+# 10. what clears "done": a pin, a valid s verb, the PC's focus. Nothing clears "ask"
+def lit(w="0xa1:1", into=None):
+    time.sleep(0.1); entry("assistant", into=into or log); att(c, w, "done")
+def quiet(w="0xa1:1", secs=1.5):
+    """No n sess from now on says done for w."""
+    n = len(c.lines); c.pump(secs)
+    if any(recs(l).get(w, {}).get("att") == "done" for l in c.lines[n:] if l.startswith("n sess ")): fail("%s lit done" % w)
+# a malformed or forbidden verb has no target: it clears nothing
+for bad in ("s k 0xa1:1 ctrl+c", "s k bad enter", "s k 0xa1:1 enter XYZ", "n pin 0xa1:99"):
+    c.send(bad)
+c.pump(1.5)
+if latest(c)["0xa1:1"].get("att") != "done": fail("a refused verb cleared done: %r" % latest(c)["0xa1:1"])
+# a valid verb whose window resolves clears, even when the key is then refused (the prompt is gone)
+open(sb + "/calls", "w").close()
+c.send("s k 0xa1:1 1 deadbeef"); att(c, "0xa1:1", None)
+if kcalls("send-key"): fail("a stale ask id pressed a key: %r" % kcalls("send-key"))
+for verb in ("s t 0xa1:1 hi", "s k 0xa1:1 esc"):
+    lit(); c.send(verb); att(c, "0xa1:1", None)
+lit(); c.f.write(("s v 0xa1:1 %d\n" % len(wav)).encode() + wav); att(c, "0xa1:1", None)
+time.sleep(1.2)
+# the pin: clears, and a turn that finishes while it is watched never lights, not even after unpinning
+lit(); c.send("n pin 0xa1:1"); att(c, "0xa1:1", None)
+time.sleep(0.1); entry("assistant"); quiet()
+c.send("n pin -"); quiet()
+# two sessions on one desktop: opening one leaves the other lit
+sid2 = "22222222-2222-2222-2222-222222222222"
+json.dump({"pid": 202, "sessionId": sid2, "cwd": home + "/proj"}, open(home + "/.claude/sessions/202.json", "w"))
+log2 = home + "/.claude/projects/p/%s.jsonl" % sid2
+open(log2, "w").close()
+screen(7001, 2, fixture("claude-idle"))
+lit("0xa1:2", log2); lit("0xa1:1")
+c.send("n pin 0xa1:1"); att(c, "0xa1:1", None); c.send("n pin -")
+if latest(c)["0xa1:2"].get("att") != "done": fail("the sibling lost done: %r" % latest(c)["0xa1:2"])
+# PC focus: the kitty of the active window, and only the tab it shows
+def front(first):
+    put("%s/fk/kitty-7001.ls" % sb, json.dumps([{"id": 1, "is_focused": True, "tabs": [
+        {"id": 1, "is_active": first, "windows": [dict(win(1, CLAUDE), is_active=True)]},
+        {"id": 2, "is_active": not first, "windows": [dict(win(2, CLAUDE), is_active=True)]}]}]))
+front(True); lit("0xa1:1")
+put(sb + "/hypr/active.json", json.dumps({"pid": 7001, "address": "0xa1"}))
+att(c, "0xa1:1", None, 9)
+if latest(c)["0xa1:2"].get("att") != "done": fail("focus cleared the other tab: %r" % latest(c)["0xa1:2"])
+time.sleep(0.1); entry("assistant"); quiet("0xa1:1")
+# nothing clears ask: not the pin, not a verb, not the focus
+screen(7001, 2, fixture("claude-bash-permission")); att(c, "0xa1:2", "ask")
+front(False)
+c.send("n pin 0xa1:2"); c.send("s t 0xa1:2 hi"); c.send("s k 0xa1:2 1 deadbeef")
+c.pump(6.0)
+if latest(c)["0xa1:2"].get("att") != "ask": fail("looking cleared ask: %r" % latest(c)["0xa1:2"])
+c.send("n pin -"); put(sb + "/hypr/active.json", "{}")
+
+# 11. an Attention that fails is logged and the records go out without att
 import contextlib, io
 loader = importlib.machinery.SourceFileLoader("pad", tool)
 pad = importlib.util.module_from_spec(importlib.util.spec_from_loader("pad", loader)); loader.exec_module(pad)
