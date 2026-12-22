@@ -10,6 +10,7 @@ import android.content.pm.ApplicationInfo
 import android.content.pm.LauncherApps
 import android.os.Process
 import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.junit4.createEmptyComposeRule
 import androidx.compose.ui.test.longClick
 import androidx.compose.ui.test.onNodeWithContentDescription
@@ -221,6 +222,21 @@ class MainActivityTest {
         compose.onRoot().performTouchInput { swipeUp() }
         deliver(Intent(Intent.ACTION_VIEW))
         compose.onNodeWithContentDescription("Buscar en el petate").assertExists()
+    }
+
+    @Test
+    fun `the chosen speech model is still chosen when vivac is created again`() {
+        start()
+        compose.onNodeWithContentDescription("Ajustes del sistema").performClick()
+        compose.onNodeWithText("Ajustes de vivac").performSemanticsAction(SemanticsActions.OnClick)
+        compose.onNodeWithText("Rápido (base)").performSemanticsAction(SemanticsActions.OnClick)
+
+        scenario.recreate()
+
+        assertEquals("BASE", prefs.getString("speechModel", null))
+        compose.onNodeWithContentDescription("Ajustes del sistema").performClick()
+        compose.onNodeWithText("Ajustes de vivac").performSemanticsAction(SemanticsActions.OnClick)
+        compose.onNodeWithText("Rápido (base)").assertIsSelected()
     }
 
     @Test

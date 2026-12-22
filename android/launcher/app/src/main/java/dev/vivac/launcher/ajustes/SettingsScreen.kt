@@ -29,6 +29,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
@@ -40,6 +41,9 @@ import androidx.compose.ui.unit.sp
 import dev.vivac.launcher.core.Gesture
 import dev.vivac.launcher.core.IconPackInfo
 import dev.vivac.launcher.core.IconStyle
+import dev.vivac.launcher.pc.ModelFailure
+import dev.vivac.launcher.pc.ModelState
+import dev.vivac.launcher.pc.SpeechModel
 import dev.vivac.launcher.theme.Brand
 import dev.vivac.launcher.theme.Contours
 import dev.vivac.launcher.theme.Ink
@@ -86,7 +90,12 @@ data class SettingsState(
     val twoFinger: Map<dev.vivac.launcher.core.TwoFinger, Pair<Gesture, String?>> = emptyMap(),
     val currentCamp: String? = null,
     val veil: dev.vivac.launcher.core.Veil = dev.vivac.launcher.core.Veil.MEDIO,
+    /** The speech models, or null where dictation is not wired. */
+    val speech: SpeechChoice? = null,
 )
+
+/** The speech models as settings shows them: the chosen one, where each stands and which waits for a yes. */
+class SpeechChoice(val selected: SpeechModel, val states: Map<SpeechModel, ModelState>, val asking: SpeechModel? = null)
 
 /** What each choice on the settings screen does. */
 class SettingsActions(
@@ -126,6 +135,11 @@ class SettingsActions(
     val chooseIconPack: (String) -> Unit = {},
     val toggleContacts: () -> Unit = {},
     val toggleCalendar: () -> Unit = {},
+    val chooseSpeechModel: (SpeechModel) -> Unit = {},
+    val downloadModel: (SpeechModel) -> Unit = {},
+    val confirmDownload: () -> Unit = {},
+    val declineDownload: () -> Unit = {},
+    val deleteModel: (SpeechModel) -> Unit = {},
 )
 
 /** vivac's settings: one screen, grouped as the camp is (home, petate, notices, gestures, copies). */
@@ -203,6 +217,14 @@ fun SettingsScreen(state: SettingsState, act: SettingsActions) {
             Toggle("Tailscale con datos móviles", "Buscar el ordenador por Tailscale también con datos móviles, que gasta datos. Apagado, solo por Wi-Fi o cable.", state.tsOnCell, act.toggleTsOnCell)
             dev.vivac.launcher.pc.UpdateButton(state.updating, state.pcOnline, act.updateFromPc, Modifier.fillMaxWidth())
 
+            state.speech?.let { speech ->
+                Section("DICTADO")
+                Text("Modelos para transcribir la voz en el móvil. Se descargan una vez y se quedan aquí.", style = Type.small)
+                speech.states.forEach { (model, modelState) ->
+                    ModelEntry(model, modelState, chosen = model == speech.selected, asking = model == speech.asking, act = act)
+                }
+            }
+
             Section("GESTOS")
             GestureRow("Deslizar hacia arriba", state.swipeUp, state.swipeUpApp, state.apps, act.setSwipeUp)
             GestureRow("Deslizar hacia abajo", state.swipeDown, state.swipeDownApp, state.apps, act.setSwipeDown)
@@ -237,6 +259,53 @@ fun SettingsScreen(state: SettingsState, act: SettingsActions) {
         }
     }
 }
+
+/** One speech model: choosing it, its size and state, and the one thing that can be done with it now. */
+@Composable
+private fun ModelEntry(model: SpeechModel, state: ModelState, chosen: Boolean, asking: Boolean, act: SettingsActions) {
+    val size = "${(model.bytes + MB / 2) / MB} MB"
+    Column(
+        Modifier
+            .fillMaxWidth()
+            .testTag("model ${model.name}")
+            .clip(RoundedCornerShape(16.dp))
+            .background(Ink.surface)
+            .padding(horizontal = 14.dp, vertical = 10.dp),
+        verticalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+        Choice(if (model == SpeechModel.SMALL) "Preciso (small)" else "Rápido (base)", chosen) { act.chooseSpeechModel(model) }
+        Text("$size · ${describe(model, state)}", style = Type.small)
+        if (asking) {
+            Text("Estás con datos móviles o en una red de uso limitado. ¿Descargar $size?", style = Type.small.copy(color = Ink.accentText))
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Choice("Descargar ahora", false, act.confirmDownload)
+                Choice("Cancelar", false, act.declineDownload)
+            }
+            return@Column
+        }
+        when (state) {
+            is ModelState.Missing -> Choice(if (state.partial > 0) "Reanudar" else "Descargar", false) { act.downloadModel(model) }
+            is ModelState.Failed -> Choice("Reintentar", false) { act.downloadModel(model) }
+            // The chosen one is what dictation needs; only the other can go.
+            ModelState.Ready -> if (!chosen) Choice("Borrar", false) { act.deleteModel(model) }
+            is ModelState.Downloading, ModelState.Verifying -> Unit
+        }
+    }
+}
+
+private fun describe(model: SpeechModel, state: ModelState) = when (state) {
+    is ModelState.Missing -> if (state.partial > 0) "A medias (${state.partial * 100 / model.bytes} %)" else "Sin descargar"
+    is ModelState.Downloading -> "Descargando ${state.done * 100 / state.total} %"
+    ModelState.Verifying -> "Comprobando…"
+    ModelState.Ready -> "Descargado"
+    is ModelState.Failed -> when (state.why) {
+        ModelFailure.Network -> "La descarga se ha cortado"
+        ModelFailure.NoSpace -> "No hay espacio libre suficiente"
+        ModelFailure.Corrupt -> "El archivo llegó dañado"
+    }
+}
+
+private const val MB = 1_000_000L
 
 @Composable
 private fun Section(title: String) {

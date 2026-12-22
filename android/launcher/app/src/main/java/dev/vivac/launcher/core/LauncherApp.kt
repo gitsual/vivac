@@ -73,6 +73,8 @@ fun LauncherApp(
     native: (@Composable (Modifier) -> Unit)? = null,
     /** The composers' unsent text by window; the activity's outlives its recreation. */
     drafts: dev.vivac.launcher.pc.Drafts = remember { dev.vivac.launcher.pc.Drafts() },
+    /** The speech models, for settings to choose and download; null where dictation is not wired. */
+    models: dev.vivac.launcher.pc.ModelGate? = null,
 ) {
     val micPort = mic ?: dev.vivac.launcher.pc.rememberMicPermission()
     val voicePort = voice?.let { remember(it, micPort) { dev.vivac.launcher.pc.VoicePort(it, micPort, actions::say) } }
@@ -358,6 +360,9 @@ fun LauncherApp(
                     iconStyle = launcher.iconStyle, iconPack = launcher.iconPack, packs = actions.iconPacks(),
                     contacts = launcher.searchContacts, calendar = launcher.searchCalendar, files = launcher.searchFiles, protectHidden = launcher.protectHidden, veil = launcher.veil, blurSheets = launcher.blurSheets, blurWallpaper = launcher.blurWallpaper, twoFinger = launcher.twoFinger, camps = launcher.camps, currentCamp = launcher.currentCamp,
                     apps = launcher.visibleApps(), swipeUpApp = launcher.swipeUpApp, swipeDownApp = launcher.swipeDownApp,
+                    speech = models?.let {
+                        dev.vivac.launcher.ajustes.SpeechChoice(launcher.speechModel, dev.vivac.launcher.pc.SpeechModel.entries.associateWith(it::state), it.asking)
+                    },
                 ),
                 SettingsActions(
                     toggleLock = launcher::toggleLock, toggleWallpaper = launcher::toggleWallpaper, changeWallpaper = launcher::changeWallpaper,
@@ -368,6 +373,8 @@ fun LauncherApp(
                     becomeHome = launcher::becomeHome, close = { launcher.back() },
                     chooseIcons = launcher::chooseIcons, chooseIconPack = launcher::chooseIconPack,
                     toggleContacts = launcher::toggleContacts, toggleCalendar = launcher::toggleCalendar,
+                    chooseSpeechModel = launcher::chooseSpeechModel, downloadModel = { models?.request(it) }, confirmDownload = { models?.confirm() },
+                    declineDownload = { models?.decline() }, deleteModel = { models?.delete(it) },
                 ),
             )
             Screen.AVISOS -> {

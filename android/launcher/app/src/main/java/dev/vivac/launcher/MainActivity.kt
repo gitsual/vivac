@@ -96,7 +96,7 @@ class MainActivity : ComponentActivity() {
             val counts by Dots.liveCounts.collectAsState()
             CompositionLocalProvider(LocalDots provides dots, dev.vivac.launcher.apps.LocalCounts provides counts, dev.vivac.launcher.apps.LocalAppIcons provides icons) {
                 val connections by status.live.collectAsState()
-                facts?.let { LauncherApp(launcher, stamp, it, actions, views, drag, connections, pc, voice, installer = apkInstaller, ownVersion = ownVersion, drafts = speech.drafts) }
+                facts?.let { LauncherApp(launcher, stamp, it, actions, views, drag, connections, pc, voice, installer = apkInstaller, ownVersion = ownVersion, drafts = speech.drafts, models = speech.models) }
             }
         }
     }
