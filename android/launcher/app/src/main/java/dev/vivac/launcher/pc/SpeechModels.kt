@@ -1,6 +1,9 @@
 package dev.vivac.launcher.pc
 
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateMapOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import java.io.File
 import java.io.FileOutputStream
 import java.io.IOException
@@ -8,6 +11,10 @@ import java.io.InputStream
 import java.nio.file.Files
 import java.nio.file.StandardCopyOption
 import java.security.MessageDigest
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 
 /** The speech models vivac can use, as published in ggerganov/whisper.cpp. None is bundled in the APK. */
 enum class SpeechModel(val file: String, val bytes: Long, val sha256: String) {
@@ -90,19 +97,41 @@ class ModelStore(
             part.delete()
             return ModelState.Failed(ModelFailure.Corrupt)
         }
-        Files.move(part.toPath(), file(model).toPath(), StandardCopyOption.ATOMIC_MOVE)
+        Files.move(part.toPath(), path(model).toPath(), StandardCopyOption.ATOMIC_MOVE)
         return ModelState.Ready
     }
 
+    /**
+     * For a model the engine would not load: hashes it again and deletes it on a mismatch, so it can be downloaded
+     * anew. True when it was damaged. Blocks, like [download].
+     */
+    fun recheck(model: SpeechModel): Boolean {
+        if (state(model) != ModelState.Ready) return false
+        states[model] = ModelState.Verifying
+        val damaged = !matches(path(model), expect(model))
+        if (damaged) path(model).delete()
+        states[model] = onDisk(model)
+        return damaged
+    }
+
+    /** Removes the model and what is left of its download; nothing happens while it is in use by one. */
+    fun delete(model: SpeechModel): Unit = synchronized(this) {
+        if (busy(model)) return
+        path(model).delete()
+        part(model).delete()
+        states[model] = onDisk(model)
+    }
+
+    /** The model's file, only once it is verified. */
+    fun file(model: SpeechModel): File? = path(model).takeIf { state(model) == ModelState.Ready }
+
+    private fun busy(model: SpeechModel) = state(model).let { it is ModelState.Downloading || it == ModelState.Verifying }
+
     /** One download of a model at a time, and none of one that is already here. */
     private fun claim(model: SpeechModel, check: ModelCheck): Boolean = synchronized(this) {
-        when (state(model)) {
-            is ModelState.Downloading, ModelState.Verifying, ModelState.Ready -> false
-            else -> {
-                states[model] = ModelState.Downloading(0, check.bytes)
-                true
-            }
-        }
+        if (busy(model) || state(model) == ModelState.Ready) return false
+        states[model] = ModelState.Downloading(0, check.bytes)
+        true
     }
 
     private fun write(model: SpeechModel, check: ModelCheck, opened: Opened, part: File) {
@@ -137,9 +166,9 @@ class ModelStore(
         return digest.digest().joinToString("") { "%02x".format(it) } == check.sha256
     }
 
-    private fun onDisk(model: SpeechModel) = if (file(model).exists()) ModelState.Ready else ModelState.Missing(part(model).length())
+    private fun onDisk(model: SpeechModel) = if (path(model).exists()) ModelState.Ready else ModelState.Missing(part(model).length())
 
-    private fun file(model: SpeechModel) = File(dir, model.file)
+    private fun path(model: SpeechModel) = File(dir, model.file)
 
     private fun part(model: SpeechModel) = File(dir, model.file + ".part")
 
@@ -148,5 +177,47 @@ class ModelStore(
 
         /** Room left to the rest of the phone after a download. */
         const val SPARE_SPACE = 50L * 1024 * 1024
+    }
+}
+
+/**
+ * What the screens use to get a model: the chosen one, and downloads that run in [scope] and, on mobile data or a
+ * metered network, wait for the user to say yes. Nothing is requested until then.
+ */
+class ModelGate(
+    private val store: ModelStore,
+    private val metered: () -> Boolean,
+    private val selected: () -> SpeechModel,
+    private val scope: CoroutineScope,
+    private val io: CoroutineDispatcher = Dispatchers.IO,
+) {
+    /** The model whose download is waiting for an answer about mobile data. */
+    var asking by mutableStateOf<SpeechModel?>(null)
+        private set
+
+    val chosen: SpeechModel get() = selected()
+
+    fun state(model: SpeechModel) = store.state(model)
+
+    /** The chosen model's file, or null while it cannot be used. */
+    fun file() = store.file(chosen)
+
+    fun request(model: SpeechModel) {
+        if (metered()) asking = model else start(model)
+    }
+
+    fun confirm() {
+        asking?.let(::start)
+        asking = null
+    }
+
+    fun decline() {
+        asking = null
+    }
+
+    fun delete(model: SpeechModel) = store.delete(model)
+
+    private fun start(model: SpeechModel) {
+        scope.launch(io) { store.download(model) }
     }
 }

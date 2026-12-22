@@ -4,9 +4,12 @@ import java.io.File
 import java.io.IOException
 import java.io.InputStream
 import java.security.MessageDigest
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
@@ -256,6 +259,118 @@ class SpeechModelsTest {
 
     @Test fun `free space comes from the models folder unless told otherwise`() {
         val store = ModelStore(dir, serves(content), expect = { ModelCheck(content.size.toLong(), sha(content)) })
+
+        store.download(small)
+
+        assertEquals(ModelState.Ready, store.state(small))
+    }
+
+    private var metered = false
+    private var choice = SpeechModel.SMALL
+
+    private fun gate(store: ModelStore) =
+        ModelGate(store, metered = { metered }, selected = { choice }, scope = CoroutineScope(Dispatchers.Unconfined), io = Dispatchers.Unconfined)
+
+    @Test fun `on a free network a download starts at once`() {
+        val source = serves(content)
+        val gate = gate(store(source))
+
+        gate.request(small)
+
+        assertEquals(null, gate.asking)
+        assertEquals(listOf(0L), source.asked)
+        assertEquals(ModelState.Ready, gate.state(small))
+    }
+
+    @Test fun `on mobile data it asks, and declining requests nothing`() {
+        metered = true
+        val source = serves(content)
+        val gate = gate(store(source))
+
+        gate.request(small)
+        assertEquals(small, gate.asking)
+
+        gate.decline()
+
+        assertEquals(null, gate.asking)
+        assertEquals(emptyList<Long>(), source.asked)
+        assertEquals(ModelState.Missing(0), gate.state(small))
+    }
+
+    @Test fun `on mobile data a confirmed download starts`() {
+        metered = true
+        val source = serves(content)
+        val gate = gate(store(source))
+
+        gate.confirm()
+        assertEquals("nothing was asked", emptyList<Long>(), source.asked)
+
+        gate.request(small)
+        gate.confirm()
+
+        assertEquals(null, gate.asking)
+        assertEquals(listOf(0L), source.asked)
+        assertEquals(ModelState.Ready, gate.state(small))
+    }
+
+    @Test fun `the chosen model gives its file only once it is ready`() {
+        val gate = gate(store(serves(content)))
+        assertEquals(small, gate.chosen)
+        assertEquals(null, gate.file())
+
+        gate.request(small)
+
+        assertEquals(file, gate.file())
+        choice = SpeechModel.BASE
+        assertEquals(SpeechModel.BASE, gate.chosen)
+        assertEquals(null, gate.file())
+    }
+
+    @Test fun `a model that would not load is hashed again, and goes if it is damaged`() {
+        dir.mkdirs()
+        file.writeBytes(content)
+        val store = store(serves(content))
+
+        assertFalse(store.recheck(small))
+        assertEquals(ModelState.Ready, store.state(small))
+
+        file.writeBytes(content.copyOf().also { it[0] = 99 })
+
+        assertTrue(store.recheck(small))
+        assertEquals(ModelState.Missing(0), store.state(small))
+        assertFalse(file.exists())
+        assertFalse("nothing left to check", store.recheck(small))
+    }
+
+    @Test fun `deleting removes that model and its partial file, and no other`() {
+        dir.mkdirs()
+        file.writeBytes(content)
+        part.writeBytes(content)
+        val other = File(dir, SpeechModel.BASE.file).apply { writeBytes(content) }
+        val gate = gate(store(serves(content)))
+
+        gate.delete(small)
+
+        assertFalse(file.exists())
+        assertFalse(part.exists())
+        assertTrue(other.exists())
+        assertEquals(ModelState.Missing(0), gate.state(small))
+        assertEquals(ModelState.Ready, gate.state(SpeechModel.BASE))
+    }
+
+    @Test fun `a model being downloaded is not deleted`() {
+        lateinit var store: ModelStore
+        val source = FakeSource({
+            object : InputStream() {
+                val inner = content.inputStream()
+                override fun read(): Int = error("read in blocks")
+                override fun read(b: ByteArray, off: Int, len: Int): Int {
+                    store.delete(small)
+                    return inner.read(b, off, len)
+                }
+            }.let { Opened(0, it) }
+        })
+        store = store(source)
 
         store.download(small)
 
