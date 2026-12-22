@@ -484,8 +484,8 @@ def launch(kitty, binary, directory, home=None):
 class Target:
     """A window the phone named, checked just now."""
 
-    def __init__(self, addr, kid, path, agent, kitty):
-        self.addr, self.kid, self.path, self.agent, self.kitty = addr, kid, path, agent, kitty
+    def __init__(self, addr, kid, path, agent, kitty, pid=None):
+        self.addr, self.kid, self.path, self.agent, self.kitty, self.pid = addr, kid, path, agent, kitty, pid
 
 
 def resolve(w, clients, kitty_socket, kitty=None, need_agent=True):
@@ -504,7 +504,7 @@ def resolve(w, clients, kitty_socket, kitty=None, need_agent=True):
     agent = agent_of(win)
     if need_agent and agent == "none":
         return None
-    return Target(addr, kid, path, agent, kitty)
+    return Target(addr, kid, path, agent, kitty, agent_pid(win))
 
 
 def read_screen(target):
@@ -568,6 +568,174 @@ def accept_trust(target, folder):
         if _kitty(target.path, ["send-key", "--match", "id:%d" % target.kid, key], target.kitty, timeout=SEND_TIMEOUT) is None:
             return False
     return True
+
+
+# --- Claude's permission mode -----------------------------------------------------------------------
+# The footer row of each mode as Claude Code 2.1.355 prints it (read off a real screen on 2026-12-22). Shift+Tab
+# walks a cycle whose members depend on how Claude was started: bypass is only in it when the launch allowed it.
+MODE_ROW = re.compile(r"^(?:⏵⏵|⏸)\s*(auto mode|manual mode|accept edits|plan mode|bypass permissions) on\b")
+MODES = {"auto mode": "auto", "manual mode": "manual", "accept edits": "edits", "plan mode": "plan", "bypass permissions": "bypass"}
+MODE_SETTLE, MODE_WAIT = 0.25, 1.5  # how often, and how long, the screen is read again after one press
+
+
+def foot_mode(text):
+    """Pure. The permission mode in the last rows of a Claude screen: auto, manual, edits, plan, bypass; None unknown."""
+    for line in reversed(_clean(text)[-4:]):
+        m = MODE_ROW.match(line.strip())
+        if m:
+            return MODES[m.group(1)]
+    return None
+
+
+def set_mode(target, want):
+    """Shift+Tab in that window until its footer shows WANT; it stops where it started when WANT is not in the cycle,
+    and presses nothing while the footer can not be read."""
+    if want not in MODES.values():
+        return False
+    start = now = foot_mode(read_screen(target))
+    if start is None:
+        return False
+    for _ in range(len(MODES)):
+        if now == want:
+            return True
+        if _kitty(target.path, ["send-key", "--match", "id:%d" % target.kid, "shift+tab"], target.kitty, timeout=SEND_TIMEOUT) is None:
+            return False
+        before, deadline = now, time.monotonic() + MODE_WAIT
+        while True:
+            time.sleep(MODE_SETTLE)
+            now = foot_mode(read_screen(target))
+            if now != before or time.monotonic() >= deadline:
+                break
+        if now is None or now == start:
+            return False
+    return now == want
+
+
+# --- the conversation of a Claude window, from its own transcript ------------------------------------------
+# Claude draws on the alternate screen, so kitty keeps no scrollback of it: what was said comes from the transcript
+# (~/.claude/projects/<folder>/<session>.jsonl, the session named by ~/.claude/sessions/<pid>.json).
+HIST_ITEMS, HIST_CHARS, HIST_TEXT, HIST_TAIL = 80, 24000, 2000, 1_500_000
+SESSION_ID = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$")
+REMINDER = re.compile(r"<system-reminder>.*?</system-reminder>", re.S)
+TOOL_HINT = ("description", "command", "file_path", "path", "pattern", "url", "query", "prompt")
+
+
+def _text(s):
+    s = "".join(ch for ch in s if ch in "\n\t" or (ch >= " " and ch != "\x7f")).strip()
+    return s if len(s) <= HIST_TEXT else s[:HIST_TEXT - 1] + "…"
+
+
+def _prompt(content):
+    """What a person typed, from a user message; None for tool results, command output and empty text."""
+    if isinstance(content, list):
+        content = "\n".join(b.get("text", "") for b in content if isinstance(b, dict) and b.get("type") == "text")
+    if not isinstance(content, str):
+        return None
+    s = REMINDER.sub("", content).strip()
+    if s.startswith("<local-command"):
+        return None
+    name = re.search(r"<command-name>(.*?)</command-name>", s, re.S)
+    if name:
+        args = re.search(r"<command-args>(.*?)</command-args>", s, re.S)
+        s = (name.group(1) + " " + (args.group(1) if args else "")).strip()
+    return _text(s) or None
+
+
+def _tool(block):
+    name = str(block.get("name", "tool"))[:40]
+    args = block.get("input") if isinstance(block.get("input"), dict) else {}
+    hint = next((args[k] for k in TOOL_HINT if isinstance(args.get(k), str) and args[k].strip()), "")
+    hint = hint.strip().splitlines()[0][:120] if hint else ""
+    return name + " · " + hint if hint else name
+
+
+def history(lines):
+    """Pure. The newest prompts (r "u"), replies (r "a") and tool calls (r "t") of transcript LINES, each with a
+    stable id; subagents, meta and summary entries, thinking and tool results are left out; cut to the limits."""
+    out = []
+    for raw in lines:
+        try:
+            o = json.loads(raw)
+        except ValueError:
+            continue
+        if not isinstance(o, dict) or o.get("isSidechain") or o.get("isMeta") or o.get("isCompactSummary"):
+            continue
+        uid = o.get("uuid")
+        msg = o.get("message")
+        if not isinstance(uid, str) or len(uid) < 8 or not isinstance(msg, dict):
+            continue
+        if o.get("type") == "user":
+            t = _prompt(msg.get("content"))
+            if t:
+                out.append({"id": uid[:8], "r": "u", "t": t})
+        elif o.get("type") == "assistant" and isinstance(msg.get("content"), list):
+            n = 0
+            for b in msg["content"]:
+                if not isinstance(b, dict):
+                    continue
+                if b.get("type") == "text":
+                    item = ("a", _text(b.get("text", "") if isinstance(b.get("text"), str) else ""))
+                elif b.get("type") == "tool_use":
+                    item = ("t", _text(_tool(b)))
+                else:
+                    continue
+                if item[1]:
+                    out.append({"id": uid[:8] + ("." + str(n) if n else ""), "r": item[0], "t": item[1]})
+                    n += 1
+    kept, size = [], 0
+    for e in reversed(out):
+        if len(kept) >= HIST_ITEMS or size + len(e["t"]) > HIST_CHARS:
+            break
+        kept.append(e)
+        size += len(e["t"])
+    return kept[::-1]
+
+
+def transcript_path(pid, home=None):
+    """The transcript of the Claude process PID, from its session file; None when there is none (yet)."""
+    if not isinstance(pid, int) or pid <= 0:
+        return None
+    home = home or os.path.expanduser("~")
+    try:
+        with open(os.path.join(home, ".claude", "sessions", "%d.json" % pid), encoding="utf-8") as f:
+            info = json.load(f)
+    except (OSError, ValueError):
+        return None
+    sid = info.get("sessionId") if isinstance(info, dict) else None
+    if not isinstance(sid, str) or not SESSION_ID.match(sid):
+        return None
+    root = os.path.join(home, ".claude", "projects")
+    cwd = info.get("cwd") if isinstance(info.get("cwd"), str) else ""
+    guess = os.path.join(root, re.sub(r"[^A-Za-z0-9]", "-", cwd), sid + ".jsonl")
+    if cwd and os.path.isfile(guess):
+        return guess
+    try:
+        folders = os.listdir(root)
+    except OSError:
+        return None
+    return next((p for p in (os.path.join(root, d, sid + ".jsonl") for d in folders) if os.path.isfile(p)), None)
+
+
+def read_history(path):
+    """history() of the last HIST_TAIL bytes of the transcript at PATH; None when it can not be read."""
+    try:
+        with open(path, "rb") as f:
+            f.seek(0, os.SEEK_END)
+            size = f.tell()
+            f.seek(max(0, size - HIST_TAIL))
+            data = f.read()
+    except OSError:
+        return None
+    lines = data.decode("utf-8", "replace").splitlines()
+    return history(lines[1:] if size > HIST_TAIL else lines)
+
+
+def agent_pid(window):
+    """The pid of the agent process in one `kitty @ ls` window, or None."""
+    for proc in window.get("foreground_processes") or [] if isinstance(window, dict) else []:
+        if isinstance(proc, dict) and _agent_cmd(proc.get("cmdline")) != "none" and isinstance(proc.get("pid"), int):
+            return proc["pid"]
+    return None
 
 
 def main(argv):

@@ -189,6 +189,97 @@ t = mod.Target("0xa1", 3, "/run/k", "claude", "kitty")
 check(mod.accept_trust(t, "/home/u/other") is False and sent == [], "another folder must not be accepted: %r" % sent)
 check(mod.accept_trust(t, "/home/u/proj") is True and sent == ["down", "enter"], "keys sent: %r" % sent)
 
+# --- Claude's permission mode, read from its footer (real strings of 2.1.355) and cycled with shift+tab -----------
+FOOT = "─────\n❯ \n─────\n  Opus 5.6 │ proj\n  %s · ← 2 agents\n"
+MODES = {"auto": "⏵⏵ auto mode on (shift+tab to cycle)", "manual": "⏸ manual mode on",
+         "edits": "⏵⏵ accept edits on (shift+tab to cycle)", "plan": "⏸ plan mode on (shift+tab to cycle)",
+         "bypass": "⏵⏵ bypass permissions on (shift+tab to cycle) · esc to interrupt"}
+for name, foot in MODES.items():
+    check(mod.foot_mode(FOOT % foot) == name, "foot_mode %s: %r" % (name, mod.foot_mode(FOOT % foot)))
+check(mod.foot_mode(FOOT % "? for shortcuts") is None, "no mode row: unknown")
+check(mod.foot_mode("● I turned plan mode on (shift+tab to cycle) for you\n" + FOOT % MODES["auto"]) == "auto",
+      "only the last rows count, not a reply that quotes a footer")
+check(mod.foot_mode("") is None and mod.foot_mode(None) is None, "nothing on screen")
+
+cycle = ["auto", "manual", "edits", "plan"]
+at = [0]
+pressed = []
+def fake_kitty(path, args, kitty=None, stdin=None, timeout=0):
+    pressed.append(args[-1])
+    if args[-1] == "shift+tab":
+        at[0] = (at[0] + 1) % len(cycle)
+    return b""
+mod._kitty = fake_kitty
+mod.read_screen = lambda t: FOOT % MODES[cycle[at[0]]]
+mod.MODE_SETTLE = 0.0
+check(mod.set_mode(t, "plan") is True and cycle[at[0]] == "plan" and pressed == ["shift+tab"] * 3,
+      "auto to plan is three presses: %r" % pressed)
+pressed.clear()
+check(mod.set_mode(t, "plan") is True and pressed == [], "already there: nothing pressed")
+check(mod.set_mode(t, "bypass") is False and cycle[at[0]] == "plan" and len(pressed) == 4,
+      "a mode out of the cycle goes round once and stops where it started: %r" % pressed)
+pressed.clear()
+check(mod.set_mode(t, "nonsense") is False and pressed == [], "an unknown mode presses nothing")
+mod.read_screen = lambda t: FOOT % "? for shortcuts"
+check(mod.set_mode(t, "plan") is False and pressed == [], "an unreadable footer presses nothing")
+
+# --- the conversation of a Claude window, from its transcript: prompts, replies and tool calls, nothing else --------
+def jl(**o):
+    return json.dumps(o)
+LOG = [
+    jl(type="permission-mode", permissionMode="default"),
+    jl(type="user", uuid="u1aaaaaa-0", message={"role": "user", "content": "fix the <b>bug</b>\n<system-reminder>secret</system-reminder>"}),
+    jl(type="assistant", uuid="a1bbbbbb-0", message={"role": "assistant", "content": [{"type": "thinking", "thinking": "hmm"}, {"type": "text", "text": "Looking."}]}),
+    jl(type="assistant", uuid="a2cccccc-0", message={"role": "assistant", "content": [{"type": "tool_use", "name": "Bash", "input": {"command": "git status\nls", "description": "Show status"}}]}),
+    jl(type="user", uuid="r1dddddd-0", message={"role": "user", "content": [{"type": "tool_result", "content": "clean"}]}),
+    jl(type="assistant", uuid="a3eeeeee-0", isSidechain=True, message={"role": "assistant", "content": [{"type": "text", "text": "subagent"}]}),
+    jl(type="user", uuid="m1ffffff-0", isMeta=True, message={"role": "user", "content": "meta"}),
+    jl(type="user", uuid="c1000000-0", message={"role": "user", "content": "<command-name>/clear</command-name>\n<command-args></command-args>"}),
+    jl(type="user", uuid="c2000000-0", message={"role": "user", "content": "<local-command-stdout>done</local-command-stdout>"}),
+    jl(type="user", uuid="s1000000-0", isCompactSummary=True, message={"role": "user", "content": "This session is being continued"}),
+    "{not json",
+    jl(type="assistant", uuid="a4111111-0", message={"role": "assistant", "content": [{"type": "tool_use", "name": "Edit", "input": {"file_path": "/x/y.kt"}}, {"type": "text", "text": "Done."}]}),
+]
+h = mod.history(LOG)
+check(h == [
+    {"id": "u1aaaaaa", "r": "u", "t": "fix the <b>bug</b>"},
+    {"id": "a1bbbbbb", "r": "a", "t": "Looking."},
+    {"id": "a2cccccc", "r": "t", "t": "Bash · Show status"},
+    {"id": "c1000000", "r": "u", "t": "/clear"},
+    {"id": "a4111111", "r": "t", "t": "Edit · /x/y.kt"},
+    {"id": "a4111111.1", "r": "a", "t": "Done."},
+], "history: %r" % h)
+long = [jl(type="user", uuid="%08x-0" % i, message={"role": "user", "content": "p%d " % i + "x" * 3000}) for i in range(40)]
+h = mod.history(long)
+check(len(h) <= mod.HIST_ITEMS and sum(len(e["t"]) for e in h) <= mod.HIST_CHARS and h[-1]["t"].startswith("p39 "),
+      "history keeps the newest within its limits: %d items" % len(h))
+check(all(len(e["t"]) <= mod.HIST_TEXT for e in h), "each text is cut")
+
+import tempfile
+home = tempfile.mkdtemp()
+os.makedirs(os.path.join(home, ".claude", "sessions"))
+os.makedirs(os.path.join(home, ".claude", "projects", "-x-proj"))
+sid = "3f1b4f8c-0f99-47db-b8e2-14d3b9845f26"
+json.dump({"pid": 4242, "sessionId": sid, "cwd": "/x/proj"}, open(os.path.join(home, ".claude", "sessions", "4242.json"), "w"))
+log = os.path.join(home, ".claude", "projects", "-x-proj", sid + ".jsonl")
+check(mod.transcript_path(4242, home) is None, "no transcript yet: None")
+open(log, "w").write("\n".join(LOG) + "\n")
+check(mod.transcript_path(4242, home) == log, "transcript_path: %r" % mod.transcript_path(4242, home))
+check(mod.transcript_path(9999, home) is None and mod.transcript_path(None, home) is None, "an unknown pid has none")
+json.dump({"pid": 4243, "sessionId": "../../etc/passwd", "cwd": "/"}, open(os.path.join(home, ".claude", "sessions", "4243.json"), "w"))
+check(mod.transcript_path(4243, home) is None, "a session id that is no uuid is refused")
+check([e["id"] for e in mod.read_history(log)] == [e["id"] for e in mod.history(LOG)], "read_history reads the file")
+big = os.path.join(home, "big.jsonl")
+with open(big, "w") as f:
+    f.write("x" * (mod.HIST_TAIL + 10) + "\n")
+    f.write("\n".join(LOG) + "\n")
+check([e["id"] for e in mod.read_history(big)] == [e["id"] for e in mod.history(LOG)], "only the tail of a big file is read")
+check(mod.read_history(os.path.join(home, "missing.jsonl")) is None, "a missing file gives None")
+
+win = {"id": 3, "foreground_processes": [{"pid": 10, "cmdline": ["bash"]}, {"pid": 11, "cmdline": ["claude", "--x"]}]}
+check(mod.agent_pid(win) == 11, "agent_pid: %r" % mod.agent_pid(win))
+check(mod.agent_pid({"id": 3, "foreground_processes": [{"pid": 10, "cmdline": ["bash"]}]}) is None, "no agent, no pid")
+
 if fails:
     print("\n".join(fails), file=sys.stderr)
     sys.exit(1)

@@ -69,7 +69,12 @@ hermes, on every desktop >= 1 (w = "ADDR:KID", a, ws, agent, state needs|turn|wo
 ask), at most 24 and 16 KB, sent only when it changed. Polling runs only while someone is subscribed: 1 s while hot
 (10 s after a change, an s verb or a pin), else 5 s. "n pin W" / "n pin -" makes the PC send "n term {"w","l"}" (the
 screen of that one window, any desktop, at most 40 lines of 320 columns and 16 KiB) until unpinned; for an agent with a
-boxed prompt (claude) "l" is its output only, "in" what is typed in the prompt and "foot" the status rows under it.
+boxed prompt (claude) "l" is its output only, "in" what is typed in the prompt and "foot" the status rows under it;
+for claude "mode" is its permission mode (auto manual edits plan bypass) when its footer shows one. A pinned claude
+also gets "n hist {"w","all":[...]}" (caps.hist): its conversation from its own transcript, the newest prompts (r
+"u"), replies ("a") and tool calls ("t") with stable ids, at most 80 entries and 24000 characters; afterwards only
+"n hist {"w","add":[...]}" with the entries it has not had. "s m W MODE" (caps.mode) presses Shift+Tab in W until
+its footer shows MODE, at most one round of the cycle.
 "n dirs" asks for the folders a new session may start in; the answer "n dirs {"d":[{"i","label"}]}" (at most 12:
 the cwd of the live agent windows, then ~/.config/vivac/pc-dirs, each under $HOME) is frozen for that client until its
 next request, and "s new AGENT IDX" (AGENT claude or codex, IDX in that list, one per 5 s) runs kitty --detach
@@ -340,7 +345,7 @@ def load_agents():
 
 AGENTS = load_agents()
 AGENT_BIN = AGENTS.agent_bins() if AGENTS else {}  # the closed map of what "s new" may run
-CAPS = {"v": 1, "sess": 1, "send": 1, "dirs": 1, "edit": 1, "launch": sorted(AGENT_BIN), "snaps": 1}
+CAPS = {"v": 1, "sess": 1, "send": 1, "dirs": 1, "edit": 1, "launch": sorted(AGENT_BIN), "snaps": 1, "hist": 1, "mode": 1}
 SESIONES = os.environ.get("VIVAC_SESIONES") or shutil.which("sesiones") or os.path.expanduser("~/bin/sesiones")
 SYSTEMCTL = os.environ.get("VIVAC_SYSTEMCTL") or "systemctl"
 BUSCTL = os.environ.get("VIVAC_BUSCTL") or "busctl"
@@ -406,6 +411,7 @@ class Client(threading.Thread):
         self.sess_sent = None  # the n sess text last queued for this client
         self.pin = None  # (W, Target) the phone pinned, or None
         self.term_sent = None  # the lines last sent as n term
+        self.hist_sent = None  # (W, transcript path, ids) of the conversation last sent as n hist
         self.dirs_frozen = None  # [full path] the phone saw in its last "n dirs" answer; "s new" indexes into it
         self.launched_at = None  # monotonic time of this client's last launch
         self.snaps_frozen = []  # the photo paths of the last "n snaps" sent, by index
@@ -760,7 +766,7 @@ class Client(threading.Thread):
     def screen(self, rest, line):
         if rest in ("on", "off"):
             run_phone_screen(rest)
-        elif rest[:2] in ("k ", "t ", "e "):
+        elif rest[:2] in ("k ", "t ", "e ", "m "):
             self.targeted(rest, line)
         elif rest.startswith("new "):
             self.launch_new(rest[4:], line)
@@ -768,7 +774,8 @@ class Client(threading.Thread):
             self.warn("s", line)
 
     def targeted(self, rest, line):
-        """s k W COMBO [ASKID] / s t W TEXT / s e W N TEXT: queued for the window's own worker; anything malformed is ignored."""
+        """s k W COMBO [ASKID] / s t W TEXT / s e W N TEXT / s m W MODE: queued for the window's own worker; anything
+        malformed is ignored."""
         if AGENTS is None or link_is_off():
             return
         verb, _, args = rest.partition(" ")
@@ -788,6 +795,11 @@ class Client(threading.Thread):
                 self.warn("s", line)
                 return
             job = ("e", w, (int(count), text), None)
+        elif verb == "m":
+            if tail not in AGENTS.MODES.values():
+                self.warn("s", line)
+                return
+            job = ("m", w, tail, None)
         else:
             if AGENTS.clean_line(tail) is None:
                 return
@@ -819,6 +831,9 @@ class Client(threading.Thread):
                     AGENTS.press(target, arg, askid)
                 elif kind == "e":
                     AGENTS.edit(target, *arg)
+                elif kind == "m":
+                    if target.agent != "claude" or not AGENTS.set_mode(target, arg):
+                        log("s m %s: %s did not take mode %s" % (w, target.agent, arg))
                 else:
                     AGENTS.send_text(target, arg)
             except Exception as e:  # one bad job never stops the worker
@@ -907,13 +922,13 @@ class Client(threading.Thread):
         if not self.feed_on or AGENTS is None or link_is_off():
             return
         if w == "-":
-            self.pin, self.term_sent = None, None
+            self.pin, self.term_sent, self.hist_sent = None, None, None
             return
         target = AGENTS.resolve(w, hypr_json("clients"), kitty_socket, KITTY, need_agent=False) if AGENTS.W_RE.match(w) else None
         if target is None:
             self.warn("n", line)
             return
-        self.pin, self.term_sent = (w, target), None
+        self.pin, self.term_sent, self.hist_sent = (w, target), None, None
         FEED.touch()
         FEED.wake.set()
 
@@ -1108,6 +1123,7 @@ class HyprFeed:
     def __init__(self):
         self.lock = threading.Lock()
         self.subs = []
+        self.hist_cache = {}  # W -> ((path, size, mtime), entries)
         self.model = None
         self.trust = None  # (folder, monotonic deadline): a session the phone opened there may stop at Claude's trust dialog
         self.stop = None
@@ -1152,7 +1168,7 @@ class HyprFeed:
             self.subs.append(client)
             client.feed_clear()
             client.text_sent = {}
-            client.sess_sent, client.pin, client.term_sent = None, None, None
+            client.sess_sent, client.pin, client.term_sent, client.hist_sent = None, None, None, None
             client.feed = self
             client.feed_on = True
             if AGENTS is not None:
@@ -1336,6 +1352,9 @@ class HyprFeed:
                     seen[w] = {"w": w, "l": body}
                     if typed is not None:
                         seen[w].update({"in": typed, "foot": foot})
+                    mode = AGENTS.foot_mode(raw) if target.agent == "claude" else None
+                    if mode:
+                        seen[w]["mode"] = mode
             frame = seen[w]
             if frame is None:
                 continue
@@ -1344,6 +1363,51 @@ class HyprFeed:
                     client.term_sent = frame
                     self.write(client, [encode_n("term", frame)])
                     self.hot_until = time.monotonic() + TEXT_HOT
+        self.hist_tick(pinned)
+
+    def hist_tick(self, pinned):
+        """n hist for each pinned claude window whose transcript changed: all of it the first time (or after the
+        session changed), then only the entries the phone has not had."""
+        read = {}
+        for client, (w, target) in pinned:
+            if target.agent != "claude":
+                continue
+            if w not in read:
+                path = AGENTS.transcript_path(getattr(target, "pid", None))
+                try:
+                    st = os.stat(path) if path else None
+                except OSError:
+                    st = None
+                key = (path, st.st_size, st.st_mtime_ns) if st else None
+                cached = self.hist_cache.get(w)
+                if key is None:
+                    read[w] = None
+                elif cached and cached[0] == key:
+                    read[w] = (path, cached[1])
+                else:
+                    entries = AGENTS.read_history(path)
+                    if entries is not None:
+                        self.hist_cache[w] = (key, entries)
+                    read[w] = (path, entries) if entries is not None else None
+            got = read[w]
+            if got is None:
+                continue
+            path, entries = got
+            with self.lock:
+                if client not in self.subs or not client.pin or client.pin[0] != w or link_is_off():
+                    continue
+                sent = client.hist_sent
+                ids = [e["id"] for e in entries]
+                if sent is None or sent[0] != w or sent[1] != path:
+                    frame = {"w": w, "all": entries}
+                else:
+                    had = set(sent[2])
+                    new = [e for e in entries if e["id"] not in had]
+                    if not new:
+                        continue
+                    frame = {"w": w, "add": new}
+                client.hist_sent = (w, path, ids if sent is None or sent[0] != w or sent[1] != path else list(sent[2])[-400:] + [e["id"] for e in frame["add"]])
+                self.write(client, [encode_n("hist", frame)])
 
     def sweep_text(self, stop):
         """Starts one read per kitty window the subscribers look at (only windows with a socket, only the

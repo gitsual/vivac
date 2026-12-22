@@ -171,7 +171,7 @@ kinds = [l.split(" ", 2)[1] for l in a.lines]
 if kinds[:3] != ["caps", "snap", "sess"]: fail("order after n on: %r" % kinds)
 caps = jn(a.lines[0])
 power = caps.pop("power", None)
-if caps != {"v": 1, "sess": 1, "send": 1, "dirs": 1, "edit": 1, "launch": ["claude", "codex"], "snaps": 1}: fail("caps: %r" % caps)
+if caps != {"v": 1, "sess": 1, "send": 1, "dirs": 1, "edit": 1, "launch": ["claude", "codex"], "snaps": 1, "hist": 1, "mode": 1}: fail("caps: %r" % caps)
 if not isinstance(power, list) or not set(power) <= {"off", "reboot", "suspend"}: fail("caps power: %r" % power)
 sess = jn(a.kind("sess")[0])["s"]
 by = {x["w"]: x for x in sess}
@@ -212,6 +212,34 @@ a.send("n pin 0xa1:1")
 t = jn(a.wait(lambda l: l.startswith("n term ") and '"0xa1:1"' in l and '"in"' in l))
 if t["in"] != "" or not any("Opus 5.5" in x for x in t["foot"]): fail("input/foot: %r" % {k: t[k] for k in ("in", "foot")})
 if any("tokens" in x or x.startswith("\u2500\u2500\u2500") or x.startswith("\u276f") for x in t["l"]): fail("chrome left in the output: %r" % t["l"][-3:])
+if t.get("mode") != "bypass": fail("the footer's mode: %r" % t.get("mode"))
+# 4b. n hist: the conversation of a pinned claude, from its transcript; first all of it, then only what is new
+os.makedirs(home + "/.claude/sessions", exist_ok=True); os.makedirs(home + "/.claude/projects/p", exist_ok=True)
+sid = "3f1b4f8c-0f99-47db-b8e2-14d3b9845f26"
+json.dump({"pid": 201, "sessionId": sid, "cwd": home + "/proj"}, open(home + "/.claude/sessions/201.json", "w"))
+log = home + "/.claude/projects/p/%s.jsonl" % sid
+def say(uid, role, text):
+    c = text if role == "user" else [{"type": "text", "text": text}]
+    open(log, "a").write(json.dumps({"type": role, "uuid": uid + "-0", "message": {"role": role, "content": c}}) + "\n")
+say("aaaa0001", "user", "hola"); say("aaaa0002", "assistant", "buenas")
+h = jn(a.wait(lambda l: l.startswith("n hist ")))
+if h != {"w": "0xa1:1", "all": [{"id": "aaaa0001", "r": "u", "t": "hola"}, {"id": "aaaa0002", "r": "a", "t": "buenas"}]}: fail("n hist all: %r" % h)
+n0 = len(a.lines)
+say("aaaa0003", "user", "otra")
+h = jn(a.wait_after(n0, lambda l: l.startswith("n hist ")))
+if h != {"w": "0xa1:1", "add": [{"id": "aaaa0003", "r": "u", "t": "otra"}]}: fail("n hist add: %r" % h)
+a.pump(1.0)
+if len(a.kind("hist")) != 2: fail("an unchanged transcript was sent again: %d" % len(a.kind("hist")))
+# 4c. s m: shift+tab until the footer shows that mode; a mode it does not know presses nothing
+k0 = len(kcalls("send-key"))
+a.send("s m 0xa1:1 nonsense"); a.send("s m 0xdead:1 plan"); a.pump(0.8)
+if len(kcalls("send-key")) != k0: fail("a bad s m pressed a key")
+a.send("s m 0xa1:1 bypass"); a.pump(0.8)
+if len(kcalls("send-key")) != k0: fail("already in that mode, yet a key was pressed")
+a.send("s m 0xa1:1 plan"); a.pump(3.0)
+sent = kcalls("send-key")[k0:]
+if not sent or any(not c.endswith("send-key --match id:1 shift+tab") or "kitty-7001" not in c for c in sent): fail("s m keys: %r" % sent)
+if len(sent) > 5: fail("s m pressed more than one round: %d" % len(sent))
 a.send("n pin 0xa1:2"); a.wait(lambda l: l.startswith("n term ") and '"0xa1:2"' in l)
 a.send("n pin -"); a.pump(0.5); n = len(a.kind("term")); a.pump(1.0)
 if len(a.kind("term")) != n: fail("n term kept coming after n pin -")
@@ -220,6 +248,7 @@ if len(a.kind("term")) != n: fail("n term kept coming after n pin -")
 def drain(): time.sleep(0.8)
 def keys(): return [c for c in kcalls("send-key")]
 askid = ask["id"]
+open(sb + "/calls", "w").close()  # the mode keys of 4c are not this section's
 p = Pad()
 p.send("s k 0xa1:2 1 %s" % askid); drain()
 want = "kitty @ --to unix:%s/run/kitty-7001 send-key --match id:2 1" % sb
