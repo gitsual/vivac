@@ -66,7 +66,9 @@ shows app and title). Nothing while the link is off.
 Agent sessions (the phone's page -3; docs/bridge.md; the rules live in vivac-pc-agents). After n on the PC
 sends "n caps {...}" FIRST, then "n snap", then "n sess {"s":[...]}": every kitty window that runs claude, codex or
 hermes, on every desktop >= 1 (w = "ADDR:KID", a, ws, agent, state needs|turn|working|listen|"", title, last, dir,
-ask), at most 24 and 16 KB, sent only when it changed. Polling runs only while someone is subscribed: 1 s while hot
+ask, att), at most 24 and 16 KB, sent only when it changed. "att" is "ask" at a prompt, "done" for a finished turn not
+seen yet (a Claude reply in its transcript; a Codex seen going from working to idle) and left out otherwise; the
+seen-state is $XDG_STATE_HOME/vivac/pc-pad/attention.json. Polling runs only while someone is subscribed: 1 s while hot
 (10 s after a change, an s verb or a pin), else 5 s. "n pin W" / "n pin -" makes the PC send "n term {"w","l"}" (the
 screen of that one window, any desktop, at most 40 lines of 320 columns and 16 KiB) until unpinned; for an agent with a
 boxed prompt (claude) "l" is its output only, "in" what is typed in the prompt and "foot" the status rows under it;
@@ -1156,6 +1158,8 @@ class HyprFeed:
         self.pids_at = 0.0
         self.pool = None
         self.scanner = None  # the session scanner, made by the first sess tick
+        self.attention = None  # the seen-state behind "att": made once, kept when the last subscriber leaves
+        self.attention_lock = threading.Lock()
         self.sess_wake = threading.Event()  # a subscriber, a pin, an event, a stop: scan now
         self.sess_hot_until = 0.0  # monotonic: the fast session period lasts until then
         self.sess_key = None  # the n sess text of the last scan
@@ -1328,6 +1332,21 @@ class HyprFeed:
                 self.trust = None
                 return
 
+    def seen_state(self):
+        with self.attention_lock:
+            if self.attention is None:
+                self.attention = AGENTS.Attention(os.path.join(STATE, "attention.json"))
+            return self.attention
+
+    def attend(self, records, scanner):
+        """Adds "att" to the records; whatever goes wrong there, the sessions are still sent, without it."""
+        try:
+            self.seen_state().apply(records, scanner.meta, set(), lambda: None)
+        except Exception as e:
+            log("attention failed: %s" % e)
+            for rec in records:
+                rec.pop("att", None)
+
     def sess_tick(self):
         if link_is_off() or not self.subs:
             return
@@ -1336,7 +1355,9 @@ class HyprFeed:
             return
         if self.scanner is None:
             self.scanner = AGENTS.Scanner(KITTY, lambda pid: kitty_socket(pid))
-        records = self.scanner.scan(clients)
+        scanner = self.scanner
+        records = scanner.scan(clients)
+        self.attend(records, scanner)  # before "listen": a prompt stays "ask" during a dictation
         if self.trust is not None:
             self.accept_trust(records, clients)
         now = time.monotonic()

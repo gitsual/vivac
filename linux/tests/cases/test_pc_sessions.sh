@@ -86,7 +86,7 @@ tok="$("$tool" token)"
 server=$!
 
 server_log="$sandbox/serve.log"
-python3 -I - "$port" "$tok" "$sandbox" "$fixtures" "$bin" "$tool" <<'PY' || { cat "$server_log" >&2; fail "sessions scenario failed (see above)"; }
+python3 -I - "$port" "$tok" "$sandbox" "$fixtures" "$bin" "$tool" "$server" <<'PY' || { cat "$server_log" >&2; fail "sessions scenario failed (see above)"; }
 import base64, glob, importlib.machinery, importlib.util, json, os, re, socket, subprocess, sys, time
 port, token, sb, fx, bindir, tool = int(sys.argv[1]), sys.argv[2], sys.argv[3], sys.argv[4], sys.argv[5], sys.argv[6]
 home = sb + "/userhome"
@@ -416,7 +416,87 @@ q = Pad()
 q.send("s k 0xa1:1 esc"); q.send("s t 0xa1:1 hi"); q.send("n pin 0xa1:1"); q.send("n dirs"); q.send("s new codex 0"); q.pump(0.8)
 if calls(): fail("a verb ran with the link off: %r" % calls())
 subprocess.run([tool, "link", "on"], check=True, stdout=subprocess.DEVNULL)
+
+# 9. att: "ask" at a prompt, "done" for an unseen reply, omitted otherwise; a change of att alone sends one line
+import datetime
+def entry(kind, text="MARKER-secret"):
+    now = datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.%f")[:-3] + "Z"
+    open(log, "a").write(json.dumps({"type": kind, "uuid": "bbbb0001-0", "timestamp": now,
+                                     "message": {"role": kind, "content": [{"type": "text", "text": text}]}}) + "\n")
+def recs(l): return {x["w"]: x for x in jn(l)["s"]}
+def latest(c): return recs(c.kind("sess")[-1])
+def att(c, w, want, secs=4):
+    """Waits until the last n sess says want (None: no att) for w."""
+    c.wait(lambda l: c.kind("sess") and latest(c).get(w, {}).get("att", None) == want and w in latest(c), secs)
+    return latest(c)[w]
+statefile = sb + "/state/vivac/pc-pad/attention.json"
+open(sb + "/calls", "w").close()
+ls(7001, win(1, CLAUDE), win(2, CLAUDE)); clients(("0xa1", 11, "kitty", 7001))
+screen(7001, 1, fixture("claude-idle")); screen(7001, 2, fixture("claude-bash-permission"))
+put(sb + "/hypr/active.json", "{}")
+c = Pad(); c.send("n on")
+att(c, "0xa1:2", "ask")
+if "att" in latest(c)["0xa1:1"]: fail("att without anything to tell: %r" % latest(c)["0xa1:1"])
+plain = latest(c)["0xa1:1"]
+entry("assistant")
+lit = att(c, "0xa1:1", "done")
+if {k: v for k, v in lit.items() if k != "att"} != plain: fail("att changed other fields: %r != %r" % (lit, plain))
+n0 = len(c.kind("sess")); c.pump(1.5)
+if len(c.kind("sess")) != n0: fail("an unchanged att was sent again")
+entry("user")
+att(c, "0xa1:1", None); c.pump(1.2)
+if len(c.kind("sess")) != n0 + 1: fail("clearing att sent %d lines" % (len(c.kind("sess")) - n0))
+if latest(c)["0xa1:1"] != plain: fail("without att the record is as before: %r" % latest(c)["0xa1:1"])
+# a dictation makes the window "listen" and it still asks
+open(sb + "/fk/stt-sleep", "w").write("1.5")
+c.f.write(("s v 0xa1:2 %d\n" % len(wav)).encode() + wav)
+c.wait(lambda l: c.kind("sess") and latest(c)["0xa1:2"]["state"] == "listen")
+if latest(c)["0xa1:2"].get("att") != "ask": fail("listen lost att: %r" % latest(c)["0xa1:2"])
+c.wait(lambda l: c.kind("sess") and latest(c)["0xa1:2"]["state"] == "needs", 5)
+os.unlink(sb + "/fk/stt-sleep"); time.sleep(0.3)
+# the state file: private, ids and times only
+if os.stat(statefile).st_mode & 0o777 != 0o600: fail("state mode %o" % (os.stat(statefile).st_mode & 0o777))
+if "MARKER" in open(statefile).read(): fail("transcript text in the state file")
+# without a subscriber nothing is read or written
+c.send("n off"); c.pump(0.8); open(sb + "/calls", "w").close()
+before = open(statefile, "rb").read()
+entry("assistant"); c.pump(1.5)
+if [x for x in calls() if " get-text " in x or " ls" in x]: fail("read without a subscriber: %r" % calls()[:3])
+if open(statefile, "rb").read() != before: fail("state written without a subscriber")
+# finished while closed, across a restart of the bridge: still unseen
+os.kill(int(sys.argv[7]), 0)
+os.kill(int(sys.argv[7]), 15)
+time.sleep(0.5)
+again = subprocess.Popen([tool, "serve"], stderr=open(sb + "/serve.log", "a"))
+import atexit
+atexit.register(again.kill)
+for _ in range(50):
+    try: socket.create_connection(("127.0.0.1", port), 0.2).close(); break
+    except OSError: time.sleep(0.1)
+c = Pad(); c.send("n on")
+att(c, "0xa1:1", "done")
+
+# 10. an Attention that fails is logged and the records go out without att
+import contextlib, io
+loader = importlib.machinery.SourceFileLoader("pad", tool)
+pad = importlib.util.module_from_spec(importlib.util.spec_from_loader("pad", loader)); loader.exec_module(pad)
+class Broken:
+    def apply(self, *a): raise RuntimeError("boom")
+class FakeScanner:
+    meta = {}
+    def scan(self, clients): return [{"w": "0xa1:1", "state": "turn"}]
+class FakeClient:
+    sess_sent, pin, got = None, None, []
+    def feed_put(self, lines): self.got += lines; return True
+pad.hypr_json = lambda *a: []
+pad.link_is_off = lambda: False
+pad.FEED.attention, pad.FEED.scanner, pad.FEED.subs = Broken(), FakeScanner(), [FakeClient()]
+err = io.StringIO()
+with contextlib.redirect_stderr(err):
+    pad.FEED.sess_tick()
+sent = [x.decode() if isinstance(x, bytes) else x for x in FakeClient.got]
+if len(sent) != 1 or '"att"' in sent[0] or "0xa1:1" not in sent[0]: fail("sessions were lost with Attention broken: %r" % sent)
+if "boom" not in err.getvalue(): fail("the failure was not logged: %r" % err.getvalue())
 print("sessions ok")
 PY
-kill -0 "$server" 2>/dev/null || fail "server died"
 echo "ok: pc sessions"
