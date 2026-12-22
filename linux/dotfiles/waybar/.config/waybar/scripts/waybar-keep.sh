@@ -8,7 +8,13 @@
 # alone. A bar that dies KEEP_MAX_RESTARTS times (5) in a row without ever being
 # seen running is given up on for KEEP_BACKOFF rounds (100, about five minutes),
 # with one notice, so a broken config does not flash the bar forever. One keeper
-# per session: a second one steps aside (flock on KEEP_LOCK).
+# per session: a second one steps aside (flock on KEEP_LOCK) after waiting
+# KEEP_LOCK_WAIT seconds (10), because the keeper of a Hyprland that has just
+# died may still be leaving.
+#
+# The keeper leaves with the Hyprland it was started by. One that stayed would
+# start the next session's bar with the dead HYPRLAND_INSTANCE_SIGNATURE, and
+# everything the bar runs through hyprctl would fail.
 #
 # The phone's bar is kept the same way, on its own count, but only while the
 # phone is a screen: the state file of vivac-phone-screen exists (it is removed
@@ -25,6 +31,7 @@ interval="${KEEP_INTERVAL:-3}"
 max="${KEEP_MAX_RESTARTS:-5}"
 backoff="${KEEP_BACKOFF:-100}"
 rounds="${KEEP_ROUNDS:-0}"
+lock_wait="${KEEP_LOCK_WAIT:-10}"
 lock="${KEEP_LOCK:-${XDG_RUNTIME_DIR:-/tmp}/waybar-keep.lock}"
 phone_state="${PHONE_STATE:-${XDG_RUNTIME_DIR:-/tmp}/vivac-phone-screen.pid}"
 phone_config="${PHONE_BAR_CONFIG:-${XDG_CONFIG_HOME:-$HOME/.config}/waybar/phone/config}"
@@ -98,8 +105,20 @@ keep() {
 	fi
 }
 
+# The pid of this session's Hyprland, from the first line of its lock file.
+# Empty when it cannot be read: unknown counts as alive.
+compositor=""
+if [[ -n "${HYPRLAND_INSTANCE_SIGNATURE:-}" ]]; then
+	read -r compositor 2>/dev/null <"${XDG_RUNTIME_DIR:-/tmp}/hypr/$HYPRLAND_INSTANCE_SIGNATURE/hyprland.lock" || true
+fi
+[[ "$compositor" =~ ^[0-9]+$ ]] || compositor=""
+
+compositor_gone() {
+	[[ -n "$compositor" ]] && ! kill -0 "$compositor" 2>/dev/null
+}
+
 exec 9>"$lock"
-flock -n 9 || exit 0
+flock -w "$lock_wait" 9 || exit 0
 
 # Read and written through the namerefs in keep(), which shellcheck cannot see.
 # shellcheck disable=SC2034
@@ -111,6 +130,9 @@ while :; do
 	if ((rounds)); then
 		((round++ < rounds)) || break
 	fi
+	if compositor_gone; then
+		exit 0
+	fi
 	keep main main_bar_runs
 	if phone_wanted; then
 		keep phone phone_bar_runs -c "$phone_config" -s "$phone_style"
@@ -118,5 +140,5 @@ while :; do
 		# shellcheck disable=SC2034  # used through keep()
 		phone_restarts=0
 	fi
-	sleep "$interval"
+	sleep "$interval" 9>&-
 done

@@ -6,7 +6,8 @@ set -Eeuo pipefail
 # on this side): nothing is started while a bar runs, one is started when none
 # does (the phone's own bar, waybar -c .../waybar/phone/config, is not the main
 # bar and does not count), a bar that keeps dying is given up on for a while with one notice, and
-# a second keeper steps aside.
+# a second keeper steps aside, and a keeper leaves with its own Hyprland so the
+# one of the next Hyprland takes over.
 
 repo_root="${REPO_ROOT:-$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../.." && pwd -P)}"
 tool="$repo_root/dotfiles/waybar/.config/waybar/scripts/waybar-keep.sh"
@@ -41,7 +42,7 @@ settle() {
 	while /usr/bin/pgrep -f "$sandbox/bin/fakebar" >/dev/null && ((tries-- > 0)); do sleep 0.1; done
 }
 export PATH="$sandbox/bin:$PATH" SANDBOX="$sandbox" WAYBAR_BIN="$sandbox/bin/fakebar" \
-	KEEP_LOCK="$sandbox/lock" KEEP_INTERVAL=0 KEEP_STATE="$sandbox/state" \
+	KEEP_LOCK="$sandbox/lock" KEEP_INTERVAL=0 KEEP_LOCK_WAIT=0 KEEP_STATE="$sandbox/state" \
 	PHONE_STATE="$sandbox/phone.pid" PHONE_BAR_CONFIG="$sandbox/phone/config" PHONE_BAR_STYLE="$sandbox/phone/style.css"
 
 echo '100 waybar' >"$sandbox/running"
@@ -138,6 +139,34 @@ KEEP_ROUNDS=1 KEEP_KILL="$sandbox/bin/fakekill" "$tool"
 settle
 [[ ! -s "$sandbox/starts" ]] || fail "a bar was started while several ran"
 [[ "$(cat "$sandbox/kills" 2>/dev/null)" == $'300\n301' ]] || fail "extra main bars not stopped as expected: $(cat "$sandbox/kills" 2>/dev/null)"
+
+# A keeper that outlives its Hyprland would start bars with a dead
+# HYPRLAND_INSTANCE_SIGNATURE (2026-12-21): it leaves, and starts nothing.
+rm "$sandbox/running"
+mkdir -p "$sandbox/run/hypr/sig"
+sleep 60 &
+compositor=$!
+echo "$compositor" >"$sandbox/run/hypr/sig/hyprland.lock"
+: >"$sandbox/starts"
+XDG_RUNTIME_DIR="$sandbox/run" HYPRLAND_INSTANCE_SIGNATURE=sig KEEP_ROUNDS=1 "$tool"
+settle
+[[ "$(wc -l <"$sandbox/starts")" -eq 1 ]] || fail "no bar started while its Hyprland runs"
+
+# The next Hyprland's keeper arrives before the old one has left: it waits for
+# the lock instead of stepping aside, and the old one's sleep does not hold it.
+echo '100 waybar' >"$sandbox/running"
+: >"$sandbox/starts"
+XDG_RUNTIME_DIR="$sandbox/run" HYPRLAND_INSTANCE_SIGNATURE=sig KEEP_INTERVAL=1 KEEP_ROUNDS=15 "$tool" &
+old_keeper=$!
+sleep 0.4
+kill "$compositor"
+wait "$compositor" 2>/dev/null || true
+rm "$sandbox/running"
+KEEP_LOCK_WAIT=10 KEEP_ROUNDS=1 "$tool"
+settle
+[[ "$(wc -l <"$sandbox/starts")" -eq 1 ]] || fail "expected one bar, from the new keeper: $(wc -l <"$sandbox/starts")"
+if kill -0 "$old_keeper" 2>/dev/null; then fail "the keeper outlived its Hyprland"; fi
+wait "$old_keeper" || fail "the keeper did not leave cleanly"
 
 exec 9>"$sandbox/lock"
 flock -n 9
