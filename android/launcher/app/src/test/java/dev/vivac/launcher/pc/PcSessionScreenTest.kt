@@ -25,6 +25,7 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.performScrollToNode
+import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performImeAction
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTouchInput
@@ -646,14 +647,14 @@ class PcSessionScreenTest {
     private val prompt = "primera " + "palabra ".repeat(110) + "última"
 
     /** The session screen in the room a keyboard leaves on a phone, with every secondary row there is. */
-    private fun showShort(needs: String = "") {
+    private fun showShort(needs: String = "", tall: Int = 560) {
         session.setOnline(true); session.setVisible(true)
         session.hear("caps $all")
         session.hear("sess {\"s\":[${entry(w, if (needs.isEmpty()) "turn" else "needs", "api", needs)},${entry("0xabc:8", "turn", "web")}]}")
         session.hear("""term {"w":"$w","l":["make","built"],"in":"","foot":["proj main","⏵⏵ bypass permissions on"],"mode":"bypass","model":"Opus 5.5","ctx":29}""")
         model = session.model.value
         compose.setContent {
-            androidx.compose.foundation.layout.Box(androidx.compose.ui.Modifier.size(411.dp, 560.dp)) {
+            androidx.compose.foundation.layout.Box(androidx.compose.ui.Modifier.size(411.dp, tall.dp)) {
                 PcSessionScreen(model, w, session, online, onSelect = {}, onBack = {}, voice = null, keyboard = keyboard)
             }
         }
@@ -717,5 +718,25 @@ class PcSessionScreenTest {
         secondary().forEach { it.assertCountEquals(0) }
         type("ls")
         secondary().forEach { it.assertCountEquals(1) }
+    }
+
+    @Test
+    @Config(qualifiers = "w411dp-h915dp")
+    fun `with a question waiting nothing is hidden and the field stops at five lines, the answers in reach`() {
+        showShort(ask)
+        type(prompt)
+        secondary().forEach { it.assertCountEquals(1) }
+        val five = with(compose.density) { Type.body.lineHeight.toDp() } * 5 + 24.dp
+        assertTrue("field ${height("composer")}, five lines are $five", height("composer") <= five + 1.dp)
+        assertTrue("field ${height("composer")} shows more than four lines", height("composer") > five - 20.dp)
+        compose.onNodeWithText("Sí, esta vez").performScrollTo().assertIsDisplayed()
+    }
+
+    @Test
+    @Config(qualifiers = "w411dp-h915dp")
+    fun `with height to spare a long text leaves the first answer on screen`() {
+        showShort(ask, tall = 720)
+        type(prompt)
+        compose.onNodeWithText("Sí, esta vez").assertIsDisplayed()
     }
 }

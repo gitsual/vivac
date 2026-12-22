@@ -151,7 +151,7 @@ fun PcSessionScreen(
             }
         }
         Composer(canSend && current != null, w, session, voice, mirror = model.caps?.edit == true, remote = term?.input, stoppable = current?.state == "working" || current?.state == "needs",
-            modifier = Modifier.leavingRoomForTerminal(8.dp), onLines = { lines = it })
+            modifier = Modifier.leavingRoomForTerminal(8.dp), onLines = { lines = it }, asking = current?.ask != null)
     }
 }
 
@@ -505,6 +505,8 @@ internal fun Composer(
     modifier: Modifier = Modifier,
     /** How many lines the text takes in the field, each time it is laid out. */
     onLines: (Int) -> Unit = {},
+    /** A question is waiting above: the field then stops at [ASKING_LINES], so its answers stay in reach. */
+    asking: Boolean = false,
 ) {
     val sync = remember(w) { InputSync() }
     var field by remember(w) { mutableStateOf(TextFieldValue("")) }
@@ -547,6 +549,7 @@ internal fun Composer(
                 textStyle = Type.body,
                 cursorBrush = SolidColor(Ink.text),
                 onTextLayout = { onLines(it.lineCount) },
+                maxLines = if (asking) ASKING_LINES else Int.MAX_VALUE,
                 keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
                 keyboardActions = KeyboardActions(onSend = { send() }),
                 decorationBox = { field ->
@@ -666,6 +669,7 @@ private fun MicButton(voice: VoicePort?, w: String, enabled: Boolean, held: Bool
     ) { LineIcon(Glyph.MIC, if (held) Ink.onPrimary else if (enabled) Ink.text else Ink.textMuted, 20.dp) }
 }
 
+private const val ASKING_LINES = 5
 private val HOLD_REACH = 72.dp
 private const val HOLD_TAP_MS = 300L
 
