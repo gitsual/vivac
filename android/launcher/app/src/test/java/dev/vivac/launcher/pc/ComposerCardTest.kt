@@ -124,4 +124,12 @@ class ComposerCardTest {
         assertEquals(bounds("stop").right + px(6), row.left, 1f)
         assertEquals(bounds("mic").left - px(6), row.right, 1f)
     }
+
+    @Test
+    fun `long means more than six lines with the keyboard open and nothing asked`() {
+        assertTrue(isLong(7, keyboard = true, asking = false))
+        assertEquals(false, isLong(6, keyboard = true, asking = false))
+        assertEquals(false, isLong(20, keyboard = false, asking = false))
+        assertEquals(false, isLong(20, keyboard = true, asking = true))
+    }
 }

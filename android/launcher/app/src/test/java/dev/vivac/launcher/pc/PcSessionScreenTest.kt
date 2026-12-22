@@ -30,6 +30,9 @@ import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.swipeLeft
 import androidx.compose.ui.test.swipeRight
+import androidx.compose.ui.test.swipeDown
+import androidx.compose.ui.test.swipeUp
+import androidx.compose.ui.test.click
 import androidx.compose.ui.unit.dp
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import org.junit.Assert.assertEquals
@@ -637,5 +640,82 @@ class PcSessionScreenTest {
         compose.onNodeWithTag("composer").assertIsFocused().performTextReplacement(long)
         compose.onNodeWithTag("composer").assertIsFocused().performTextReplacement("ls")
         compose.onNodeWithTag("composer").assertIsFocused()
+    }
+
+    private var keyboard by mutableStateOf(true)
+    private val prompt = "primera " + "palabra ".repeat(110) + "última"
+
+    /** The session screen in the room a keyboard leaves on a phone, with every secondary row there is. */
+    private fun showShort(needs: String = "") {
+        session.setOnline(true); session.setVisible(true)
+        session.hear("caps $all")
+        session.hear("sess {\"s\":[${entry(w, if (needs.isEmpty()) "turn" else "needs", "api", needs)},${entry("0xabc:8", "turn", "web")}]}")
+        session.hear("""term {"w":"$w","l":["make","built"],"in":"","foot":["proj main","⏵⏵ bypass permissions on"],"mode":"bypass","model":"Opus 5.5","ctx":29}""")
+        model = session.model.value
+        compose.setContent {
+            androidx.compose.foundation.layout.Box(androidx.compose.ui.Modifier.size(411.dp, 560.dp)) {
+                PcSessionScreen(model, w, session, online, onSelect = {}, onBack = {}, voice = null, keyboard = keyboard)
+            }
+        }
+    }
+
+    private fun secondary() = listOf(
+        compose.onAllNodesWithTag("select-mode"), compose.onAllNodesWithTag("select-model"),
+        compose.onAllNodesWithContentDescription("Contexto usado: 29 %"), compose.onAllNodesWithText("proj main"),
+        compose.onAllNodesWithContentDescription("Sesión web"),
+    )
+
+    private fun type(text: String) {
+        compose.onNodeWithTag("composer").performTextReplacement(text)
+        compose.waitForIdle()
+    }
+
+    private fun height(tag: String) = with(compose.density) { compose.onNodeWithTag(tag).fetchSemanticsNode().size.height.toDp() }
+
+    private fun cursor() = compose.onNodeWithTag("composer").fetchSemanticsNode().config[androidx.compose.ui.semantics.SemanticsProperties.TextSelectionRange].start
+
+    @Test
+    @Config(qualifiers = "w411dp-h915dp")
+    fun `a long text with the keyboard open hides the secondary rows and keeps the terminal`() {
+        showShort()
+        type(prompt)
+        secondary().forEach { it.assertCountEquals(0) }
+        compose.onNodeWithContentDescription("Volver").assertIsDisplayed()
+        compose.onNodeWithContentDescription("Escritorio 12: api, web").assertIsDisplayed()
+        compose.onNodeWithText("api").assertIsDisplayed()
+        assertTrue("terminal ${height("terminal")}", height("terminal") >= 96.dp)
+        val card = compose.onNodeWithTag("composer-card").fetchSemanticsNode().boundsInRoot
+        assertTrue("the card fits", card.bottom <= with(compose.density) { 560.dp.toPx() })
+        assertEquals("the card's full height is in sight", with(compose.density) { height("composer-card").toPx() }, card.height, 1f)
+    }
+
+    @Test
+    @Config(qualifiers = "w411dp-h915dp")
+    fun `a text longer than the card scrolls inside it, first word to last`() {
+        showShort()
+        type(prompt)
+        repeat(4) { compose.onNodeWithTag("composer").performTouchInput { swipeDown() } }
+        compose.onNodeWithTag("composer").performTouchInput { click(androidx.compose.ui.geometry.Offset(16f, 20f)) }
+        assertTrue("first word in reach, cursor at ${cursor()}", cursor() < "primera".length)
+        compose.mainClock.advanceTimeBy(1_000)
+        repeat(4) { compose.onNodeWithTag("composer").performTouchInput { swipeUp() } }
+        compose.onNodeWithTag("composer").performTouchInput { click(androidx.compose.ui.geometry.Offset(width - 16f, height - 20f)) }
+        assertTrue("last word in reach, cursor at ${cursor()}", cursor() > prompt.length - "última".length)
+    }
+
+    @Test
+    @Config(qualifiers = "w411dp-h915dp")
+    fun `the secondary rows come back when the keyboard closes or the text shortens`() {
+        showShort()
+        type(prompt)
+        keyboard = false
+        compose.waitForIdle()
+        secondary().forEach { it.assertCountEquals(1) }
+        assertTrue("terminal ${height("terminal")}", height("terminal") >= 96.dp)
+        keyboard = true
+        compose.waitForIdle()
+        secondary().forEach { it.assertCountEquals(0) }
+        type("ls")
+        secondary().forEach { it.assertCountEquals(1) }
     }
 }

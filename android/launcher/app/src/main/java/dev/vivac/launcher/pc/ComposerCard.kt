@@ -6,10 +6,12 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.layout.Layout
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.layout.layoutId
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.unit.Constraints
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import dev.vivac.launcher.theme.Ink
 
@@ -22,6 +24,26 @@ private val BUTTON = 48.dp
 private val FIELD_INSET = 30.dp
 /** Text longer than this never fits beside the buttons, so it stacks without being measured. */
 private const val SURELY_LONG = 80
+/** The least the terminal or the conversation keeps under a long text. */
+private val TERMINAL_MIN = 96.dp
+/** The card with one line of text and its button row. */
+private val CARD_MIN = 104.dp
+
+/**
+ * Whether the screen gives up its secondary rows to the text: more than six [lines] with the keyboard up. Never while
+ * a question is waiting ([asking]), whose answers have to stay in reach.
+ */
+internal fun isLong(lines: Int, keyboard: Boolean, asking: Boolean) = keyboard && !asking && lines > 6
+
+/**
+ * For the composer of a column: of the height left to it, leaves [TERMINAL_MIN] and the column's [gap] to the terminal
+ * above, so a long text scrolls inside the card instead of pushing the terminal out.
+ */
+internal fun Modifier.leavingRoomForTerminal(gap: Dp) = layout { measurable, constraints ->
+    val most = (constraints.maxHeight - (TERMINAL_MIN + gap).roundToPx()).coerceAtLeast(minOf(CARD_MIN.roundToPx(), constraints.maxHeight))
+    val card = measurable.measure(constraints.copy(minHeight = 0, maxHeight = most))
+    layout(card.width, card.height) { card.place(0, 0) }
+}
 
 /**
  * The bordered card of the message field and its buttons. While [text] takes one line beside them, [stop], [field],

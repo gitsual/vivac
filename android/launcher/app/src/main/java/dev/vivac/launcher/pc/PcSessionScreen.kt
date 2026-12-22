@@ -12,6 +12,8 @@ import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
@@ -37,6 +39,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -87,6 +90,8 @@ fun PcSessionScreen(
     onBack: () -> Unit,
     voice: VoicePort?,
     modifier: Modifier = Modifier,
+    /** Whether the keyboard is up; a long text then takes the room of the secondary rows. */
+    keyboard: Boolean = WindowInsets.ime.getBottom(LocalDensity.current) > 0,
 ) {
     val tabs = model.sessions.filter { it.agent != "none" }.sortedWith(compareBy({ it.ws }, { it.w }))
     val current = model.sessions.firstOrNull { it.w == w }
@@ -97,6 +102,8 @@ fun PcSessionScreen(
     val here = current?.let { desks[it.ws] }.orEmpty()
     val hist = model.hist?.takeIf { it.w == w }
     val mode = term?.mode?.takeIf { model.caps?.mode == true && current?.agent == "claude" }
+    var lines by remember(w) { mutableIntStateOf(0) }
+    val long = isLong(lines, keyboard, current?.ask != null)
     Column(modifier.fillMaxSize().imePadding().padding(horizontal = 12.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
             Box(
@@ -107,7 +114,7 @@ fun PcSessionScreen(
                 desks.forEach { (ws, list) -> Desk(ws, list, ws == current?.ws) { onSelect(list.first()) } }
             }
         }
-        if (here.size > 1) {
+        if (here.size > 1 && !long) {
             Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 here.forEach { SessionChip(it, it.w == w) { onSelect(it) } }
             }
@@ -115,13 +122,13 @@ fun PcSessionScreen(
         Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
             // The desktop and the agent are already in the row above: the title alone, on one line.
             Text(current?.title ?: "Sesión cerrada", style = Type.section, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            term?.ctx?.let { ContextBar(it) }
+            term?.ctx?.takeUnless { long }?.let { ContextBar(it) }
             // The chips and the bar say the mode, the model and the context: their footer rows would say it twice.
-            term?.foot?.filterNot { (mode != null && MODE_ROW.containsMatchIn(it)) || (term.model != null && it.contains(" │ ")) }
+            term?.foot?.takeUnless { long }?.filterNot { (mode != null && MODE_ROW.containsMatchIn(it)) || (term.model != null && it.contains(" │ ")) }
                 ?.forEach { Text(it, style = Type.cota, maxLines = 1, overflow = TextOverflow.Ellipsis) }
         }
         val modelName = term?.model?.takeIf { model.caps?.model == true && current?.agent == "claude" }
-        if (mode != null || modelName != null) {
+        if (!long && (mode != null || modelName != null)) {
             Controls(
                 w, mode, modelName, canSend, canSend && current?.state == "turn" && term?.input == "",
                 model.models?.takeIf { it.first == w }?.second,
@@ -143,7 +150,8 @@ fun PcSessionScreen(
                 }
             }
         }
-        Composer(canSend && current != null, w, session, voice, mirror = model.caps?.edit == true, remote = term?.input, stoppable = current?.state == "working" || current?.state == "needs")
+        Composer(canSend && current != null, w, session, voice, mirror = model.caps?.edit == true, remote = term?.input, stoppable = current?.state == "working" || current?.state == "needs",
+            modifier = Modifier.leavingRoomForTerminal(8.dp), onLines = { lines = it })
     }
 }
 
@@ -486,7 +494,18 @@ private fun AskButton(label: String, enabled: Boolean, description: String, onCl
  * Enviar only presses Enter. Without it the field is sent as a line, then Enter.
  */
 @Composable
-internal fun Composer(enabled: Boolean, w: String, session: NativeSession, voice: VoicePort?, mirror: Boolean = false, remote: String? = null, stoppable: Boolean = true) {
+internal fun Composer(
+    enabled: Boolean,
+    w: String,
+    session: NativeSession,
+    voice: VoicePort?,
+    mirror: Boolean = false,
+    remote: String? = null,
+    stoppable: Boolean = true,
+    modifier: Modifier = Modifier,
+    /** How many lines the text takes in the field, each time it is laid out. */
+    onLines: (Int) -> Unit = {},
+) {
     val sync = remember(w) { InputSync() }
     var field by remember(w) { mutableStateOf(TextFieldValue("")) }
     val text = field.text
@@ -516,7 +535,7 @@ internal fun Composer(enabled: Boolean, w: String, session: NativeSession, voice
     ComposerCard(
         text,
         Type.body,
-        Modifier.testTag("composer-card"),
+        modifier.testTag("composer-card"),
         // A stop square: it presses Esc, which halts the agent; only lit while there is something to halt.
         stop = if (held) null else ({ IconButton(Glyph.STOP, "Detener (Esc)", enabled && stoppable) { session.key(w, "esc") } }),
         field = if (held) null else { place ->
@@ -527,6 +546,7 @@ internal fun Composer(enabled: Boolean, w: String, session: NativeSession, voice
                 enabled = enabled,
                 textStyle = Type.body,
                 cursorBrush = SolidColor(Ink.text),
+                onTextLayout = { onLines(it.lineCount) },
                 keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
                 keyboardActions = KeyboardActions(onSend = { send() }),
                 decorationBox = { field ->
