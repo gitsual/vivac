@@ -27,6 +27,16 @@ class PcHostTest {
     }
 
     @Test
+    fun `the computer's answer gets through the line parser to the session`() {
+        val parsed = Pad.inbound("n $line")
+        assertEquals(Inbound.Native("snaps", line.removePrefix("snaps ")), parsed)
+        val s = NativeSession { }
+        s.setOnline(true)
+        (parsed as Inbound.Native).let { s.hear("${it.kind} ${it.json}") }
+        assertEquals(listOf("off", "reboot", "suspend"), s.model.value.host?.power)
+    }
+
+    @Test
     fun `the lines vivac-pc-pad reads for sessions and power`() {
         assertEquals("h snaps", Pad.snapsRequest())
         assertEquals("h save", Pad.snapSave())

@@ -145,7 +145,11 @@ fun LauncherApp(
     val hostModel = nativeSession?.model?.collectAsState()?.value
     val puestoInView = started && launcher.page == Launcher.PUESTO_PAGE && launcher.screen == Screen.CAMPAMENTO
     if (nativeSession != null) androidx.compose.runtime.LaunchedEffect(nativeSession, puestoInView, pcOnline != null) {
-        if (puestoInView && pcOnline != null) nativeSession.requestHost()
+        // Again every few seconds until it answers: the session may hear of the connection a moment after this runs.
+        while (puestoInView && pcOnline != null && nativeSession.model.value.host == null) {
+            nativeSession.requestHost()
+            kotlinx.coroutines.delay(3_000)
+        }
     }
     // The puesto, right of the workspaces: how the phone reaches the computer, there whenever vivac has a computer link.
     val puestoPage: (@Composable (Modifier) -> Unit)? = pc?.let { link -> { m ->
