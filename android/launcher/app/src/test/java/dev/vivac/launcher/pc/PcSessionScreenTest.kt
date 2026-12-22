@@ -576,4 +576,21 @@ class PcSessionScreenTest {
         model = session.model.value
         compose.onAllNodesWithText("hacé el test").assertCountEquals(1)
     }
+
+    @Test
+    fun `swiping the conversation moves between sessions too`() {
+        setUp(entry("0xabc:6", "turn", "first"), entry(w, "turn", "api"), entry("0xabc:8", "turn", "last"), caps = full)
+        talk("a" to "listo")
+        compose.onNodeWithTag("conversation").performTouchInput { swipeLeft() }
+        compose.onNodeWithTag("conversation").performTouchInput { swipeRight() }
+        assertEquals(listOf("0xabc:8", "0xabc:6"), picked)
+    }
+
+    @Test
+    fun `a code block in a reply shows without its fence and language`() {
+        setUp(entry(w, "turn", "api"), caps = full)
+        talk("a" to "Corré esto:\\n```bash\\nmake test\\n```")
+        compose.onNodeWithTag("hist-a").assertTextContains("make test")
+        compose.onAllNodesWithText("```", substring = true).assertCountEquals(0)
+    }
 }

@@ -2,6 +2,7 @@ package dev.vivac.launcher.pc
 
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
@@ -41,5 +42,17 @@ class PuestoHostTest {
         compose.setContent { PuestoPage(model, true, {}, false, {}) }
         compose.onNodeWithText("Puesto").assertIsDisplayed()
         assertEquals(0, compose.onAllNodes(androidx.compose.ui.test.hasText("Apagar")).fetchSemanticsNodes().size)
+    }
+
+    @Test
+    fun `the way to the computer lists every hop, with the first thing in the way above it`() {
+        val broken = PuestoModel(
+            listOf(Hop("Móvil", "Wi‑Fi", true), Hop("Tailscale", "Apagado en el móvil", false), Hop("Ordenador", "Sin respuesta", false)),
+            "Sin emparejar", "Activa Tailscale en el móvil",
+        )
+        compose.setContent { PuestoPage(broken, true, {}, false, {}) }
+        compose.onNodeWithText("Activa Tailscale en el móvil").assertIsDisplayed()
+        compose.onNodeWithContentDescription("Tailscale: Apagado en el móvil").assertIsDisplayed()
+        compose.onNodeWithContentDescription("Ordenador: Sin respuesta").assertIsDisplayed()
     }
 }
