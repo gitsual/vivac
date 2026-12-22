@@ -528,8 +528,12 @@ internal fun Composer(
     }
     /** Makes the computer's prompt read [now]; refused, the difference stays pending. */
     fun deliver(now: String) { sync.typed(now) { erase, add -> session.edit(w, erase, add) } }
+    val bytes = text.toByteArray().size
+    val tooLong = bytes > Pad.MAX_TEXT_BYTES
     fun send() {
         val text = field.text
+        // The card already says why; cut to fit, the message would arrive short without anyone knowing.
+        if (text.toByteArray().size > Pad.MAX_TEXT_BYTES) return
         // Enter only once the computer has the text; refused, the field keeps it.
         if (mirror) {
             deliver(text)
@@ -575,10 +579,22 @@ internal fun Composer(
                 },
             )
         },
-        strip = if (held) ({ VoiceStrip(seconds, "‹ Desliza para cancelar") { LineIcon(Glyph.LOCK, Ink.textMuted, 18.dp) } }) else null,
+        strip = when {
+            held -> ({ VoiceStrip(seconds, "‹ Desliza para cancelar") { LineIcon(Glyph.LOCK, Ink.textMuted, 18.dp) } })
+            tooLong -> ({ TooLong(bytes) })
+            else -> null
+        },
         mic = { MicButton(voice, w, enabled && voice != null, held) },
         send = { IconButton(Glyph.SEND, "Enviar", enabled && !held && (mirror || text.isNotEmpty()), primary = true) { send() } },
     )
+}
+
+/** Why a message will not go: its size against the limit, in the card's button row. */
+@Composable
+private fun TooLong(bytes: Int) {
+    Box(contentAlignment = Alignment.Center) {
+        Text("Demasiado largo: $bytes / ${Pad.MAX_TEXT_BYTES} bytes", style = Type.small.copy(color = Ink.accentText), maxLines = 2)
+    }
 }
 
 /** The seconds of the note in sight, kept moving while it records; the same timer sends the note at its cap. */

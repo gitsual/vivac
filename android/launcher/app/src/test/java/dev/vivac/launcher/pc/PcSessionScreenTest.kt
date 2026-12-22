@@ -785,4 +785,38 @@ class PcSessionScreenTest {
         compose.onNodeWithTag("composer").assertTextContains("ls")
         assertEquals(emptyList<String>(), sent)
     }
+
+    private val almost = "a".repeat(3990)
+    private val tooLong = "Demasiado largo: 4090 / 4000 bytes"
+
+    private fun fieldText() = compose.onNodeWithTag("composer").fetchSemanticsNode().config[androidx.compose.ui.semantics.SemanticsProperties.EditableText].text
+
+    @Test
+    fun `over 4000 bytes the card says so, keeps every character and leaves the computer's prompt alone`() {
+        setUp(entry(w, "turn", "api"), caps = edit, term = """{"w":"$w","l":["make"],"in":""}""")
+        compose.onNodeWithTag("composer").performTextReplacement(almost)
+        compose.onAllNodesWithText("Demasiado largo", substring = true).assertCountEquals(0)
+        sent.clear()
+        compose.onNodeWithTag("composer").performTextReplacement(almost + "b".repeat(100))
+        compose.onNodeWithText(tooLong).assertIsDisplayed()
+        session.hear("""term {"w":"$w","l":["make"],"in":"lo del PC"}""")
+        model = session.model.value
+        compose.mainClock.advanceTimeBy(2_000)
+        send()
+        assertEquals(almost + "b".repeat(100), fieldText())
+        assertEquals(emptyList<String>(), sent)
+        compose.onNodeWithTag("composer").performTextReplacement(almost + "b".repeat(10))
+        assertEquals(listOf("s e $w 0 ${"b".repeat(10)}"), sent)
+        compose.onAllNodesWithText("Demasiado largo", substring = true).assertCountEquals(0)
+    }
+
+    @Test
+    fun `without caps edit Enviar over the limit sends nothing and keeps the field`() {
+        setUp(entry(w, "turn", "api"))
+        compose.onNodeWithTag("composer").performTextReplacement(almost + "b".repeat(100))
+        compose.onNodeWithText(tooLong).assertIsDisplayed()
+        send()
+        assertEquals(emptyList<String>(), sent)
+        assertEquals(almost + "b".repeat(100), fieldText())
+    }
 }

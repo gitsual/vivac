@@ -20,12 +20,13 @@ class InputSync(private val clock: () -> Long = System::currentTimeMillis, priva
 
     /**
      * The field now reads [now]: the edit to send, erase count and text, or null when the computer already has it.
-     * [accept] sends it; refused, it stays pending and the next call sends the whole difference again.
+     * [accept] sends it; refused, it stays pending and the next call sends the whole difference again. Over the line's
+     * byte limit nothing is offered, so the text stays pending instead of arriving cut.
      */
     fun typed(now: String, accept: (erase: Int, add: String) -> Boolean = { _, _ -> true }): Pair<Int, String>? {
         text = now
         typedAt = clock()
-        if (now == base) return null
+        if (now == base || now.toByteArray().size > Pad.MAX_TEXT_BYTES) return null
         val same = commonPrefix(base, now)
         val edit = base.codePointCount(same, base.length) to now.substring(same)
         if (accept(edit.first, edit.second)) base = now

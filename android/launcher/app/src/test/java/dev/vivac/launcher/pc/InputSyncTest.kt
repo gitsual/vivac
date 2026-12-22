@@ -63,4 +63,22 @@ class InputSyncTest {
         assertEquals("the whole difference again", 0 to "hola", sync.typed("hola") { _, _ -> true })
         assertFalse(sync.pending)
     }
+
+    @Test
+    fun `over 4000 bytes nothing is sent or taken from the computer, and shortening sends the whole difference`() {
+        sync.typed("a".repeat(3990))
+        var offered = 0
+        assertNull(sync.typed("a".repeat(3990) + "b".repeat(100)) { _, _ -> offered++; true })
+        assertEquals(0, offered)
+        assertTrue(sync.pending)
+        now += 10_000
+        assertNull(sync.heard("lo del PC"))
+        assertEquals("exactly the limit goes", 0 to "b".repeat(10), sync.typed("a".repeat(3990) + "b".repeat(10)))
+    }
+
+    @Test
+    fun `the limit counts bytes, not characters`() {
+        assertNull(sync.typed("ñ".repeat(2001)))
+        assertEquals(0 to "ñ".repeat(2000), sync.typed("ñ".repeat(2000)))
+    }
 }

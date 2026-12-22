@@ -62,7 +62,8 @@ object Pad {
 
     /** The most a voice note to a window may weigh. */
     const val VOICE_CAP = 10 * 1024 * 1024
-    private const val MAX_TEXT_BYTES = 4000
+    /** The most one line of text to a window may weigh, in UTF-8 bytes. */
+    const val MAX_TEXT_BYTES = 4000
     private const val MAX_ERASE = 4000
     private val WINDOW = Regex("^0x[0-9a-f]{1,16}:[0-9]{1,9}$")
     private val COMBO = Regex("^(esc|enter|tab|shift\\+tab|up|down|left|right|backspace|[0-9a-z])$")
