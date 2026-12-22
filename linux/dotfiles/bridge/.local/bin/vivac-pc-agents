@@ -712,15 +712,31 @@ def set_model(target, name):
 # --- the conversation of a Claude window, from its own transcript ------------------------------------------
 # Claude draws on the alternate screen, so kitty keeps no scrollback of it: what was said comes from the transcript
 # (~/.claude/projects/<folder>/<session>.jsonl, the session named by ~/.claude/sessions/<pid>.json).
-HIST_ITEMS, HIST_CHARS, HIST_TEXT, HIST_TAIL = 80, 24000, 2000, 1_500_000
+# Text is counted in UTF-16 units, as the phone does. HIST_WIRE bounds the encoded `n hist` frame: installed phones
+# reject a JSON over 131072 units, and HIST_HEAD is what the frame takes around its entries.
+HIST_ITEMS, HIST_CHARS, HIST_TEXT, HIST_TAIL = 80, 48000, 12000, 1_500_000
+HIST_WIRE, HIST_HEAD = 120000, 128
+SURROGATE = re.compile("[\ud800-\udfff]")  # only a lone one survives json.loads, and it can not be encoded
 SESSION_ID = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$")
 REMINDER = re.compile(r"<system-reminder>.*?</system-reminder>", re.S)
 TOOL_HINT = ("description", "command", "file_path", "path", "pattern", "url", "query", "prompt")
 
 
+def _units(s):
+    return len(s.encode("utf-16-le")) // 2
+
+
+def _clean_id(s):
+    return SURROGATE.sub("\ufffd", s)
+
+
 def _text(s):
     s = "".join(ch for ch in s if ch in "\n\t" or (ch >= " " and ch != "\x7f")).strip()
-    return s if len(s) <= HIST_TEXT else s[:HIST_TEXT - 1] + "…"
+    s = SURROGATE.sub("\ufffd", s)
+    if _units(s) <= HIST_TEXT:
+        return s
+    # "ignore" drops the half pair a cut inside an emoji would leave; the marker counts inside the cap
+    return s.encode("utf-16-le")[:2 * (HIST_TEXT - 1)].decode("utf-16-le", "ignore") + "…"
 
 
 def _prompt(content):
@@ -765,7 +781,7 @@ def history(lines):
         if o.get("type") == "user":
             t = _prompt(msg.get("content"))
             if t:
-                out.append({"id": uid[:8], "r": "u", "t": t})
+                out.append({"id": _clean_id(uid[:8]), "r": "u", "t": t})
         elif o.get("type") == "assistant" and isinstance(msg.get("content"), list):
             n = 0
             for b in msg["content"]:
@@ -778,14 +794,15 @@ def history(lines):
                 else:
                     continue
                 if item[1]:
-                    out.append({"id": uid[:8] + ("." + str(n) if n else ""), "r": item[0], "t": item[1]})
+                    out.append({"id": _clean_id(uid[:8]) + ("." + str(n) if n else ""), "r": item[0], "t": item[1]})
                     n += 1
-    kept, size = [], 0
+    kept, size, wire = [], 0, HIST_HEAD
     for e in reversed(out):
-        if len(kept) >= HIST_ITEMS or size + len(e["t"]) > HIST_CHARS:
+        size += _units(e["t"])
+        wire += _units(json.dumps(e, separators=(",", ":"), ensure_ascii=False)) + 1  # as encode_n writes it
+        if len(kept) >= HIST_ITEMS or size > HIST_CHARS or wire > HIST_WIRE:
             break
         kept.append(e)
-        size += len(e["t"])
     return kept[::-1]
 
 

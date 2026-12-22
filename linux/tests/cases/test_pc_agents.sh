@@ -255,6 +255,45 @@ check(len(h) <= mod.HIST_ITEMS and sum(len(e["t"]) for e in h) <= mod.HIST_CHARS
       "history keeps the newest within its limits: %d items" % len(h))
 check(all(len(e["t"]) <= mod.HIST_TEXT for e in h), "each text is cut")
 
+# --- the caps, in UTF-16 units (what the phone counts), and the encoded frame it accepts ---------------------------
+def units(s):
+    return len(s.encode("utf-16-le")) // 2
+def reply(uid, text):
+    return jl(type="assistant", uuid=uid, message={"role": "assistant", "content": [{"type": "text", "text": text}]})
+def one(text):
+    return mod.history([reply("e0000000-0", text)])[0]["t"]
+def frame(entries):  # the JSON of `n hist`, as vivac-pc-pad encodes it
+    return json.dumps({"w": "0x55d5c0ffee00:4294967295", "all": entries}, separators=(",", ":"), ensure_ascii=False)
+check((mod.HIST_TEXT, mod.HIST_CHARS, mod.HIST_WIRE, mod.HIST_ITEMS) == (12000, 48000, 120000, 80), "the caps")
+check(one("y" * 10000) == "y" * 10000, "a 10,000-unit reply arrives whole")
+check(one("y" * 12000) == "y" * 12000, "a reply at the cap is not cut")
+check(one("y" * 20000) == "y" * 11999 + "\u2026", "over the cap: cut, the marker inside the cap")
+e = one("\U0001f600" * 7000)
+check(e == "\U0001f600" * 5999 + "\u2026" and units(e) <= 12000, "emoji are cut by units, never halved: %d" % units(e))
+e = one("y" + "\U0001f600" * 7000)
+check(e == "y" + "\U0001f600" * 5999 + "\u2026" and units(e) == 12000, "an odd offset fills the cap exactly: %d" % units(e))
+check(one("a\ud800b\udc00c") == "a\ufffdb\ufffdc", "lone surrogates become U+FFFD")
+h = mod.history([reply("x\ud800\udfff\ud800yzw-0", "ok \ud800")])
+check(h and frame(h).encode() and "\ud800" not in h[0]["id"], "a broken id can still be encoded: %r" % h)
+h = mod.history([reply("%08x-0" % i, "%d " % i + "\U0001f600" * 5000) for i in range(20)])
+check(units("".join(x["t"] for x in h)) <= mod.HIST_CHARS and len(h) == 4 and h[-1]["id"] == "00000013", "the total is counted in units: %d" % len(h))
+h = mod.history([reply("%08x-0" % i, "z") for i in range(100)])
+check(len(h) == 80 and h[-1]["id"] == "00000063", "at most 80 entries")
+# worst case: everything that grows when encoded, in text and ids, plus control characters that would escape to \uXXXX
+nasty = '"\\\n\t\U0001f600\ud800\x01\x1b\u2028q'
+worst = [reply("\x01\x02\x03\x04\x05\x06\x07%d-0" % (i % 10), nasty * (1 + (i % 3) * 1500)) for i in range(120)]
+h = mod.history(worst)
+f = frame(h)
+check(units("n hist " + f + "\n") <= mod.HIST_WIRE and f.encode() and h[-1]["id"].endswith("9"), "worst-case frame: %d" % units(f))
+# the encoded budget is a guard of its own: with the text total out of the way, it still holds and keeps the newest
+kept_chars, mod.HIST_CHARS = mod.HIST_CHARS, 10 ** 9
+h = mod.history([reply("%08x-0" % i, '"\\' * 6000 + "x") for i in range(30)])
+check(len(h) == 4 and h[-1]["id"] == "0000001d" and units("n hist " + frame(h) + "\n") <= mod.HIST_WIRE, "the frame budget holds alone: %d" % len(h))
+mod.HIST_CHARS = kept_chars
+# an installed phone keeps 4000 characters per entry and rejects a JSON over 131072
+h = mod.history([reply("%08x-0" % i, "\U0001f600" * 9000) for i in range(80)])
+check(units(frame(h)) <= 131072 and h and all(x["id"] and x["r"] == "a" and x["t"][:4000].strip() for x in h), "an installed phone takes the frame")
+
 import tempfile
 home = tempfile.mkdtemp()
 os.makedirs(os.path.join(home, ".claude", "sessions"))
