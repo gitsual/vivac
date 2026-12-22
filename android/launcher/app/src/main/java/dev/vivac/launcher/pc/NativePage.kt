@@ -78,7 +78,6 @@ fun NativePage(
 ) {
     val sessions = if (online) model.shownSessions() else emptyList()
     val groups = SessionModel.group(sessions)
-    val needs = sessions.any { it.state == "needs" }
     val others = model.otherWindows()
     val other = if (model.set == 11) "1–10" else "11–20"
     val routeText = if (!link) "Apagado" else if (!online) "Buscando…" else route.orEmpty()
@@ -113,7 +112,7 @@ fun NativePage(
             } else {
                 if (screenOn) SessionRow("none", "Pantalla del móvil", null, "", { setScreen?.invoke(false) }, mirror = true)
                 groups.forEach { (ws, list) ->
-                    Text("Escritorio $ws", style = Type.cota, modifier = Modifier.padding(top = 4.dp))
+                    DeskHeader(ws, SessionModel.attention(list))
                     list.forEach { s ->
                         SessionRow(s.agent, s.title, AgentState.of(s.state), s.last, { if (model.fallback) onFocus(s.addr) else onOpen(s) })
                     }

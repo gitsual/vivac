@@ -5,6 +5,8 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.semantics.getOrNull
+import androidx.compose.ui.test.assertHasNoClickAction
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertHeightIsAtLeast
 import androidx.compose.ui.test.assertIsDisplayed
@@ -21,6 +23,7 @@ import androidx.compose.ui.unit.dp
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import dev.vivac.launcher.core.PageView
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -104,6 +107,61 @@ class NativePageTest {
         compose.onNodeWithText("Te necesita").assertIsDisplayed()
         compose.onNodeWithText("Tu turno").assertIsDisplayed()
         compose.onNodeWithText("Escuchando").assertIsDisplayed()
+    }
+
+    private fun header(ws: Int) = compose.onNodeWithText("Escritorio $ws").fetchSemanticsNode().config
+    private fun descriptionOf(ws: Int) = header(ws).getOrNull(SemanticsProperties.ContentDescription)
+
+    @Test
+    fun `the header of a desktop that needs you is a block with the hand, the words and the suffix, not selectable`() {
+        show(withSessions(entry("0x1:1", 12, "claude", "turn", "api"), entry("0x2:1", 12, "codex", "needs", "web"), entry("0x3:1", 13, "claude", "turn", "db")))
+        assertEquals(deskStyle(Attention.ASK, selected = false), header(12).getOrNull(DeskStyleKey))
+        assertEquals(listOf("Escritorio 12, necesita atención"), descriptionOf(12))
+        compose.onNodeWithText("te necesita").assertIsDisplayed()
+        compose.onNodeWithTag("needs-mark", useUnmergedTree = true).assertIsDisplayed()
+        assertEquals("merged into one node", "Escritorio 12, te necesita", header(12)[SemanticsProperties.Text].joinToString { it.text })
+        assertNull(header(12).getOrNull(SemanticsProperties.Selected))
+        compose.onNodeWithText("Escritorio 12").assertHasNoClickAction()
+        assertNull("the other desktop stays plain", header(13).getOrNull(DeskStyleKey))
+        assertNull(descriptionOf(13))
+        compose.onAllNodesWithText("te necesita").assertCountEquals(1)
+    }
+
+    @Test
+    fun `the header goes plain on the next record once the prompt is gone`() {
+        show(withSessions(entry("0x1:1", 12, "claude", "needs", "api")))
+        compose.onNodeWithText("te necesita").assertIsDisplayed()
+        live = withSessions(entry("0x1:1", 12, "claude", "working", "api"))
+        compose.waitForIdle()
+        compose.onNodeWithText("te necesita").assertDoesNotExist()
+        compose.onNodeWithTag("needs-mark", useUnmergedTree = true).assertDoesNotExist()
+        assertNull(header(12).getOrNull(DeskStyleKey))
+        assertNull(descriptionOf(12))
+    }
+
+    @Test
+    fun `nothing is lit offline, in the last seen list or without the session feed`() {
+        live = withSessions(entry("0x1:1", 12, "claude", "needs", "api"))
+        online = false
+        seen = LastSeen(0, listOf(SeenSession("claude", "api", 12, "")))
+        show(live)
+        assertNull(header(12).getOrNull(DeskStyleKey))
+        assertNull(descriptionOf(12))
+        compose.onNodeWithText("te necesita").assertDoesNotExist()
+        online = true
+        live = Workspaces().after("snap", """{"set":11,"shown":11,"focus":"","ws":[{"id":11,"windows":[{"a":"0xa1","c":"kitty","t":"✳ claude needs you"}]}]}""")
+        compose.waitForIdle()
+        assertNull(header(11).getOrNull(DeskStyleKey))
+        assertNull(descriptionOf(11))
+        compose.onNodeWithText("te necesita").assertDoesNotExist()
+    }
+
+    @Test
+    fun `a session on a desktop of the other set lights its header and not the swap action`() {
+        show(withSessions(entry("0x1:1", 3, "claude", "needs", "far")))
+        assertEquals(deskStyle(Attention.ASK, selected = false), header(3).getOrNull(DeskStyleKey))
+        val swap = compose.onNodeWithContentDescription("Ver 1–10: cambiar los juegos de escritorios").fetchSemanticsNode().config
+        assertNull(swap.getOrNull(DeskStyleKey))
     }
 
     @Test

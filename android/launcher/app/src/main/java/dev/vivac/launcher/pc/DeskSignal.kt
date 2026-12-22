@@ -1,10 +1,26 @@
 package dev.vivac.launcher.pc
 
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.SemanticsPropertyKey
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import dev.vivac.launcher.theme.Brand
+import dev.vivac.launcher.theme.Glyph
+import dev.vivac.launcher.theme.LineIcon
+import dev.vivac.launcher.theme.Type
 
 /** The shape at a desktop's corner, so that no signal is told by colour alone. */
 enum class DeskMark { NONE, NEEDS, DOT }
@@ -34,3 +50,33 @@ fun deskStyle(kind: Attention, selected: Boolean, target: Boolean = false): Desk
 
 /** Publishes the [DeskStyle] a node is drawn with, for tests; screen readers do not speak it. */
 val DeskStyleKey = SemanticsPropertyKey<DeskStyle>("DeskStyle")
+
+/** What a desktop's description ends with, for the screen reader. */
+fun deskSuffix(kind: Attention): String = if (kind == Attention.ASK) ", necesita atención" else ""
+
+/** The "Escritorio N" line over its sessions: plain text, or a coral block when one of them needs you. */
+@Composable
+fun DeskHeader(ws: Int, kind: Attention) {
+    if (kind == Attention.NONE) {
+        Text("Escritorio $ws", style = Type.cota, modifier = Modifier.padding(top = 4.dp))
+        return
+    }
+    val style = deskStyle(kind, selected = false)
+    Row(
+        Modifier
+            .padding(top = 4.dp)
+            .clip(RoundedCornerShape(10.dp))
+            .background(style.fill)
+            .semantics(mergeDescendants = true) {
+                contentDescription = "Escritorio $ws" + deskSuffix(kind)
+                this[DeskStyleKey] = style
+            }
+            .padding(horizontal = 10.dp, vertical = 6.dp),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        LineIcon(Glyph.NEEDS, style.content, 12.dp, Modifier.testTag("needs-mark"))
+        Text("Escritorio $ws", style = Type.cota.copy(color = style.content))
+        Text("te necesita", style = Type.cota.copy(color = style.content))
+    }
+}
