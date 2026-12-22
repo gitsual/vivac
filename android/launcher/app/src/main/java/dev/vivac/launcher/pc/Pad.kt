@@ -91,6 +91,12 @@ object Pad {
         return "s k $w $combo" + (askId?.let { " $it" } ?: "")
     }
 
+    /** Claude's permission modes, in the order its Shift+Tab cycle walks them (bypass only when its launch allowed it). */
+    val MODES = listOf("auto", "manual", "edits", "plan", "bypass")
+
+    /** Puts that window's Claude in [mode]: the computer presses Shift+Tab until its footer shows it. */
+    fun mode(w: String, mode: String): String? = if (WINDOW.matches(w) && mode in MODES) "s m $w $mode" else null
+
     /** Text typed into that window only: one line, control characters gone, at most 4000 bytes; null for nothing. */
     fun text(w: String, text: String): String? {
         if (!WINDOW.matches(w)) return null
@@ -123,7 +129,7 @@ object Pad {
     fun imageRequest(addr: String) = "i? $addr"
 
     private val ADDRESS = Regex("0x[0-9a-f]{1,16}")
-    private val NATIVE_KINDS = setOf("snap", "ws", "meta", "text", "caps", "sess", "term", "dirs", "snaps")
+    private val NATIVE_KINDS = setOf("snap", "ws", "meta", "text", "caps", "sess", "term", "dirs", "snaps", "hist")
 
     /** Tells a line from the computer apart. Anything it does not know is [Inbound.Unknown], never an error. */
     fun inbound(line: String): Inbound = when {

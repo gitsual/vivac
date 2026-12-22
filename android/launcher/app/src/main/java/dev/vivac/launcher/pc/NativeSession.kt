@@ -51,7 +51,7 @@ class NativeSession(
     /** What the computer said on a line that is gone (its capabilities, its pinned text, its folders) is no longer true; the sessions stay as the last list. */
     private fun forgetComputer() {
         toldPin = null
-        live.value = live.value.copy(caps = null, term = null, dirs = null, host = null)
+        live.value = live.value.copy(caps = null, term = null, dirs = null, host = null, hist = null)
     }
 
     private fun tell() {
@@ -106,6 +106,11 @@ class NativeSession(
     /** One key to one window; with [askId] it answers that very prompt. Nothing unless the computer takes targeted keys. */
     @Synchronized fun key(w: String, combo: String, askId: String? = null) {
         if (can { it.send }) Pad.key(w, combo, askId)?.let(send)
+    }
+
+    /** Asks the computer to put that window's Claude in [mode], if it reads modes. */
+    @Synchronized fun mode(w: String, mode: String) {
+        if (can { it.send && it.mode }) Pad.mode(w, mode)?.let(send)
     }
 
     /** Text typed into one window, on the computer's say-so. */

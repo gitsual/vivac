@@ -1,6 +1,7 @@
 package dev.vivac.launcher.pc
 
 import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.runtime.LaunchedEffect
 import kotlinx.coroutines.delay
@@ -61,8 +62,9 @@ internal val Round = RoundedCornerShape(16.dp)
 
 /**
  * One agent session of the computer, full screen: the desktops that have sessions (the open one's sessions under it when
- * there are several), the title with the agent's own status rows, ONE terminal with the pinned window's output (swipe it to
- * move between sessions), the permission card when the agent is asking, and the composer. Everything is sent to window [w]
+ * there are several), the title with the agent's own status rows, Claude's permission mode, then the pinned window's
+ * conversation (when the computer sends it; «Pantalla» swaps in the raw screen) or ONE terminal with its output (swipe
+ * either to move between sessions), the permission card when the agent is asking, and the composer. Everything is sent to window [w]
  * by name through [session]; the focused window of the computer is never touched. Without `caps.send`, or offline, every
  * control that sends is disabled.
  */
@@ -84,6 +86,9 @@ fun PcSessionScreen(
     val term = model.term?.takeIf { it.w == w }
     val desks = tabs.groupBy { it.ws }
     val here = current?.let { desks[it.ws] }.orEmpty()
+    val hist = model.hist?.takeIf { it.w == w }
+    var raw by remember(w) { mutableStateOf(false) }
+    val mode = term?.mode?.takeIf { model.caps?.mode == true && current?.agent == "claude" }
     Column(modifier.fillMaxSize().imePadding().padding(horizontal = 12.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
             Box(
@@ -102,16 +107,20 @@ fun PcSessionScreen(
         Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
             Text(current?.title ?: "Sesión cerrada", style = Type.section, maxLines = 2, overflow = TextOverflow.Ellipsis)
             if (current != null) Text(listOf(current.agent, "Escritorio ${current.ws}", current.dir).filter { it.isNotEmpty() }.joinToString(" · "), style = Type.cota)
-            term?.foot?.forEach { Text(it, style = Type.cota, maxLines = 1, overflow = TextOverflow.Ellipsis) }
+            // With the mode chip, the footer's own mode row would say the same twice.
+            term?.foot?.filterNot { mode != null && MODE_ROW.containsMatchIn(it) }?.forEach { Text(it, style = Type.cota, maxLines = 1, overflow = TextOverflow.Ellipsis) }
         }
+        val view: @Composable () -> Unit = { if (hist != null) Chip(if (raw) "Conversación" else "Pantalla", false) { raw = !raw } }
+        if (mode != null) ModePicker(w, mode, canSend, { session.mode(w, it) }, view)
+        else if (hist != null) Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) { view() }
         if (online && model.caps?.send != true) Text("Requiere PC actualizado", style = Type.small)
         // The terminal and the question share what is left, so the composer keeps its row even with the keyboard up.
         BoxWithConstraints(Modifier.weight(1f)) {
             val askMax = maxHeight * 0.7f
             Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Terminal(term?.lines, Modifier.weight(1f)) { step ->
-                    tabs.getOrNull(at + step)?.takeIf { at >= 0 }?.let(onSelect)
-                }
+                val swiped = { step: Int -> tabs.getOrNull(at + step)?.takeIf { at >= 0 }?.let(onSelect); Unit }
+                if (hist != null && !raw) Conversation(hist.entries, Modifier.weight(1f), swiped)
+                else Terminal(term?.lines, Modifier.weight(1f), swiped)
                 current?.ask?.let {
                     Box(Modifier.heightIn(max = askMax).verticalScroll(rememberScrollState())) {
                         AskCard(it, canSend, model.caps?.send == true) { k -> session.key(w, k, it.id) }
@@ -160,6 +169,112 @@ private fun SessionChip(s: PcSession, open: Boolean, onClick: () -> Unit) {
             .padding(horizontal = 12.dp),
         contentAlignment = Alignment.CenterStart,
     ) { Text(s.title, style = Type.label.copy(color = if (open) Ink.text else Ink.textMuted), maxLines = 1, overflow = TextOverflow.Ellipsis) }
+}
+
+/** Claude's permission modes as the person reads them, in the order of its Shift+Tab cycle. */
+/** Claude's footer row for a mode, after [termGlyphs] («▶▶ bypass permissions on …», «▌ plan mode on»). */
+private val MODE_ROW = Regex("""^(▶▶|▌)\s*[a-z ]+ on\b""")
+
+internal val MODE_NAMES = mapOf("auto" to "Automático", "manual" to "Manual", "edits" to "Aceptar ediciones", "plan" to "Plan", "bypass" to "Bypass")
+
+/**
+ * «Modo: X» for the Claude of window [w]; a tap lists the modes and a pick asks the computer for it ([pick]). The chip
+ * follows the footer, so it changes when Claude does; a mode not reached in a few seconds is not in this session's
+ * cycle (bypass needs a launch that allows it), and the screen says so.
+ */
+@Composable
+private fun ModePicker(w: String, mode: String, enabled: Boolean, pick: (String) -> Unit, trailing: @Composable () -> Unit) {
+    var open by remember(w) { mutableStateOf(false) }
+    var wanted by remember(w) { mutableStateOf<String?>(null) }
+    var notice by remember(w) { mutableStateOf<String?>(null) }
+    val now by androidx.compose.runtime.rememberUpdatedState(mode)
+    LaunchedEffect(wanted) {
+        val want = wanted ?: return@LaunchedEffect
+        delay(6_000)
+        if (now != want) notice = "${MODE_NAMES[want]} no está disponible en esta sesión"
+        wanted = null
+    }
+    if (wanted != null && mode == wanted) { wanted = null; notice = null }
+    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+            Chip("Modo: ${MODE_NAMES[mode] ?: mode}", open, enabled, "Modo de permisos: ${MODE_NAMES[mode] ?: mode}. Cambiar") { open = !open; notice = null }
+            trailing()
+        }
+        if (open) {
+            Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                MODE_NAMES.filterKeys { it != mode }.forEach { (key, name) ->
+                    Chip(name, false, enabled) { open = false; notice = null; wanted = key; pick(key) }
+                }
+            }
+        }
+        notice?.let { Text(it, style = Type.small.copy(color = Ink.accentText)) }
+    }
+}
+
+@Composable
+private fun Chip(label: String, on: Boolean, enabled: Boolean = true, description: String = label, onClick: () -> Unit) {
+    Box(
+        Modifier
+            .heightIn(min = 44.dp)
+            .clip(RoundedCornerShape(14.dp))
+            .background(if (on) Brand.papel100 else Brand.noche800)
+            .clickable(enabled = enabled, role = Role.Button, onClick = onClick)
+            .semantics { contentDescription = description }
+            .padding(horizontal = 14.dp),
+        contentAlignment = Alignment.Center,
+    ) { Text(label, style = Type.label.copy(color = if (on) Brand.noche900 else if (enabled) Ink.text else Ink.textMuted), maxLines = 1) }
+}
+
+/**
+ * The pinned Claude's conversation, newest at the bottom: what the person typed in a bubble on the right, the replies
+ * as plain text, tool calls as one muted line. Scrolling up reads back; it stays at the bottom while it is there, and
+ * a horizontal swipe asks for the next or previous session, as on the terminal.
+ */
+@Composable
+internal fun Conversation(entries: List<HistEntry>, modifier: Modifier, swiped: (Int) -> Unit) {
+    var drag by remember { mutableStateOf(0f) }
+    val reach = with(LocalDensity.current) { 64.dp.toPx() }
+    androidx.compose.foundation.lazy.LazyColumn(
+        modifier
+            .fillMaxWidth()
+            .testTag("conversation")
+            .clip(RoundedCornerShape(18.dp))
+            .background(Brand.noche950)
+            .border(1.dp, Brand.noche850, RoundedCornerShape(18.dp))
+            .pointerInput(Unit) {
+                detectHorizontalDragGestures(
+                    onDragStart = { drag = 0f },
+                    onDragEnd = { if (drag <= -reach) swiped(1) else if (drag >= reach) swiped(-1) },
+                ) { _, delta -> drag += delta }
+            },
+        reverseLayout = true,
+        contentPadding = androidx.compose.foundation.layout.PaddingValues(10.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp, Alignment.Bottom),
+    ) {
+        items(entries.asReversed(), key = { it.id }) { Turn(it) }
+    }
+}
+
+@Composable
+private fun Turn(e: HistEntry) {
+    when (e.r) {
+        "u" -> Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.CenterEnd) {
+            Text(
+                e.t,
+                Modifier
+                    .widthIn(max = 300.dp)
+                    .testTag("hist-u")
+                    .semantics { contentDescription = "Tu mensaje: ${e.t}" }
+                    .clip(RoundedCornerShape(16.dp, 16.dp, 4.dp, 16.dp))
+                    .background(Brand.noche800)
+                    .border(1.dp, Brand.glaciar400, RoundedCornerShape(16.dp, 16.dp, 4.dp, 16.dp))
+                    .padding(horizontal = 12.dp, vertical = 8.dp),
+                style = Type.body.copy(color = Ink.text),
+            )
+        }
+        "t" -> Text("▸ " + e.t, Modifier.fillMaxWidth().testTag("hist-t"), style = Type.mono.copy(color = Ink.textMuted), maxLines = 2, overflow = TextOverflow.Ellipsis)
+        else -> Text(e.t, Modifier.fillMaxWidth().testTag("hist-a"), style = Type.body.copy(color = Ink.text))
+    }
 }
 
 /** The one terminal of the screen: the tail of [lines] that fits, mono 12/16; a horizontal swipe asks for the next or previous session. */

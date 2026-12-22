@@ -31,6 +31,8 @@ data class Workspaces(
     val dirs: List<Dir>? = null,
     /** The computer's saved sessions and power words, after being asked; null before. */
     val host: PcHost? = null,
+    /** The conversation of the pinned Claude window, when the computer sends it. */
+    val hist: Hist? = null,
 ) {
     /** Whether the phone runs without the computer's session feed: no `caps`, or caps that do not say `sess`. */
     val fallback: Boolean get() = caps?.sess != true
@@ -64,10 +66,20 @@ data class Workspaces(
             "term" -> SessionModel.term(json)?.let { copy(term = it) } ?: this
             "dirs" -> SessionModel.dirs(json)?.let { copy(dirs = it) } ?: this
             "snaps" -> SessionModel.host(json)?.let { copy(host = it) } ?: this
+            "hist" -> SessionModel.hist(json)?.let { (got, replace) -> merged(got, replace) } ?: this
             else -> this
         }
     } catch (_: JSONException) {
         this
+    }
+
+    /** `all` replaces the conversation; `add` appends the entries not had yet, only to the same window's. */
+    private fun merged(got: Hist, replace: Boolean): Workspaces {
+        if (replace) return copy(hist = got)
+        val now = hist?.takeIf { it.w == got.w } ?: return this
+        val had = now.entries.mapTo(HashSet()) { it.id }
+        val add = got.entries.filter { it.id !in had }
+        return if (add.isEmpty()) this else copy(hist = now.copy(entries = (now.entries + add).takeLast(Hist.MAX)))
     }
 
     private fun snapshot(o: JSONObject): Workspaces? {

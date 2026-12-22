@@ -11,6 +11,7 @@ import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.assertWidthIsEqualTo
+import androidx.compose.ui.test.assertWidthIsAtLeast
 import androidx.compose.ui.test.assertHeightIsEqualTo
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
@@ -19,6 +20,8 @@ import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performImeAction
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTouchInput
@@ -306,5 +309,80 @@ class PcSessionScreenTest {
         compose.onNodeWithText("Sesión cerrada").assertIsDisplayed()
         compose.onNodeWithTag("composer").assertIsNotEnabled()
         compose.onNodeWithContentDescription("Interrumpir (Esc)").assertIsNotEnabled()
+    }
+
+    private val full = """{"v":1,"sess":1,"send":1,"hist":1,"mode":1}"""
+
+    private fun talk(vararg turns: Pair<String, String>) {
+        session.hear("hist {\"w\":\"$w\",\"all\":[" + turns.mapIndexed { i, (r, t) -> """{"id":"id$i","r":"$r","t":"$t"}""" }.joinToString(",") + "]}")
+        model = session.model.value
+    }
+
+    @Test
+    fun `the conversation shows the person's prompts apart from the replies and the tool calls`() {
+        setUp(entry(w, "turn", "api"), caps = full, term = """{"w":"$w","l":["make"],"mode":"bypass"}""")
+        talk("u" to "arreglá el bug", "t" to "Bash · git status", "a" to "Listo, ya está")
+        compose.onNodeWithTag("hist-u").assertTextContains("arreglá el bug").assertIsDisplayed()
+        compose.onNodeWithTag("hist-a").assertTextContains("Listo, ya está").assertIsDisplayed()
+        compose.onNodeWithTag("hist-t").assertTextContains("Bash · git status", substring = true)
+        compose.onNodeWithContentDescription("Tu mensaje: arreglá el bug").assertExists()
+        compose.onAllNodesWithTag("terminal").assertCountEquals(0)
+    }
+
+    @Test
+    fun `the conversation scrolls back to the oldest turn`() {
+        setUp(entry(w, "turn", "api"), caps = full)
+        talk(*Array(60) { (if (it % 2 == 0) "u" else "a") to "turno $it" })
+        compose.onNodeWithText("turno 59").assertIsDisplayed()
+        compose.onAllNodesWithText("turno 0").assertCountEquals(0)
+        compose.onNodeWithTag("conversation").performScrollToNode(hasText("turno 0"))
+        compose.onNodeWithText("turno 0").assertIsDisplayed()
+    }
+
+    @Test
+    fun `Pantalla shows the raw screen and Conversación comes back`() {
+        setUp(entry(w, "turn", "api"), caps = full)
+        talk("u" to "hola")
+        compose.onNodeWithText("Pantalla").performClick()
+        compose.onNodeWithTag("terminal").assertIsDisplayed()
+        compose.onAllNodesWithTag("conversation").assertCountEquals(0)
+        compose.onNodeWithText("Conversación").performClick()
+        compose.onNodeWithTag("conversation").assertIsDisplayed()
+    }
+
+    @Test
+    fun `without a conversation the screen is the terminal and there is no switch`() {
+        setUp(entry(w, "turn", "api"), caps = full)
+        compose.onNodeWithTag("terminal").assertIsDisplayed()
+        compose.onAllNodesWithText("Pantalla").assertCountEquals(0)
+    }
+
+    @Test
+    fun `the mode chip shows Claude's mode and picks another`() {
+        setUp(entry(w, "turn", "api"), caps = full, term = """{"w":"$w","l":["make"],"in":"","foot":["Opus 5.5","⏵⏵ bypass permissions on (shift+tab to cycle)"],"mode":"bypass"}""")
+        talk("u" to "hola")
+        compose.onAllNodesWithText("bypass permissions on", substring = true).assertCountEquals(0)
+        compose.onNodeWithText("Opus 5.5").assertIsDisplayed()
+        compose.onNodeWithText("Modo: Bypass").assertIsDisplayed().performClick()
+        listOf("Automático", "Manual", "Aceptar ediciones", "Plan").forEach { compose.onNodeWithText(it).assertIsDisplayed() }
+        compose.onNodeWithText("Pantalla").assertIsDisplayed().assertWidthIsAtLeast(60.dp)
+        compose.onNodeWithText("Plan").performClick()
+        assertEquals(listOf("s m $w plan"), sent)
+        compose.onAllNodesWithText("Aceptar ediciones").assertCountEquals(0)
+    }
+
+    @Test
+    fun `a mode the session never reaches says so`() {
+        setUp(entry(w, "turn", "api"), caps = full, term = """{"w":"$w","l":["make"],"mode":"auto"}""")
+        compose.onNodeWithText("Modo: Automático").performClick()
+        compose.onNodeWithText("Bypass").performClick()
+        compose.mainClock.advanceTimeBy(7_000)
+        compose.onNodeWithText("Bypass no está disponible en esta sesión", substring = true).assertIsDisplayed()
+    }
+
+    @Test
+    fun `an old computer shows no mode chip`() {
+        setUp(entry(w, "turn", "api"), term = """{"w":"$w","l":["make"],"mode":"bypass"}""")
+        compose.onAllNodesWithText("Modo: Bypass").assertCountEquals(0)
     }
 }

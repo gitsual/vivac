@@ -17,6 +17,10 @@ data class Caps(
     val launch: List<String> = emptyList(),
     /** It splits the typed prompt out of `n term` and takes `s e` edits of it: the message field mirrors the prompt. */
     val edit: Boolean = false,
+    /** It sends a pinned Claude's conversation (`n hist`). */
+    val hist: Boolean = false,
+    /** It reads Claude's permission mode into `n term` and takes `s m` to change it. */
+    val mode: Boolean = false,
 )
 
 data class AskOption(val k: String, val label: String)
@@ -45,7 +49,17 @@ data class PcSession(
  * The pinned window's text (`n term`): its output [lines]; for an agent whose prompt the computer reads, what is typed
  * in it ([input], as typed) and the status rows under it ([foot]); [input] is null when there is no such prompt.
  */
-data class Term(val w: String, val lines: List<String>, val input: String? = null, val foot: List<String> = emptyList())
+data class Term(val w: String, val lines: List<String>, val input: String? = null, val foot: List<String> = emptyList(), val mode: String? = null)
+
+/** One turn of a Claude conversation: [r] is u (what the person typed), a (the reply) or t (a tool call). */
+data class HistEntry(val id: String, val r: String, val t: String)
+
+/** The conversation of window [w], oldest first, at most [MAX] entries. */
+data class Hist(val w: String, val entries: List<HistEntry>) {
+    companion object {
+        const val MAX = 300
+    }
+}
 
 /** One folder the computer offers (`n dirs`): [i] is what an order names, [label] what the person reads. */
 data class Dir(val i: Int, val label: String)
@@ -88,6 +102,7 @@ object SessionModel {
     private val AGENTS = setOf("claude", "codex", "hermes")
     private val STATES = setOf("needs", "turn", "working", "listen")
     private val LAUNCHABLE = setOf("claude", "codex")
+    private val ROLES = setOf("u", "a", "t")
     private const val MAX_SESSIONS = 24
     private const val MAX_LINE = 64 * 1024
     private const val MAX_TERM_LINES = 40
@@ -102,7 +117,7 @@ object SessionModel {
     fun caps(json: String): Caps? = guarded {
         val o = JSONObject(json)
         val launch = o.optJSONArray("launch")?.let { a -> (0 until a.length()).mapNotNull { (a.opt(it) as? String)?.takeIf { n -> n in LAUNCHABLE } } }.orEmpty()
-        Caps(o.optInt("v", 0), o.optInt("sess", 0) == 1, o.optInt("send", 0) == 1, o.optInt("dirs", 0) == 1, launch, o.optInt("edit", 0) == 1)
+        Caps(o.optInt("v", 0), o.optInt("sess", 0) == 1, o.optInt("send", 0) == 1, o.optInt("dirs", 0) == 1, launch, o.optInt("edit", 0) == 1, o.optInt("hist", 0) == 1, o.optInt("mode", 0) == 1)
     }
 
     fun sessions(json: String): List<PcSession>? = guarded {
@@ -144,7 +159,25 @@ object SessionModel {
         while (size > MAX_TERM_CHARS && from < all.size) size -= all[from++].length
         val input = if (o.has("in") && !o.isNull("in")) o.optString("in", "").take(MAX_INPUT) else null
         val foot = o.optJSONArray("foot")?.let { f -> (0 until minOf(f.length(), MAX_FOOT)).map { termGlyphs(f.optString(it, "").take(MAX_TERM_COLS)) } }.orEmpty()
-        Term(w, all.drop(from), input, foot)
+        Term(w, all.drop(from), input, foot, o.optString("mode", "").takeIf { it in Pad.MODES })
+    }
+
+    /** `n hist {"w","all"|"add":[{"id","r","t"}]}`: the entries of window w and whether they replace the list. */
+    fun hist(json: String): Pair<Hist, Boolean>? = guarded {
+        if (json.length > MAX_LINE * 2) return@guarded null
+        val o = JSONObject(json)
+        val w = o.optString("w", "")
+        val replace = o.has("all")
+        val list = o.optJSONArray(if (replace) "all" else "add")
+        if (!WINDOW.matches(w) || list == null) return@guarded null
+        val entries = (0 until minOf(list.length(), Hist.MAX)).mapNotNull { i ->
+            val e = list.optJSONObject(i) ?: return@mapNotNull null
+            val id = e.optString("id", "").take(16)
+            val r = e.optString("r", "")
+            val t = termGlyphs(e.optString("t", "").take(MAX_INPUT))
+            if (id.isEmpty() || r !in ROLES || t.isBlank()) null else HistEntry(id, r, t)
+        }
+        Hist(w, entries) to replace
     }
 
     /** `n snaps {"s":[...],"power":[...]}`; power words the phone does not know are dropped. */
