@@ -18,13 +18,15 @@ private class FakeWhisper : WhisperApi {
     val events: MutableList<String> = Collections.synchronizedList(mutableListOf<String>())
     val runs: MutableList<Run> = Collections.synchronizedList(mutableListOf<Run>())
     var says: () -> ByteArray = { "hola".toByteArray() }
+    var cpu = true
+    var loads = true
     private var next = 0L
 
-    override fun supported(): Boolean = true
+    override fun supported(): Boolean = cpu
 
     override fun load(path: String): Long {
         events += "load $path"
-        return ++next
+        return if (loads) ++next else 0
     }
 
     override fun run(handle: Long, pcm: ByteArray, language: String, translate: Boolean, noTimestamps: Boolean, threads: Int): ByteArray {
@@ -101,5 +103,47 @@ class WhisperTranscriberTest {
 
         assertEquals("load ${MODEL.path}", api.events.first())
         assertEquals(1L, api.runs.single().handle)
+    }
+
+    @Test
+    fun `blank and bracket-only output is no speech`() {
+        for (heard in listOf("", "  \n ", "[Música]", " [BLANK_AUDIO] ", "(risas) [Música]")) {
+            api.says = { heard.toByteArray() }
+
+            assertEquals(heard, Transcript.NoSpeech, transcribe(WhisperTranscriber(api)))
+        }
+    }
+
+    @Test
+    fun `speech beside a bracket note is kept whole`() {
+        api.says = { " [Música] hola (risas) ".toByteArray() }
+
+        assertEquals(Transcript.Text("[Música] hola (risas)"), transcribe(WhisperTranscriber(api)))
+    }
+
+    @Test
+    fun `a model that will not load fails without a run`() {
+        api.loads = false
+
+        assertEquals(Transcript.Failed("No se pudo cargar el modelo"), transcribe(WhisperTranscriber(api)))
+        assertEquals(listOf("load ${MODEL.path}"), api.events)
+    }
+
+    @Test
+    fun `a run error fails and the next dictation still works`() {
+        val t = WhisperTranscriber(api)
+        api.says = { throw IllegalStateException("whisper_full -1") }
+
+        assertEquals(Transcript.Failed("No se pudo transcribir"), transcribe(t))
+        api.says = { "listo".toByteArray() }
+        assertEquals(Transcript.Text("listo"), transcribe(t))
+    }
+
+    @Test
+    fun `an unsupported CPU says so and loads nothing`() {
+        api.cpu = false
+
+        assertEquals(Transcript.Failed("Este móvil no puede transcribir"), transcribe(WhisperTranscriber(api)))
+        assertEquals(emptyList<String>(), api.events)
     }
 }
