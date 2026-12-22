@@ -8,6 +8,8 @@ plugins {
 android {
     namespace = "dev.vivac.launcher"
     compileSdk = 34
+    // The NDK whisper.cpp was measured with.
+    ndkVersion = "30.0.14904198"
 
     defaultConfig {
         applicationId = "dev.vivac.launcher"
@@ -17,6 +19,27 @@ android {
         versionName = "0.1.0"
         // On-device checks of real multi-finger gestures (UiAutomator), run with connectedAndroidTest.
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+        // On-device transcription: 64-bit ARM only, which also drops the other ABIs of the libraries we depend on.
+        ndk { abiFilters += "arm64-v8a" }
+        externalNativeBuild {
+            cmake {
+                // Release flags for debug too: timings on the phone mean nothing with an unoptimised engine.
+                arguments += listOf(
+                    "-DCMAKE_BUILD_TYPE=Release",
+                    "-DBUILD_SHARED_LIBS=OFF",
+                    "-DGGML_NATIVE=OFF",
+                    "-DGGML_CPU_ARM_ARCH=armv8.2-a+dotprod+fp16+i8mm",
+                    "-DGGML_OPENMP=ON",
+                )
+                targets += "vivac_whisper"
+            }
+        }
+    }
+    externalNativeBuild {
+        cmake {
+            path = file("src/main/cpp/CMakeLists.txt")
+            version = "3.22.1"
+        }
     }
 
     buildTypes {
@@ -59,6 +82,16 @@ androidComponents {
     }
 }
 
+// A debug build over the daily install needs a versionCode above its minute counter, or Android refuses it and the
+// only way in is uninstalling, which wipes the data: -PvivacDebugVersionCode=<n>.
+androidComponents {
+    onVariants(selector().withBuildType("debug")) { variant ->
+        providers.gradleProperty("vivacDebugVersionCode").orNull?.let { code ->
+            variant.outputs.forEach { it.versionCode.set(code.toInt()) }
+        }
+    }
+}
+
 kover {
     reports {
         filters {
@@ -67,6 +100,8 @@ kover {
                 classes("*.BuildConfig", "*.R", "*.R\$*", "*ComposableSingletons*")
                 // Glue to Google's AR runtime: it needs a camera and a graphics context no test has.
                 classes("dev.vivac.launcher.apps.ArCoreEyes*")
+                // Declarations of the native calls: creating it loads a library no JVM test has.
+                classes("dev.vivac.launcher.pc.WhisperJni")
             }
         }
         verify {
