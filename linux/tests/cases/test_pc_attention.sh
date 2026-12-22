@@ -155,6 +155,54 @@ for agent in ("hermes", "none"):
 # the state file holds ids and times only
 with open(r + "/state/attention.json", encoding="utf-8") as f:
     if "MARKER" in f.read(): fail("transcript text in the state file")
+
+# --- Codex: a turn seen ending -------------------------------------------------------------------
+def proc(root, pid, ticks):
+    put("%s/proc/%d/stat" % (root, pid), "%d (codex (x)) S %s %d 0 0\n" % (pid, " ".join(["1"] * 18), ticks))
+def codex(at, state, w="0xa:1", pid=301, **kw): return scan(at, {w: meta(agent="codex", state=state, pid=pid)}, **kw)[w]
+def fresh_codex(name, ticks=5000):
+    r = box(name); clock = Clock(); at = make(r, clock); proc(r, 301, ticks); clock.t = T0 + 3600
+    return r, clock, at
+
+r, clock, at = fresh_codex("codex")
+if codex(at, "turn") is not None or codex(at, "turn") is not None: fail("a Codex first seen idle lit")
+if codex(at, "working") is not None: fail("working lit")
+if codex(at, "turn") != "done" or codex(at, "turn") != "done": fail("working then turn did not light and stay")
+r, clock, at = fresh_codex("codex-restart")
+codex(at, "working")
+at = make(r, clock)  # a bridge restart while it works
+if codex(at, "turn") != "done": fail("the working state did not survive a restart")
+for middle in ("", "needs"):
+    r, clock, at = fresh_codex("codex-mid%d" % len(middle))
+    codex(at, "working")
+    if codex(at, middle) == "done": fail("done while %r" % middle)
+    if codex(at, "turn") != "done": fail("working, %r, turn did not light" % middle)
+r, clock, at = fresh_codex("codex-needs")
+if codex(at, "needs") != "ask" or codex(at, "turn") is not None: fail("needs then turn with no working lit")
+# a reused window id is another process
+r, clock, at = fresh_codex("codex-reuse")
+codex(at, "working"); codex(at, "turn")
+proc(r, 302, 9000)
+if codex(at, "turn", pid=302) is not None: fail("a new session in the same window inherited done")
+# pruning: the process is gone, or started at another time (the pid was reused), or the PC rebooted
+def stored(root): return read(root + "/state/attention.json")["codex"]
+r, clock, at = fresh_codex("codex-exit")
+codex(at, "working"); codex(at, "turn")
+if list(stored(r)) != ["301:5000"]: fail("codex key: %r" % stored(r))
+os.unlink(r + "/proc/301/stat"); scan(at, {})
+if stored(r): fail("an exited process was kept: %r" % stored(r))
+r, clock, at = fresh_codex("codex-pid")
+codex(at, "working"); proc(r, 301, 7777); scan(at, {})
+if stored(r): fail("a reused pid kept the entry: %r" % stored(r))
+r, clock, at = fresh_codex("codex-boot")
+codex(at, "working"); codex(at, "turn")
+put(r + "/proc/sys/kernel/random/boot_id", "boot-b\n")
+at = make(r, clock)
+if codex(at, "turn") is not None or stored(r) or read(r + "/state/attention.json")["boot"] != "boot-b": fail("an entry survived a reboot")
+# no /proc entry for the pid: nothing is stored
+r, clock, at = fresh_codex("codex-noproc")
+codex(at, "working", pid=888)
+if stored(r): fail("stored a process that is not there")
 print("attention ok")
 PY
 echo "ok: pc attention"
