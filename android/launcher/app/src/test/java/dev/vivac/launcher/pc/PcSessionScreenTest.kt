@@ -30,6 +30,7 @@ import androidx.compose.ui.test.swipeRight
 import androidx.compose.ui.unit.dp
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import org.junit.Assert.assertEquals
+import dev.vivac.launcher.theme.Type
 import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.onAllNodesWithContentDescription
 import org.junit.Assert.assertTrue
@@ -190,10 +191,10 @@ class PcSessionScreenTest {
     }
 
     @Test
-    fun `the title says who and where`() {
+    fun `the title is the session's name alone`() {
         setUp(entry(w, "turn", "api"))
         compose.onNodeWithText("api", useUnmergedTree = true).assertExists()
-        compose.onNodeWithText("claude · Escritorio 12 · ~/proj").assertIsDisplayed()
+        compose.onAllNodesWithText("claude · Escritorio 12", substring = true).assertCountEquals(0)
     }
 
     @Test
@@ -397,5 +398,39 @@ class PcSessionScreenTest {
         session.hear("hist {\"w\":\"$w\",\"add\":[{\"id\":\"new2\",\"r\":\"u\",\"t\":\"y ahora qué\"}]}")
         model = session.model.value
         compose.onNodeWithText("y ahora qué").assertIsDisplayed()
+    }
+
+    private val all = """{"v":1,"sess":1,"send":1,"hist":1,"mode":1,"model":1}"""
+    private val status = """{"w":"$w","l":["make"],"in":"","foot":["Opus 5.5 │ launcher ██░░░░ 29%","⏵⏵ bypass permissions on"],"mode":"bypass","model":"Opus 5.5","ctx":29}"""
+
+    @Test
+    fun `the header is one title line, a context bar and the chips, with nothing said twice`() {
+        setUp(entry(w, "turn", "api ".repeat(19)), caps = all, term = status)
+        compose.onAllNodesWithText("Escritorio 12", substring = true).assertCountEquals(0)
+        compose.onAllNodesWithText("launcher ██", substring = true).assertCountEquals(0)
+        compose.onNodeWithContentDescription("Contexto usado: 29 %").assertIsDisplayed()
+        compose.onNodeWithText("Modelo: Opus 5.5").assertIsDisplayed()
+        val title = compose.onNodeWithText("api api api api", substring = true).fetchSemanticsNode()
+        val line = with(compose.density) { Type.section.lineHeight.toDp() }
+        assertTrue("the title takes one line", with(compose.density) { title.size.height.toDp() } <= line * 1.2f)
+    }
+
+    @Test
+    fun `the model chip lists the models Claude offers and takes one`() {
+        setUp(entry(w, "turn", "api"), caps = all, term = status)
+        compose.onNodeWithText("Modelo: Opus 5.5").performClick()
+        assertEquals(listOf("s models $w"), sent)
+        compose.onNodeWithText("Leyendo modelos…").assertIsDisplayed()
+        session.hear("models {\"w\":\"$w\",\"m\":[\"Default\",\"Opus 5.5\",\"Sonnet 5.6\"]}")
+        model = session.model.value
+        compose.onNodeWithText("Sonnet 5.6").assertIsDisplayed().performClick()
+        assertEquals("s model $w Sonnet 5.6", sent.last())
+        compose.onAllNodesWithText("Default").assertCountEquals(0)
+    }
+
+    @Test
+    fun `while Claude works or something is typed the model can not be changed`() {
+        setUp(entry(w, "working", "api"), caps = all, term = status)
+        compose.onNodeWithText("Modelo: Opus 5.5").assertIsNotEnabled()
     }
 }

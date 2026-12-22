@@ -33,6 +33,8 @@ data class Workspaces(
     val host: PcHost? = null,
     /** The conversation of the pinned Claude window, when the computer sends it. */
     val hist: Hist? = null,
+    /** The models Claude offers in one window, after being asked: (window, names). */
+    val models: Pair<String, List<String>>? = null,
 ) {
     /** Whether the phone runs without the computer's session feed: no `caps`, or caps that do not say `sess`. */
     val fallback: Boolean get() = caps?.sess != true
@@ -66,6 +68,7 @@ data class Workspaces(
             "term" -> SessionModel.term(json)?.let { copy(term = it) } ?: this
             "dirs" -> SessionModel.dirs(json)?.let { copy(dirs = it) } ?: this
             "snaps" -> SessionModel.host(json)?.let { copy(host = it) } ?: this
+            "models" -> SessionModel.models(json)?.let { copy(models = it) } ?: this
             "hist" -> SessionModel.hist(json)?.let { (got, replace) -> merged(got, replace) } ?: this
             else -> this
         }

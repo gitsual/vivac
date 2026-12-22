@@ -75,4 +75,33 @@ class ConversationModelTest {
         s.setOnline(false)
         assertNull(s.model.value.hist)
     }
+
+    @Test
+    fun `the model, the context and the offered models come from the computer`() {
+        val t = SessionModel.term("""{"w":"$w","l":[],"model":"Opus 5.5","ctx":29}""")!!
+        assertEquals("Opus 5.5" to 29, t.model to t.ctx)
+        assertNull(SessionModel.term("""{"w":"$w","l":[],"ctx":140}""")?.ctx)
+        assertTrue(SessionModel.caps("""{"v":1,"model":1}""")!!.model)
+        assertEquals(Inbound.Native("models", """{"w":"$w","m":["Opus 5.5"]}"""), Pad.inbound("""n models {"w":"$w","m":["Opus 5.5"]}"""))
+        val m = Workspaces().after("models", """{"w":"$w","m":["Default","Opus 5.5","Sonnet 5.6","bad\nname"]}""")
+        assertEquals(w to listOf("Default", "Opus 5.5", "Sonnet 5.6"), m.models)
+    }
+
+    @Test
+    fun `asking for the models and picking one are targeted lines, only on a computer that offers it`() {
+        assertEquals("s models $w", Pad.models(w))
+        assertEquals("s model $w Sonnet 5.6", Pad.model(w, "Sonnet 5.6"))
+        assertNull(Pad.model(w, "two\nlines"))
+        assertNull(Pad.model("bad", "Opus 5.5"))
+        val sent = mutableListOf<String>()
+        val s = NativeSession(sendVoice = { _, _ -> }, send = { sent += it })
+        s.setOnline(true); s.setVisible(true)
+        s.hear("caps {\"v\":1,\"sess\":1,\"send\":1}")
+        sent.clear()
+        s.requestModels(w); s.setModel(w, "Opus 5.5")
+        assertEquals(emptyList<String>(), sent)
+        s.hear("caps {\"v\":1,\"sess\":1,\"send\":1,\"model\":1}")
+        s.requestModels(w); s.setModel(w, "Opus 5.5")
+        assertEquals(listOf("s models $w", "s model $w Opus 5.5"), sent)
+    }
 }

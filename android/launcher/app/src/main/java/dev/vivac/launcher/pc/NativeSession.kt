@@ -51,7 +51,7 @@ class NativeSession(
     /** What the computer said on a line that is gone (its capabilities, its pinned text, its folders) is no longer true; the sessions stay as the last list. */
     private fun forgetComputer() {
         toldPin = null
-        live.value = live.value.copy(caps = null, term = null, dirs = null, host = null, hist = null)
+        live.value = live.value.copy(caps = null, term = null, dirs = null, host = null, hist = null, models = null)
     }
 
     private fun tell() {
@@ -111,6 +111,16 @@ class NativeSession(
     /** Asks the computer to put that window's Claude in [mode], if it reads modes. */
     @Synchronized fun mode(w: String, mode: String) {
         if (can { it.send && it.mode }) Pad.mode(w, mode)?.let(send)
+    }
+
+    /** Asks which models that window's Claude offers, if the computer reads them. */
+    @Synchronized fun requestModels(w: String) {
+        if (can { it.send && it.model }) Pad.models(w)?.let(send)
+    }
+
+    /** Switches that window's Claude to [name] for its session. */
+    @Synchronized fun setModel(w: String, name: String) {
+        if (can { it.send && it.model }) Pad.model(w, name)?.let(send)
     }
 
     /** Text typed into one window, on the computer's say-so. */

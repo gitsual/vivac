@@ -17,6 +17,8 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.rememberScrollState
@@ -104,15 +106,23 @@ fun PcSessionScreen(
                 here.forEach { SessionChip(it, it.w == w) { onSelect(it) } }
             }
         }
-        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-            Text(current?.title ?: "Sesión cerrada", style = Type.section, maxLines = 2, overflow = TextOverflow.Ellipsis)
-            if (current != null) Text(listOf(current.agent, "Escritorio ${current.ws}", current.dir).filter { it.isNotEmpty() }.joinToString(" · "), style = Type.cota)
-            // With the mode chip, the footer's own mode row would say the same twice.
-            term?.foot?.filterNot { mode != null && MODE_ROW.containsMatchIn(it) }?.forEach { Text(it, style = Type.cota, maxLines = 1, overflow = TextOverflow.Ellipsis) }
+        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            // The desktop and the agent are already in the row above: the title alone, on one line.
+            Text(current?.title ?: "Sesión cerrada", style = Type.section, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            term?.ctx?.let { ContextBar(it) }
+            // The chips and the bar say the mode, the model and the context: their footer rows would say it twice.
+            term?.foot?.filterNot { (mode != null && MODE_ROW.containsMatchIn(it)) || (term.model != null && it.contains(" │ ")) }
+                ?.forEach { Text(it, style = Type.cota, maxLines = 1, overflow = TextOverflow.Ellipsis) }
         }
-        val view: @Composable () -> Unit = { if (hist != null) Chip(if (raw) "Conversación" else "Pantalla", false) { raw = !raw } }
-        if (mode != null) ModePicker(w, mode, canSend, { session.mode(w, it) }, view)
-        else if (hist != null) Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) { view() }
+        val modelName = term?.model?.takeIf { model.caps?.model == true && current?.agent == "claude" }
+        if (mode != null || modelName != null || hist != null) {
+            Controls(
+                w, mode, modelName, canSend, canSend && current?.state == "turn" && term?.input == "",
+                model.models?.takeIf { it.first == w }?.second, hist?.let { raw },
+                pickMode = { session.mode(w, it) }, askModels = { session.requestModels(w) }, pickModel = { session.setModel(w, it) },
+                flip = { raw = !raw },
+            )
+        }
         if (online && model.caps?.send != true) Text("Requiere PC actualizado", style = Type.small)
         // The terminal and the question share what is left, so the composer keeps its row even with the keyboard up.
         BoxWithConstraints(Modifier.weight(1f)) {
@@ -177,14 +187,43 @@ private val MODE_ROW = Regex("""^(▶▶|▌)\s*[a-z ]+ on\b""")
 
 internal val MODE_NAMES = mapOf("auto" to "Automático", "manual" to "Manual", "edits" to "Aceptar ediciones", "plan" to "Plan", "bypass" to "Bypass")
 
+/** How full Claude's context is: a thin bar (warmer as it fills) and the percentage. */
+@Composable
+private fun ContextBar(pct: Int) {
+    val color = if (pct >= 90) Brand.frontal400 else if (pct >= 70) Brand.frontal300 else Brand.glaciar400
+    Row(
+        Modifier.fillMaxWidth().semantics(mergeDescendants = true) { contentDescription = "Contexto usado: $pct %" },
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Box(Modifier.weight(1f).height(6.dp).clip(CircleShape).background(Brand.noche800)) {
+            Box(Modifier.fillMaxWidth(pct / 100f).fillMaxHeight().clip(CircleShape).background(color))
+        }
+        Text("$pct % contexto", style = Type.cota)
+    }
+}
+
 /**
- * «Modo: X» for the Claude of window [w]; a tap lists the modes and a pick asks the computer for it ([pick]). The chip
- * follows the footer, so it changes when Claude does; a mode not reached in a few seconds is not in this session's
- * cycle (bypass needs a launch that allows it), and the screen says so.
+ * The chips of a Claude session: «Modo: X» and «Modelo: Y», each opening the choices under them, and «Pantalla» /
+ * «Conversación» ([raw], null without a conversation). A mode is reached with Shift+Tab, so one not reached in a few
+ * seconds is not in this session's cycle and the screen says so. Models are read from Claude's own picker, which the
+ * computer opens only from an idle, empty prompt ([modelReady]); the pick holds for that session only.
  */
 @Composable
-private fun ModePicker(w: String, mode: String, enabled: Boolean, pick: (String) -> Unit, trailing: @Composable () -> Unit) {
-    var open by remember(w) { mutableStateOf(false) }
+private fun Controls(
+    w: String,
+    mode: String?,
+    modelName: String?,
+    enabled: Boolean,
+    modelReady: Boolean,
+    models: List<String>?,
+    raw: Boolean?,
+    pickMode: (String) -> Unit,
+    askModels: () -> Unit,
+    pickModel: (String) -> Unit,
+    flip: () -> Unit,
+) {
+    var open by remember(w) { mutableStateOf<String?>(null) }
     var wanted by remember(w) { mutableStateOf<String?>(null) }
     var notice by remember(w) { mutableStateOf<String?>(null) }
     val now by androidx.compose.runtime.rememberUpdatedState(mode)
@@ -196,18 +235,34 @@ private fun ModePicker(w: String, mode: String, enabled: Boolean, pick: (String)
     }
     if (wanted != null && mode == wanted) { wanted = null; notice = null }
     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-            Chip("Modo: ${MODE_NAMES[mode] ?: mode}", open, enabled, "Modo de permisos: ${MODE_NAMES[mode] ?: mode}. Cambiar") { open = !open; notice = null }
-            trailing()
-        }
-        if (open) {
-            Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                MODE_NAMES.filterKeys { it != mode }.forEach { (key, name) ->
-                    Chip(name, false, enabled) { open = false; notice = null; wanted = key; pick(key) }
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+            Row(Modifier.weight(1f).horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                if (mode != null) {
+                    val name = MODE_NAMES[mode] ?: mode
+                    Chip("Modo: $name", open == "mode", enabled, "Modo de permisos: $name. Cambiar") { open = if (open == "mode") null else "mode"; notice = null }
+                }
+                if (modelName != null) {
+                    Chip("Modelo: $modelName", open == "model", modelReady, if (modelReady) "Modelo: $modelName. Cambiar" else "Modelo: $modelName. Se cambia con Claude en espera") {
+                        open = if (open == "model") null else "model".also { askModels() }
+                        notice = null
+                    }
                 }
             }
+            if (raw != null) Chip(if (raw) "Conversación" else "Pantalla", false, onClick = flip)
+        }
+        when (open) {
+            "mode" -> Choices(MODE_NAMES.filterKeys { it != mode }.toList(), enabled) { key -> open = null; wanted = key; pickMode(key) }
+            "model" -> if (models == null) Text("Leyendo modelos…", style = Type.small)
+                else Choices(models.filter { it != modelName }.map { it to it }, modelReady) { name -> open = null; pickModel(name) }
         }
         notice?.let { Text(it, style = Type.small.copy(color = Ink.accentText)) }
+    }
+}
+
+@Composable
+private fun Choices(options: List<Pair<String, String>>, enabled: Boolean, pick: (String) -> Unit) {
+    Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        options.forEach { (key, name) -> Chip(name, false, enabled) { pick(key) } }
     }
 }
 

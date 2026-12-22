@@ -5,6 +5,11 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -59,6 +64,10 @@ class PcUpdate(
     var busy by mutableStateOf(false)
         private set
 
+    /** The computer's build when it is newer than this one, as last checked (also on mobile data, where it is not fetched). */
+    var available by mutableStateOf<Long?>(null)
+        private set
+
     companion object { const val CELL_WARNING = "Usando datos móviles: la descarga puede gastar datos" }
 
     /** The last build offered: a refused or declined install is not offered again until the computer has a newer one. */
@@ -73,6 +82,7 @@ class PcUpdate(
     /** Silent unless there is something newer: no answer, no build or the same build say nothing. */
     suspend fun check() {
         val newest = (version() as? Fetch.Version)?.versionCode ?: return
+        available = newest.takeIf { it > own }
         if (newest <= tried || busy) return
         if (!unmetered()) return // not noted: it is offered again once the phone is back on the cable or Wi-Fi
         note(newest)
@@ -110,3 +120,23 @@ class PcUpdate(
 @Composable
 fun UpdateButton(busy: Boolean, enabled: Boolean, onClick: () -> Unit, modifier: Modifier = Modifier) =
     PcButton(if (busy) "Descargando…" else "Actualizar desde el ordenador", modifier, enabled = enabled && !busy, onClick = onClick)
+
+/**
+ * A notice at the top of the computer's pages (-1 and -2) while the computer has a newer build: the same button as in
+ * the settings, so an update needs no trip to the camp or the settings. Nothing when there is no newer build.
+ */
+@Composable
+fun UpdateBanner(update: PcUpdate, onClick: () -> Unit) {
+    val newest = update.available ?: return
+    androidx.compose.foundation.layout.Column(
+        Modifier
+            .fillMaxWidth()
+            .clip(androidx.compose.foundation.shape.RoundedCornerShape(18.dp))
+            .background(dev.vivac.launcher.theme.Ink.surface)
+            .padding(12.dp),
+        verticalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(8.dp),
+    ) {
+        androidx.compose.material3.Text("Versión nueva en el ordenador ($newest)", style = dev.vivac.launcher.theme.Type.body)
+        UpdateButton(update.busy, true, onClick, Modifier.fillMaxWidth())
+    }
+}

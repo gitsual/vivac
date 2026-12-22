@@ -119,7 +119,16 @@ fun LauncherApp(
     var ordenador by remember { androidx.compose.runtime.mutableStateOf(dev.vivac.launcher.pc.OrdenadorNav()) }
     androidx.compose.runtime.LaunchedEffect(launcher.page) { if (launcher.page != Launcher.NATIVE_PAGE) ordenador = ordenador.reset() }
     if (nativeSession != null) androidx.compose.runtime.LaunchedEffect(nativeSession, ordenador.pinned) { nativeSession.pin(ordenador.pinned) }
-    val nativePage: (@Composable (Modifier) -> Unit)? = native ?: if (pc != null && nativeSession != null) ({ m ->
+    // On the computer's pages a newer build is offered right there, and looked for each time one comes into view.
+    val withUpdate: @Composable (Modifier, @Composable (Modifier) -> Unit) -> Unit = { m, page ->
+        androidx.compose.foundation.layout.Column(m, verticalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(8.dp)) {
+            if (pcUpdate != null && updateFromPc != null) dev.vivac.launcher.pc.UpdateBanner(pcUpdate, updateFromPc)
+            page(Modifier.weight(1f))
+        }
+    }
+    val pcPageInView = started && launcher.screen == Screen.CAMPAMENTO && (launcher.page == Launcher.NATIVE_PAGE || launcher.page == Launcher.PUESTO_PAGE)
+    if (pcUpdate != null) androidx.compose.runtime.LaunchedEffect(pcUpdate, pcPageInView, pcOnline != null) { if (pcPageInView && pcOnline != null) pcUpdate.check() }
+    val nativePage: (@Composable (Modifier) -> Unit)? = native ?: if (pc != null && nativeSession != null) ({ outer -> withUpdate(outer) { m ->
         val model by nativeSession.model.collectAsState()
         dev.vivac.launcher.pc.NativePage(
             model,
@@ -140,7 +149,7 @@ fun LauncherApp(
             link = launcher.pcLinkEnabled,
             lastSeen = lastSeen,
         )
-    }) else null
+    } }) else null
     // The computer's saved sessions and power words: asked each time the puesto comes into view with the computer there.
     val hostModel = nativeSession?.model?.collectAsState()?.value
     val puestoInView = started && launcher.page == Launcher.PUESTO_PAGE && launcher.screen == Screen.CAMPAMENTO
@@ -152,7 +161,7 @@ fun LauncherApp(
         }
     }
     // The puesto, right of the workspaces: how the phone reaches the computer, there whenever vivac has a computer link.
-    val puestoPage: (@Composable (Modifier) -> Unit)? = pc?.let { link -> { m ->
+    val puestoPage: (@Composable (Modifier) -> Unit)? = pc?.let { link -> { outer -> withUpdate(outer) { m ->
         val net by link.network.collectAsState(initial = dev.vivac.launcher.pc.NetSnapshot())
         // The pairing changes only when the computer pushes it over the cable; read again as the state moves.
         val pairing = remember(pcState) { link.pairing() }
@@ -168,7 +177,7 @@ fun LauncherApp(
             onLoad = { nativeSession?.loadSnap(it) },
             onPower = { nativeSession?.power(it) },
         )
-    } }
+    } } }
     BackHandler(enabled = launcher.canGoBack) { launcher.back() }
     // The phone's notices, for the shade and for vivac's chats widgets.
     val noNoticesHere = remember { kotlinx.coroutines.flow.MutableStateFlow(emptyList<dev.vivac.launcher.avisos.Aviso>()) }

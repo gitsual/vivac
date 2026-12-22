@@ -97,6 +97,15 @@ object Pad {
     /** Puts that window's Claude in [mode]: the computer presses Shift+Tab until its footer shows it. */
     fun mode(w: String, mode: String): String? = if (WINDOW.matches(w) && mode in MODES) "s m $w $mode" else null
 
+    /** A model name as Claude's picker prints it: one short line of letters, digits, spaces, dots and dashes. */
+    fun isModelName(name: String): Boolean = name.length in 1..40 && name.all { it.isLetterOrDigit() || it in " .-_()" }
+
+    /** Asks the computer which models that window's Claude offers (it answers `n models`). */
+    fun models(w: String): String? = if (WINDOW.matches(w)) "s models $w" else null
+
+    /** Switches that window's Claude to [name] for its session only (a name the computer offered). */
+    fun model(w: String, name: String): String? = if (WINDOW.matches(w) && isModelName(name)) "s model $w $name" else null
+
     /** Text typed into that window only: one line, control characters gone, at most 4000 bytes; null for nothing. */
     fun text(w: String, text: String): String? {
         if (!WINDOW.matches(w)) return null
@@ -129,7 +138,7 @@ object Pad {
     fun imageRequest(addr: String) = "i? $addr"
 
     private val ADDRESS = Regex("0x[0-9a-f]{1,16}")
-    private val NATIVE_KINDS = setOf("snap", "ws", "meta", "text", "caps", "sess", "term", "dirs", "snaps", "hist")
+    private val NATIVE_KINDS = setOf("snap", "ws", "meta", "text", "caps", "sess", "term", "dirs", "snaps", "hist", "models")
 
     /** Tells a line from the computer apart. Anything it does not know is [Inbound.Unknown], never an error. */
     fun inbound(line: String): Inbound = when {
