@@ -2,6 +2,12 @@ package dev.vivac.launcher.pc
 
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsFocused
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.performTextInput
+import androidx.compose.ui.test.performTextReplacement
+import org.junit.Assert.assertTrue
+import org.robolectric.annotation.Config
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
@@ -55,5 +61,38 @@ class HermesScreenTest {
         show()
         compose.onNodeWithContentDescription("Volver").performClick()
         assertEquals(1, backs)
+    }
+
+    private fun bounds(tag: String) = compose.onNodeWithTag(tag).fetchSemanticsNode().boundsInRoot
+
+    @Test
+    @Config(qualifiers = "w411dp-h915dp")
+    fun `the card leaves no empty space beside a long text`() {
+        show()
+        val extra = listOf(2, 5, 20).map { n ->
+            // Each word is nearly the card's width, so it takes its own line.
+            compose.onNodeWithTag("composer").performTextReplacement(List(n) { "m".repeat(24) }.joinToString(" "))
+            val card = bounds("composer-card")
+            val field = bounds("composer")
+            assertEquals("$n lines", card.width - 8 * compose.density.density, field.width, 1f)
+            assertTrue("$n lines", field.bottom <= compose.onNodeWithContentDescription("Enviar").fetchSemanticsNode().boundsInRoot.top + 0.5f)
+            card.height - field.height
+        }
+        assertEquals(extra[0], extra[1], 0.5f)
+        assertEquals(extra[0], extra[2], 0.5f)
+    }
+
+    @Test
+    @Config(qualifiers = "w411dp-h915dp")
+    fun `the field keeps the focus while the card restacks both ways`() {
+        show()
+        compose.onNodeWithTag("composer").performClick()
+        compose.onNodeWithTag("composer").performTextInput("ls")
+        val one = bounds("composer-card").height
+        compose.onNodeWithTag("composer").performTextReplacement("palabra ".repeat(20))
+        assertTrue(bounds("composer-card").height > one)
+        compose.onNodeWithTag("composer").assertIsFocused().performTextReplacement("ls")
+        compose.onNodeWithTag("composer").assertIsFocused()
+        assertEquals(one, bounds("composer-card").height, 0.5f)
     }
 }
