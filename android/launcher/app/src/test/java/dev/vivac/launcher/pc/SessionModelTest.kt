@@ -205,4 +205,20 @@ class SessionModelTest {
         assertEquals(listOf("z", "b", "c", "d"), got.map { it.title })
         assertEquals(listOf(0, 1, 2, 2, 3), listOf("needs", "turn", "working", "listen", "").map(SessionModel::urgency))
     }
+
+    private fun histText(t: String) = SessionModel.hist("""{"w":"0xabc:7","all":[{"id":"a1","r":"a","t":"$t"}]}""")!!.first.entries.single().t
+
+    @Test
+    fun `a long conversation entry arrives whole, up to its own cap`() {
+        assertEquals(10_000, histText("x".repeat(10_000)).length)
+        assertEquals(12_000, histText("x".repeat(13_000)).length)
+        val capped = "x".repeat(11_997) + "\uD83D\uDE00…"
+        assertEquals(capped, histText(capped))
+    }
+
+    @Test
+    fun `the composer's text keeps its own smaller limit`() {
+        val term = SessionModel.term("""{"w":"0xabc:7","l":["a"],"in":"${"x".repeat(5_000)}"}""")!!
+        assertEquals(4_000, term.input!!.length)
+    }
 }

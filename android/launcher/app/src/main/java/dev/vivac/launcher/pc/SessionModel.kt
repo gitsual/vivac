@@ -115,6 +115,8 @@ object SessionModel {
     private const val MAX_TERM_CHARS = 16384
     private const val MAX_DIRS = 12
     private const val MAX_INPUT = 4000
+    /** One conversation entry, apart from the composer's limit; the bridge caps to the same, its "…" included. */
+    private const val MAX_HIST_TEXT = 12_000
     private const val MAX_FOOT = 6
 
     fun isWindow(w: String): Boolean = WINDOW.matches(w)
@@ -191,7 +193,7 @@ object SessionModel {
             val e = list.optJSONObject(i) ?: return@mapNotNull null
             val id = e.optString("id", "").take(16)
             val r = e.optString("r", "")
-            val t = termGlyphs(e.optString("t", "").take(MAX_INPUT))
+            val t = termGlyphs(e.optString("t", "").take(MAX_HIST_TEXT))
             if (id.isEmpty() || r !in ROLES || t.isBlank()) null else HistEntry(id, r, t)
         }
         Hist(w, entries) to replace
