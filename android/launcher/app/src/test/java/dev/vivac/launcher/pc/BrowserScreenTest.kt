@@ -2,12 +2,16 @@ package dev.vivac.launcher.pc
 
 import android.app.Application
 import android.content.Intent
+import android.content.pm.ActivityInfo
 import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
 import android.webkit.WebView
 import android.widget.FrameLayout
 import androidx.activity.ComponentActivity
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertHeightIsAtLeast
 import androidx.compose.ui.test.assertIsDisplayed
@@ -55,7 +59,7 @@ class BrowserScreenTest {
     @Test
     fun `it opens as a phone, and its top row asks the page for the computer's view`() {
         compose.setContent { BrowserScreen("Toledo", url) {} }
-        compose.onNodeWithText("Vista ordenador").assertHeightIsAtLeast(48.dp).performClick()
+        compose.onNodeWithText("Vista tablet").assertHeightIsAtLeast(48.dp).performClick()
         assertEquals("window.vivacMode()", shadowOf(webView()!!).lastEvaluatedJavascript)
     }
 
@@ -63,7 +67,7 @@ class BrowserScreenTest {
     fun `a computer that does not offer its browser says so and loads nothing`() {
         compose.setContent { BrowserScreen("Toledo", null) {} }
         compose.onNodeWithText("El ordenador no ofrece su navegador a este móvil").assertIsDisplayed()
-        compose.onAllNodesWithText("Vista ordenador").assertCountEquals(0)
+        compose.onAllNodesWithText("Vista tablet").assertCountEquals(0)
         assertNull(webView())
     }
 
@@ -79,6 +83,29 @@ class BrowserScreenTest {
         assertEquals(emptyList<Boolean>(), asked)
         assertEquals(false, touch(MotionEvent.ACTION_DOWN))  // not consumed: the page still gets it
         assertEquals(listOf(true), asked)
+    }
+
+    @Test
+    fun `the computer's own view turns the phone on its side, and leaving it turns the phone back`() {
+        var wide by mutableStateOf(false)
+        var shown by mutableStateOf(true)
+        val before = compose.activity.requestedOrientation
+        compose.setContent { if (shown) Sideways(wide) }
+        compose.waitForIdle()
+        assertEquals(before, compose.activity.requestedOrientation)
+        wide = true; compose.waitForIdle()
+        assertEquals(ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE, compose.activity.requestedOrientation)
+        wide = false; compose.waitForIdle()
+        assertEquals(before, compose.activity.requestedOrientation)
+        wide = true; compose.waitForIdle()
+        shown = false; compose.waitForIdle()
+        assertEquals(before, compose.activity.requestedOrientation)
+    }
+
+    @Test
+    fun `it opens as a phone and its button offers the tablet's view next`() {
+        compose.setContent { BrowserScreen("Toledo", url) {} }
+        compose.onNodeWithText("Vista tablet").assertHeightIsAtLeast(48.dp)
     }
 
     @Test

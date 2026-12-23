@@ -186,6 +186,9 @@ class SessionModelTest {
         for (bad in listOf("", "evil.example:80", "1.2.3.4", "1.2.3.4:8225/x", "1.2.3.4:8225#a")) assertNull(SessionModel.caps("""{"v":1,"webat":"$bad"}""")!!.webat)
         assertEquals("http://192.0.2.10:8225/#k3y&mob&bare", BrowserLink.url("192.0.2.10:8225", "k3y"))
         assertEquals("desk", BrowserLink.shown("\"desk\"")); assertEquals("mob", BrowserLink.shown("\"mob\""))
+        assertEquals("tab", BrowserLink.shown("\"tab\""))
+        // the button is named after the view it would change to: phone, then tablet, then the computer's own
+        assertEquals(listOf("Vista tablet", "Vista ordenador", "Vista móvil"), listOf("mob", "tab", "desk").map(BrowserLink::next))
         for (odd in listOf(null, "null", "\"x\"", "desk")) assertNull(BrowserLink.shown(odd))
         assertNull(BrowserLink.url(null, "k3y")); assertNull(BrowserLink.url("1.2.3.4:8225", null)); assertNull(BrowserLink.url("1.2.3.4:8225", "a b"))
     }
