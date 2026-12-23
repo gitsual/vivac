@@ -8,6 +8,11 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.size
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
+import androidx.compose.runtime.withFrameNanos
+import androidx.compose.foundation.gestures.scrollBy
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -65,8 +70,9 @@ import dev.vivac.launcher.ui.SessionRow
  * (route, then the "Pantalla" and "Ordenador" switches, each only with its callback) and the sessions grouped by desktop,
  * most urgent first. The list holds no terminal: a row opens the session screen ([onOpen]); on a computer without the
  * session feed the rows are its plain kitty windows and a tap only focuses ([onFocus]). Offline the page stays, with
- * its controls disabled but the switches. With a computer that moves sessions (`caps.move`, [onMove]) the twenty
- * desktops stay in sight under the header, empty ones too: a row held and carried to one sends its session there.
+ * its controls disabled but the switches. With a computer that moves sessions (`caps.move`, [onMove]) the list is the
+ * twenty desktops in order, the empty ones as outlined gaps between those that hold sessions: a row held and carried
+ * onto any of them, empty or not, sends its session there, and the list scrolls when the finger nears its edges.
  */
 @Composable
 fun NativePage(
@@ -118,20 +124,38 @@ fun NativePage(
     )
     val canMove = online && model.caps?.move == true && model.caps.send
     var origin by remember { mutableStateOf(Offset.Zero) }
-    val pills = remember { mutableMapOf<Int, Rect>() }
+    val places = remember { mutableMapOf<Int, Rect>() }
     var carry by remember { mutableStateOf<Pair<PcSession, Offset>?>(null) }
-    /** The desktop whose pill is under that point, if any. */
-    fun deskAt(at: Offset): Int? = pills.entries.firstOrNull { it.value.contains(at) }?.key
-    val hover = carry?.second?.let(::deskAt)
+    /** The desktop whose place in the list (its block of sessions, or its gap) is under that point, if any. */
+    fun deskAt(at: Offset): Int? = places.entries.firstOrNull { it.value.contains(at) }?.key
+    val scroll = rememberScrollState()
+    var view by remember { mutableStateOf(Rect.Zero) }
+    var scrolled by remember { mutableStateOf(0) }
+    val edge = with(LocalDensity.current) { EDGE_ZONE.toPx() }
+    val speed = with(LocalDensity.current) { EDGE_SPEED.toPx() }
+    val pull by remember(edge) { derivedStateOf { carry?.let { edgePull(it.second.y, view.top, view.bottom, edge) } ?: 0f } }
+    // A carried session held near the top or the bottom of the list scrolls it, faster the nearer, until it ends.
+    LaunchedEffect(pull > 0f, pull < 0f) {
+        if (pull == 0f) return@LaunchedEffect
+        var last = withFrameNanos { it }
+        while (true) {
+            val now = withFrameNanos { it }
+            val moved = scroll.scrollBy(pull * speed * (now - last) / 1e9f)
+            last = now
+            if (moved == 0f) break
+            scrolled++
+        }
+    }
+    // Read again after each scrolled frame: the places moved under a finger that did not.
+    val hover = scrolled.let { carry?.second?.let(::deskAt) }
     Box(modifier.fillMaxSize().onGloballyPositioned { origin = it.positionInRoot() }) {
     Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         PageHeader(
             "Ordenador", if (carry != null) "SUELTA EN UN ESCRITORIO" else "escritorios ${model.set}–${model.set + 9}",
             HeaderAction(Glyph.SWAP, "Ver $other: cambiar los juegos de escritorios", enabled = online, onClick = onSwap),
         )
-        if (canMove) DeskGrid(groups, hover) { id, at -> pills[id] = at }
       // The list is as much wider than the page as the halo of a waiting session reaches, so its sides are not cut.
-      Column(Modifier.weight(1f).widerBy(HALO_REACH).verticalScroll(rememberScrollState()).padding(horizontal = HALO_REACH), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+      Column(Modifier.weight(1f).onGloballyPositioned { view = it.boundsInRoot() }.widerBy(HALO_REACH).verticalScroll(scroll).padding(horizontal = HALO_REACH), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         if (route != null || !link || switches.isNotEmpty()) LinkBar(if (online) Glyph.WIFI else Glyph.NOWIFI, routeText, switches)
         if (onTouchpad != null) TouchpadButton(onTouchpad)
         Column(Modifier.alpha(if (online) 1f else 0.4f), verticalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -150,7 +174,20 @@ fun NativePage(
                 }
             } else {
                 if (screenOn) SessionRow("none", "Pantalla del móvil", null, "", { setScreen?.invoke(false) }, mirror = true)
-                groups.forEach { (ws, list) ->
+                val spans = if (canMove) SessionModel.spans(groups) else groups.map { DeskSpan.Held(it.first, it.second) }
+                spans.forEach { span ->
+                  if (span is DeskSpan.Free) key(span.ids.first()) { FreeDesks(span.ids, hover) { id, at -> places[id] = at } }
+                  else if (span is DeskSpan.Held) key(span.ws) {
+                    val ws = span.ws
+                    val list = span.sessions
+                    val landing = hover == ws && carry?.first?.ws != ws
+                    Column(
+                        if (!canMove) Modifier else Modifier
+                            .onGloballyPositioned { places[ws] = it.boundsInRoot() }
+                            .then(if (landing) Modifier.border(2.dp, Ink.primary, RoundedCornerShape(16.dp)) else Modifier)
+                            .semantics { contentDescription = "Destino: escritorio $ws, ${list.size} " + if (list.size == 1) "sesión" else "sesiones" },
+                        verticalArrangement = Arrangement.spacedBy(12.dp),
+                    ) {
                     DeskHeader(ws, SessionModel.attention(list))
                     list.forEach { s ->
                         key(s.w) {
@@ -173,6 +210,8 @@ fun NativePage(
                             )
                         }
                     }
+                    }
+                  }
                 }
                 if (groups.isEmpty()) Text("Sin sesiones de agentes abiertas", style = Type.small)
             }
@@ -231,20 +270,33 @@ private fun ClosePrompt(title: String, onCancel: () -> Unit, onClose: () -> Unit
     )
 }
 
+/** How near an edge of the list a carried session starts to scroll it, and how fast it goes at the edge itself. */
+private val EDGE_ZONE = 72.dp
+private val EDGE_SPEED = 900.dp
+
 /**
- * The computer's twenty desktops, ten to a row, always in sight: one with sessions is filled (lit when one needs
- * you), an empty one only outlined, and the one a carried session is held over is marked as where it will land.
+ * How hard the edges of a list from [top] to [bottom] pull a finger at [y]: nothing in the middle, growing to -1 at
+ * the top edge and to 1 at the bottom one over [zone]; nothing for a list with no height.
+ */
+internal fun edgePull(y: Float, top: Float, bottom: Float, zone: Float): Float = when {
+    bottom <= top || zone <= 0f -> 0f
+    y < top + zone -> -((top + zone - y) / zone).coerceAtMost(1f)
+    y > bottom - zone -> ((y - (bottom - zone)) / zone).coerceAtMost(1f)
+    else -> 0f
+}
+
+/**
+ * A run of empty desktops in its place in the list, ten to a row at most: each only outlined, a gap a carried session
+ * can be dropped in, and the one it is held over marked as where it will land.
  */
 @Composable
-private fun DeskGrid(groups: List<Pair<Int, List<PcSession>>>, hover: Int?, placed: (Int, Rect) -> Unit) {
-    val byDesk = groups.toMap()
-    Column(Modifier.testTag("desk-grid"), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-        for (row in listOf(1..10, 11..20)) {
+private fun FreeDesks(ids: List<Int>, hover: Int?, placed: (Int, Rect) -> Unit) {
+    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        for (row in ids.chunked(10)) {
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                 for (id in row) key(id) {
-                    val here = byDesk[id].orEmpty()
-                    val drawn = deskStyle(SessionModel.attention(here), selected = false, target = hover == id)
-                    val style = if (here.isEmpty() && hover != id) drawn.copy(fill = Color.Transparent, content = Ink.textMuted, border = Ink.borderControl, borderWidth = 1.dp) else drawn
+                    val drawn = deskStyle(Attention.NONE, selected = false, target = hover == id)
+                    val style = if (hover != id) drawn.copy(fill = Color.Transparent, content = Ink.textMuted, border = Ink.borderControl, borderWidth = 1.dp) else drawn
                     Box(
                         Modifier
                             .weight(1f)
@@ -252,12 +304,13 @@ private fun DeskGrid(groups: List<Pair<Int, List<PcSession>>>, hover: Int?, plac
                             .onGloballyPositioned { placed(id, it.boundsInRoot()) }
                             .deskFrame(style, RoundedCornerShape(12.dp))
                             .semantics {
-                                contentDescription = "Destino: escritorio $id" + (if (here.isEmpty()) ", vacío" else ", ${here.size} " + if (here.size == 1) "sesión" else "sesiones")
+                                contentDescription = "Destino: escritorio $id, vacío"
                                 this[DeskStyleKey] = style
                             },
                         contentAlignment = Alignment.Center,
                     ) { Text("$id", style = Type.label.copy(color = style.content), maxLines = 1) }
                 }
+                repeat(10 - row.size) { Box(Modifier.weight(1f)) }
             }
         }
     }

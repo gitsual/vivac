@@ -31,7 +31,15 @@ data class Caps(
     val media: Boolean = false,
     /** It closes an agent session's terminal (`s x`). */
     val close: Boolean = false,
+    /** It stores any other file too (`s u` with a plain extension). */
+    val files: Boolean = false,
 )
+
+/** A stretch of the computer's desktops as the list shows them: one that holds sessions, or a run of empty ones. */
+sealed interface DeskSpan {
+    data class Held(val ws: Int, val sessions: List<PcSession>) : DeskSpan
+    data class Free(val ids: List<Int>) : DeskSpan
+}
 
 /** The computer's word on the attachments last sent to window [w]: whether they went, and [why] not. [n] tells one from the last. */
 data class Att(val w: String, val ok: Boolean, val why: String, val n: Int)
@@ -136,7 +144,7 @@ object SessionModel {
     fun caps(json: String): Caps? = guarded {
         val o = JSONObject(json)
         val launch = o.optJSONArray("launch")?.let { a -> (0 until a.length()).mapNotNull { (a.opt(it) as? String)?.takeIf { n -> n in LAUNCHABLE } } }.orEmpty()
-        Caps(o.optInt("v", 0), o.optInt("sess", 0) == 1, o.optInt("send", 0) == 1, o.optInt("dirs", 0) == 1, launch, o.optInt("edit", 0) == 1, o.optInt("hist", 0) == 1, o.optInt("mode", 0) == 1, o.optInt("model", 0) == 1, o.optInt("queue", 0) == 1, o.optInt("move", 0) == 1, o.optInt("media", 0) == 1, o.optInt("close", 0) == 1)
+        Caps(o.optInt("v", 0), o.optInt("sess", 0) == 1, o.optInt("send", 0) == 1, o.optInt("dirs", 0) == 1, launch, o.optInt("edit", 0) == 1, o.optInt("hist", 0) == 1, o.optInt("mode", 0) == 1, o.optInt("model", 0) == 1, o.optInt("queue", 0) == 1, o.optInt("move", 0) == 1, o.optInt("media", 0) == 1, o.optInt("close", 0) == 1, o.optInt("files", 0) == 1)
     }
 
     fun sessions(json: String): List<PcSession>? = guarded {
@@ -277,6 +285,24 @@ object SessionModel {
         sessions.groupBy { it.ws }
             .map { (ws, list) -> ws to list.sortedWith(compareBy({ urgency(it.state) }, { it.title })) }
             .sortedBy { it.first }
+
+    /**
+     * The desktops [all] in order as the list lays them out: each one of [groups] in its place, the empty ones between
+     * them gathered in runs. A group off [all] keeps its place by number.
+     */
+    fun spans(groups: List<Pair<Int, List<PcSession>>>, all: IntRange = 1..20): List<DeskSpan> {
+        val held = groups.toMap()
+        val out = mutableListOf<DeskSpan>()
+        var free = mutableListOf<Int>()
+        for (id in minOf(all.first, held.keys.minOrNull() ?: all.first)..maxOf(all.last, held.keys.maxOrNull() ?: all.last)) {
+            val here = held[id]
+            if (here == null) { if (id in all) free += id; continue }
+            if (free.isNotEmpty()) { out += DeskSpan.Free(free); free = mutableListOf() }
+            out += DeskSpan.Held(id, here)
+        }
+        if (free.isNotEmpty()) out += DeskSpan.Free(free)
+        return out
+    }
 
     private inline fun <T> guarded(block: () -> T?): T? = try { block() } catch (_: JSONException) { null }
 }

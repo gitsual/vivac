@@ -15,6 +15,9 @@ import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
+import androidx.compose.ui.test.assertIsNotDisplayed
+import androidx.compose.ui.test.onRoot
+import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
@@ -125,12 +128,61 @@ class NativePageTest {
         compose.waitForIdle()
     }
 
+    private fun deskTop(id: Int) = compose.onNodeWithContentDescription("Destino: escritorio $id,", substring = true).fetchSemanticsNode().boundsInRoot.top
+
     @Test
-    fun `the twenty desktops are always there, empty ones too, and a row held and carried to one sends its session there`() {
-        show(withSessions(entry("0x2:1", 12, "claude", "turn", "api"), entry("0x3:1", 12, "codex", "working", "web"), caps = moving))
+    fun `the twenty desktops are places to drop in the list itself, empty ones as gaps in their order, with no grid on top`() {
+        show(withSessions(entry("0x2:1", 12, "claude", "turn", "api"), entry("0x3:1", 12, "codex", "working", "web"), entry("0x4:1", 14, "claude", "turn", "docs"), caps = moving))
+        compose.onAllNodesWithTag("desk-grid").assertCountEquals(0)
         (1..20).forEach { compose.onNodeWithContentDescription("Destino: escritorio $it,", substring = true).assertIsDisplayed() }
         compose.onNodeWithContentDescription("Destino: escritorio 12, 2 sesiones").assertIsDisplayed()
+        compose.onNodeWithContentDescription("Destino: escritorio 14, 1 sesión").assertIsDisplayed()
         compose.onNodeWithContentDescription("Destino: escritorio 3, vacío").assertIsDisplayed()
+        assertTrue(deskTop(3) < deskTop(12) && deskTop(12) < deskTop(13) && deskTop(13) < deskTop(14) && deskTop(14) < deskTop(15))
+        assertEquals(deskTop(15), deskTop(20))
+        assertTrue(deskTop(12) < top("session-row", 0) && top("session-row", 1) < deskTop(13))
+    }
+
+    @Test
+    fun `a row held and carried onto a desktop that already holds sessions joins them`() {
+        show(withSessions(entry("0x2:1", 12, "claude", "turn", "api"), entry("0x4:1", 14, "claude", "turn", "docs"), caps = moving))
+        carry("api", 14)
+        assertEquals(listOf("move 0x2:1 14"), calls)
+    }
+
+    @Test
+    fun `a session held at the bottom edge scrolls the list down to the desktops out of sight, and can be dropped there`() {
+        show(withSessions(*(1..8).map { entry("0x$it:1", it, "claude", "turn", "tarea$it") }.toTypedArray(), caps = moving))
+        compose.onNodeWithContentDescription("Destino: escritorio 20,", substring = true).assertIsNotDisplayed()
+        val bottom = compose.onRoot().fetchSemanticsNode().boundsInRoot.bottom
+        val from = compose.onNodeWithContentDescription("tarea1", substring = true).fetchSemanticsNode().boundsInRoot.center
+        compose.onNodeWithContentDescription("tarea1", substring = true).performTouchInput {
+            down(center)
+            advanceEventTime(viewConfiguration.longPressTimeoutMillis + 100)
+            repeat(4) { moveBy(androidx.compose.ui.geometry.Offset(0f, (bottom - 10f - from.y) / 4)) }
+        }
+        compose.waitForIdle()
+        compose.onNodeWithContentDescription("Destino: escritorio 20,", substring = true).assertIsDisplayed()
+        val to = compose.onNodeWithContentDescription("Destino: escritorio 20,", substring = true).fetchSemanticsNode().boundsInRoot.center
+        compose.onRoot().performTouchInput { moveTo(to); up() }
+        compose.waitForIdle()
+        assertEquals(listOf("move 0x1:1 20"), calls)
+    }
+
+    @Test
+    fun `the pull of an edge grows as the finger nears it and is nothing in the middle`() {
+        assertEquals(0f, edgePull(500f, 100f, 900f, 80f))
+        assertEquals(0f, edgePull(180f, 100f, 900f, 80f))
+        assertEquals(-0.5f, edgePull(140f, 100f, 900f, 80f))
+        assertEquals(-1f, edgePull(60f, 100f, 900f, 80f))
+        assertEquals(0.5f, edgePull(860f, 100f, 900f, 80f))
+        assertEquals(1f, edgePull(950f, 100f, 900f, 80f))
+        assertEquals(0f, edgePull(50f, 0f, 0f, 80f))
+    }
+
+    @Test
+    fun `a row held and carried to an empty desktop sends its session there`() {
+        show(withSessions(entry("0x2:1", 12, "claude", "turn", "api"), entry("0x3:1", 12, "codex", "working", "web"), caps = moving))
         carry("api", 3, letGo = false)
         compose.onNodeWithText("SUELTA EN UN ESCRITORIO").assertIsDisplayed()
         compose.onNodeWithTag("session:ghost").assertExists()
@@ -159,7 +211,7 @@ class NativePageTest {
     @Test
     fun `a computer that does not move sessions, or one that is away, shows no desktops to carry to`() {
         show(withSessions(entry("0x2:1", 12, "claude", "turn", "api")))
-        compose.onAllNodesWithTag("desk-grid").assertCountEquals(0)
+        compose.onAllNodesWithContentDescription("Destino: escritorio", substring = true).assertCountEquals(0)
         compose.onNodeWithContentDescription("api", substring = true).performTouchInput {
             down(center); advanceEventTime(viewConfiguration.longPressTimeoutMillis + 100); moveBy(androidx.compose.ui.geometry.Offset(0f, -200f)); up()
         }

@@ -2,6 +2,7 @@ package dev.vivac.launcher.pc
 
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -159,6 +160,28 @@ class SessionModelTest {
         assertEquals(listOf("needs", "turn", "turn"), groups.first { it.first == 12 }.second.map { it.state })
         assertEquals(listOf("a", "b"), groups.first { it.first == 12 }.second.filter { it.state == "turn" }.map { it.title })
         assertEquals(listOf("listen", ""), groups.first { it.first == 18 }.second.map { it.state })
+    }
+
+    @Test
+    fun `spans lays the twenty desktops out in order, the empty ones gathered in runs between those that hold sessions`() {
+        val groups = SessionModel.group(listOf(s("0x1:1", 3, "turn"), s("0x2:1", 4, "turn"), s("0x3:1", 12, "needs"), s("0x4:1", 20, "")))
+        val spans = SessionModel.spans(groups)
+        assertEquals(
+            listOf("free 1,2", "held 3", "held 4", "free 5,6,7,8,9,10,11", "held 12", "free 13,14,15,16,17,18,19", "held 20"),
+            spans.map { if (it is DeskSpan.Held) "held ${it.ws}" else "free " + (it as DeskSpan.Free).ids.joinToString(",") },
+        )
+        assertEquals(groups[2].second, (spans[4] as DeskSpan.Held).sessions)
+        assertEquals(listOf(DeskSpan.Free((1..20).toList())), SessionModel.spans(emptyList()))
+        // A desktop off the twenty is still listed, in its place.
+        val odd = SessionModel.spans(SessionModel.group(listOf(s("0x1:1", 21, "turn"))))
+        assertEquals(DeskSpan.Held(21, listOf(s("0x1:1", 21, "turn"))), odd.last())
+        assertEquals(2, odd.size)
+    }
+
+    @Test
+    fun `caps files tells a computer that stores any file`() {
+        assertTrue(SessionModel.caps("""{"v":1,"media":1,"files":1}""")!!.files)
+        assertFalse(SessionModel.caps("""{"v":1,"media":1}""")!!.files)
     }
 
     @Test
