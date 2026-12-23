@@ -14,6 +14,8 @@ import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import dev.vivac.launcher.theme.Ink
+import dev.vivac.launcher.ui.AwakeColor
+import dev.vivac.launcher.ui.awakeHalo
 
 /** The space between the card's edge and what it holds. */
 private val EDGE = 4.dp
@@ -50,7 +52,8 @@ internal fun Modifier.leavingRoomForTerminal(gap: Dp) = layout { measurable, con
  * [mic] and [send] share a row; from two lines the field takes the whole width and the buttons sit in a row below it.
  * The card is meant to be anchored at its bottom, so the buttons stay on the same spot of the screen in both forms.
  * The same children are only placed differently, so the field keeps its focus and cursor. Without a [field], [strip]
- * takes its place between the buttons; with one, [strip] sits in the button row under it.
+ * takes its place between the buttons; with one, [strip] sits in the button row under it. [awake], the agent waits for
+ * the person to write here: the card's edge is lit and has a halo.
  */
 @Composable
 internal fun ComposerCard(
@@ -62,6 +65,7 @@ internal fun ComposerCard(
     strip: (@Composable () -> Unit)? = null,
     mic: @Composable () -> Unit,
     send: @Composable () -> Unit,
+    awake: Boolean = false,
 ) {
     val measurer = rememberTextMeasurer()
     Layout(
@@ -72,7 +76,7 @@ internal fun ComposerCard(
             Box(Modifier.layoutId("mic")) { mic() }
             Box(Modifier.layoutId("send")) { send() }
         },
-        modifier = modifier.clip(Round).border(1.dp, Ink.borderControl, Round),
+        modifier = modifier.awakeHalo(awake, 24.dp).clip(Round).border(if (awake) 1.5.dp else 1.dp, if (awake) AwakeColor else Ink.borderControl, Round),
     ) { measurables, constraints ->
         fun child(id: String) = measurables.firstOrNull { it.layoutId == id }
         val edge = EDGE.roundToPx()

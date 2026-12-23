@@ -71,6 +71,7 @@ import dev.vivac.launcher.theme.Ink
 import dev.vivac.launcher.theme.LineIcon
 import dev.vivac.launcher.theme.Type
 import dev.vivac.launcher.ui.agentGlyph
+import dev.vivac.launcher.ui.dashedFrame
 
 internal val Round = RoundedCornerShape(16.dp)
 
@@ -151,7 +152,7 @@ fun PcSessionScreen(
             }
         }
         Composer(canSend && current != null, w, session, voice, mirror = model.caps?.edit == true, remote = term?.input, stoppable = current?.state == "working" || current?.state == "needs",
-            modifier = Modifier.leavingRoomForTerminal(8.dp), onLines = { lines = it }, asking = current?.ask != null, draft = draft)
+            modifier = Modifier.leavingRoomForTerminal(8.dp), onLines = { lines = it }, asking = current?.ask != null, draft = draft, awake = current?.state == "turn")
     }
 }
 
@@ -395,18 +396,14 @@ private val KINDS = mapOf(
  */
 @Composable
 private fun Waiting(text: String, canEdit: Boolean, onEdit: () -> Unit) {
-    val shape = RoundedCornerShape(16.dp, 16.dp, 4.dp, 16.dp)
     Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.CenterEnd) {
         Column(
             Modifier
                 .widthIn(max = 300.dp)
                 .heightIn(min = 48.dp)
                 .testTag("hist-queued")
-                .clip(shape)
-                .drawBehind {
-                    drawRoundRect(Brand.papel500, cornerRadius = androidx.compose.ui.geometry.CornerRadius(16.dp.toPx()),
-                        style = androidx.compose.ui.graphics.drawscope.Stroke(1.dp.toPx(), pathEffect = androidx.compose.ui.graphics.PathEffect.dashPathEffect(floatArrayOf(10f, 8f))))
-                }
+                .clip(RoundedCornerShape(16.dp))
+                .drawBehind { dashedFrame(Brand.papel500, 16.dp) }
                 .clickable(enabled = canEdit, role = Role.Button, onClick = onEdit)
                 .semantics(mergeDescendants = true) { contentDescription = "En cola: $text. Editar" }
                 .padding(horizontal = 12.dp, vertical = 8.dp),
@@ -546,6 +543,8 @@ internal fun Composer(
     remote: String? = null,
     stoppable: Boolean = true,
     modifier: Modifier = Modifier,
+    /** The agent waits for the person to write here: the card is lit. */
+    awake: Boolean = false,
     /** How many lines the text takes in the field, each time it is laid out. */
     onLines: (Int) -> Unit = {},
     /** A question is waiting above: the field then stops at [ASKING_LINES], so its answers stay in reach. */
@@ -658,6 +657,7 @@ internal fun Composer(
             if (stoppable && text.isEmpty()) IconButton(Glyph.STOP, "Detener (Esc)", enabled && !held, primary = true) { session.key(w, "esc") }
             else IconButton(Glyph.SEND, "Enviar", enabled && !held && (mirror || text.isNotEmpty()), primary = true) { send() }
         },
+        awake = awake && enabled,
     )
 }
 

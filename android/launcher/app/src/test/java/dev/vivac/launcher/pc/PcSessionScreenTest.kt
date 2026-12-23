@@ -386,6 +386,26 @@ class PcSessionScreenTest {
         compose.onNodeWithContentDescription("Detener (Esc)").assertIsDisplayed()
     }
 
+    private fun cardAwake() = compose.onNodeWithTag("composer-card").fetchSemanticsNode().config[dev.vivac.launcher.ui.AwakeKey]
+
+    @Test
+    fun `the message card is awake while it is the person's turn, and only then`() {
+        setUp(entry(w, "turn", "api"))
+        assertEquals(true, cardAwake())
+        session.hear("sess {\"s\":[${entry(w, "working", "api")}]}")
+        model = session.model.value
+        compose.waitForIdle()
+        assertEquals(false, cardAwake())
+    }
+
+    @Test
+    fun `offline the message card is not awake`() {
+        setUp(entry(w, "turn", "api"))
+        online = false
+        compose.waitForIdle()
+        assertEquals(false, cardAwake())
+    }
+
     @Test
     fun `nothing sits to the left of the message field`() {
         setUp(entry(w, "working", "api"))

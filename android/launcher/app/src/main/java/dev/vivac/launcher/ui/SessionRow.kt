@@ -40,7 +40,8 @@ private val RowShape = RoundedCornerShape(24.dp)
  * One agent session of the computer: tile, title, the state as a WORD (never colour alone) and, when there is one, the
  * agent's last line. The whole row is the button. A [mirror] row (the phone's own screen on the computer) has a dashed
  * border and says "espejo". An [offline] row mutes only the tile and the border; its text keeps full contrast, it shows
- * "sin conexión" instead of a state, and it can not be clicked.
+ * "sin conexión" instead of a state, and it can not be clicked. A session whose turn it is to hear from the person is
+ * awake: a lit border with a halo, a lifted fill and its word in the same light; one that works stays as it was.
  */
 @Composable
 fun SessionRow(
@@ -59,16 +60,18 @@ fun SessionRow(
         else -> state?.word
     }
     val needs = state == AgentState.NEEDS && !offline
-    val borderColor = if (offline) Ink.borderControl else state?.border ?: Brand.noche800
+    val awake = state == AgentState.TURN && !offline && !mirror
+    val borderColor = if (offline) Ink.borderControl else if (awake) AwakeColor else state?.border ?: Brand.noche800
     val frame = if (mirror) Modifier.drawBehind { dashedFrame(Ink.borderControl) }
-    else Modifier.border(1.dp, borderColor, RowShape)
+    else Modifier.border(if (awake) 1.5.dp else 1.dp, borderColor, RowShape)
     Row(
         modifier
             .testTag("session-row")
             .fillMaxWidth()
             .heightIn(min = if (mirror) 72.dp else 80.dp)
+            .awakeHalo(awake, 24.dp)
             .clip(RowShape)
-            .background(Ink.surface)
+            .background(if (awake) Brand.noche850 else Ink.surface)
             .then(frame)
             .then(if (offline) Modifier.semantics(mergeDescendants = true) {} else Modifier.clickable(role = Role.Button, onClick = onClick))
             .semantics { contentDescription = listOfNotNull(title, word).joinToString(", ") }
@@ -81,7 +84,7 @@ fun SessionRow(
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                 Text(title, style = Type.body.copy(fontWeight = FontWeight.Medium), maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
                 if (mirror) LineIcon(Glyph.EYE, Ink.textMuted, 16.dp)
-                if (word != null) Text(word, style = Type.cota.copy(color = if (needs) Ink.accentText else Ink.textMuted))
+                if (word != null) Text(word, style = Type.cota.copy(color = if (needs) Ink.accentText else if (awake) AwakeColor else Ink.textMuted))
             }
             if (last.isNotEmpty()) {
                 Text(
@@ -96,7 +99,7 @@ fun SessionRow(
     }
 }
 
-/** The mirror row's border: a rounded rectangle of dashes, 1 dp wide. */
-internal fun DrawScope.dashedFrame(color: Color) {
-    drawRoundRect(color, cornerRadius = CornerRadius(24.dp.toPx()), style = Stroke(1.dp.toPx(), pathEffect = PathEffect.dashPathEffect(floatArrayOf(10f, 8f))))
+/** A border of something that is not quite there (the mirror row, a prompt that waits): a rounded rectangle of dashes, 1 dp wide. */
+internal fun DrawScope.dashedFrame(color: Color, corner: androidx.compose.ui.unit.Dp = 24.dp) {
+    drawRoundRect(color, cornerRadius = CornerRadius(corner.toPx()), style = Stroke(1.dp.toPx(), pathEffect = PathEffect.dashPathEffect(floatArrayOf(10f, 8f))))
 }

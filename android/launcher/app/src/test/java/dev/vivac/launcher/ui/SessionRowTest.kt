@@ -21,6 +21,8 @@ import androidx.compose.ui.graphics.drawscope.CanvasDrawScope
 import androidx.compose.ui.graphics.drawscope.draw
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.LayoutDirection
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.setValue
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Rule
@@ -49,6 +51,35 @@ class SessionRowTest {
         assertEquals(1, clicks)
     }
 
+    private fun awake() = compose.onNodeWithTag("session-row").fetchSemanticsNode().config[AwakeKey]
+
+    @Test
+    fun `a session whose turn it is is drawn awake`() {
+        compose.setContent { SessionRow("claude", "api", AgentState.TURN, "", { clicks++ }) }
+        assertEquals(true, awake())
+    }
+
+    @Test
+    fun `a session that works, needs the person or listens is not awake`() {
+        var state by androidx.compose.runtime.mutableStateOf<AgentState?>(AgentState.WORKING)
+        compose.setContent { SessionRow("claude", "api", state, "", { clicks++ }) }
+        for (s in listOf(AgentState.WORKING, AgentState.NEEDS, AgentState.LISTEN, null)) {
+            state = s
+            compose.waitForIdle()
+            assertEquals("$s", false, awake())
+        }
+    }
+
+    @Test
+    fun `offline or as the mirror, a session whose turn it is is not awake`() {
+        var offline by androidx.compose.runtime.mutableStateOf(true)
+        compose.setContent { SessionRow("claude", "api", AgentState.TURN, "", { clicks++ }, offline = offline, mirror = !offline) }
+        assertEquals(false, awake())
+        offline = false
+        compose.waitForIdle()
+        assertEquals(false, awake())
+    }
+
     @Test
     fun `an unknown state shows no word`() {
         compose.setContent { SessionRow("hermes", "x", null, "", { clicks++ }) }
@@ -72,6 +103,18 @@ class SessionRowTest {
         compose.setContent { SessionRow("claude", "movil", AgentState.TURN, "", { clicks++ }, mirror = true) }
         compose.onNodeWithText("espejo").assertIsDisplayed()
         compose.onNodeWithTag("session-row").assertHeightIsAtLeast(72.dp)
+    }
+
+    @Test
+    fun `the halo paints its rings outside the shape and leaves its inside alone`() {
+        val bitmap = ImageBitmap(120, 90)
+        CanvasDrawScope().draw(Density(1f), LayoutDirection.Ltr, Canvas(bitmap), Size(120f, 90f)) {
+            drawContext.transform.inset(10f, 10f, 10f, 10f)
+            halo(8.dp)
+        }
+        val px = IntArray(120 * 90).also { bitmap.readPixels(it) }
+        assertTrue("the ring just outside the left edge is painted", (4..9).any { px[45 * 120 + it] != 0 })
+        assertTrue("the inside stays empty", px[45 * 120 + 60] == 0 && px[45 * 120 + 14] == 0)
     }
 
     @Test
