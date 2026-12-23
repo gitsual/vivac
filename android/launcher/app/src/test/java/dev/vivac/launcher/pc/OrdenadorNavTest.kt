@@ -25,6 +25,14 @@ class OrdenadorNavTest {
     }
 
     @Test
+    fun `a browser window opens the browser screen, and pins nothing`() {
+        val nav = OrdenadorNav().session("0xb1:0", "web")
+        assertEquals(OrdenadorScreen.Web("0xb1:0"), nav.top)
+        assertEquals(null, nav.pinned)
+        assertEquals(OrdenadorScreen.Home, nav.back().top)
+    }
+
+    @Test
     fun `a hermes session opens the Hermes screen, pinned too`() {
         val nav = OrdenadorNav().session(w1, "hermes")
         assertEquals(OrdenadorScreen.Hermes(w1), nav.top)

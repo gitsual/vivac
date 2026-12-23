@@ -41,6 +41,7 @@ object Glyph {
     const val SLIDERS = "M4 7h10M18 7h2M4 17h4M12 17h8M16 5v4M10 15v4"
     const val GRID = "M5 5h4v4H5z M15 5h4v4h-4z M5 15h4v4H5z M15 15h4v4h-4z"
     const val PROMPT = "M4 17l6-6-6-6M12 19h8"
+    const val WEB = "M12 3a9 9 0 1 0 0 18a9 9 0 1 0 0-18 M3 12h18 M12 3c3 3 3 15 0 18 M12 3c-3 3-3 15 0 18"
     const val SEARCH = "M11 4a7 7 0 1 0 0 14a7 7 0 1 0 0-14z M20 20l-4-4"
     const val ARROW = "M5 12h14M13 6l6 6-6 6"
     const val INFO = "M12 3a9 9 0 1 0 0 18a9 9 0 1 0 0-18z M12 11v6 M12 7.5v.5"

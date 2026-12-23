@@ -31,5 +31,6 @@ fun agentGlyph(agent: String): String = when (agent) {
     "claude" -> Glyph.CLAUDE
     "codex" -> Glyph.CODEX
     "hermes" -> Glyph.HERMES
+    "web" -> Glyph.WEB
     else -> Glyph.PROMPT
 }

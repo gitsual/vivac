@@ -361,6 +361,10 @@ fun LauncherApp(
                             is dev.vivac.launcher.pc.OrdenadorScreen.Touchpad -> pcOnline?.let { online ->
                                 dev.vivac.launcher.pc.PadScreen(online, { line -> pc?.send(line) }, { ordenador = ordenador.back() }, Modifier, voicePort, screenAsked, setScreen, launcher::setPcLinkEnabled, leave = "Volver")
                             } ?: androidx.compose.runtime.LaunchedEffect(Unit) { ordenador = ordenador.back() }
+                            is dev.vivac.launcher.pc.OrdenadorScreen.Web -> dev.vivac.launcher.pc.BrowserScreen(
+                                model.sessions.firstOrNull { it.w == screen.w }?.title ?: "Navegador",
+                                dev.vivac.launcher.pc.BrowserLink.url(model.caps?.webat, pc?.pairing()?.token),
+                            ) { ordenador = ordenador.back() }
                             is dev.vivac.launcher.pc.OrdenadorScreen.Hermes -> dev.vivac.launcher.pc.HermesScreen(model, screen.w, nativeSession, pcOnline != null, voicePort, draft = drafts.of(screen.w), onCopy = actions::copy) { ordenador = ordenador.back() }
                             else -> dev.vivac.launcher.pc.NewSessionScreen(model, nativeSession, pcOnline != null) { ordenador = ordenador.back() }
                         }

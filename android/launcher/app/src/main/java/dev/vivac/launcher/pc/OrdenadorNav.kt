@@ -8,6 +8,8 @@ sealed interface OrdenadorScreen {
     /** The computer's other windows: desktop pills, window cards, move and close. */
     data object Others : OrdenadorScreen
     data class Hermes(val w: String) : OrdenadorScreen
+    /** A browser window of the computer, in the viewer; nothing is pinned for it. */
+    data class Web(val w: String) : OrdenadorScreen
     /** The computer's touchpad and keyboard, opened from the page instead of being a page of its own. */
     data object Touchpad : OrdenadorScreen
 }
@@ -29,7 +31,11 @@ data class OrdenadorNav(val stack: List<OrdenadorScreen> = listOf(OrdenadorScree
 
     /** Opens window [w]; a Hermes session has its own screen. From another session it replaces it. */
     fun session(w: String, agent: String): OrdenadorNav {
-        val screen = if (agent == "hermes") OrdenadorScreen.Hermes(w) else OrdenadorScreen.Session(w)
+        val screen = when (agent) {
+            "hermes" -> OrdenadorScreen.Hermes(w)
+            "web" -> OrdenadorScreen.Web(w)
+            else -> OrdenadorScreen.Session(w)
+        }
         return OrdenadorNav(stack.takeWhile { it === OrdenadorScreen.Home } + screen)
     }
 
