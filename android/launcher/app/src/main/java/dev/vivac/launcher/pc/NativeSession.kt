@@ -150,6 +150,13 @@ class NativeSession(
     @Synchronized fun edit(w: String, erase: Int, text: String, lost: (() -> Unit)? = null): Boolean =
         can { it.send && it.edit } && (Pad.edit(w, erase, text)?.let { post(it, lost) } ?: true)
 
+    /**
+     * Sends that window's prompt with those stored files pasted after it, on a computer that takes media. False when
+     * it was not taken; [lost] as in [sure].
+     */
+    @Synchronized fun attach(w: String, ids: List<String>, lost: () -> Unit): Boolean =
+        can { it.send && it.media } && Pad.attach(w, ids)?.let { post(it, lost) } == true
+
     /** A voice note for one window: only to a computer that said it takes them (an old one would read the bytes as lines). */
     @Synchronized fun voice(w: String, wav: ByteArray) {
         if (can { it.send } && Pad.voiceTo(w, wav.size) != null) sendVoice(w, wav)

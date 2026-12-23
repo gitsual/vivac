@@ -27,7 +27,12 @@ data class Caps(
     val queue: Boolean = false,
     /** It sends an agent session's window to any desktop (`s mv`). */
     val move: Boolean = false,
+    /** It stores photos, videos and audio (`s u`) and pastes them into an agent's prompt (`s a`). */
+    val media: Boolean = false,
 )
+
+/** The computer's word on the attachments last sent to window [w]: whether they went, and [why] not. [n] tells one from the last. */
+data class Att(val w: String, val ok: Boolean, val why: String, val n: Int)
 
 data class AskOption(val k: String, val label: String)
 
@@ -129,7 +134,7 @@ object SessionModel {
     fun caps(json: String): Caps? = guarded {
         val o = JSONObject(json)
         val launch = o.optJSONArray("launch")?.let { a -> (0 until a.length()).mapNotNull { (a.opt(it) as? String)?.takeIf { n -> n in LAUNCHABLE } } }.orEmpty()
-        Caps(o.optInt("v", 0), o.optInt("sess", 0) == 1, o.optInt("send", 0) == 1, o.optInt("dirs", 0) == 1, launch, o.optInt("edit", 0) == 1, o.optInt("hist", 0) == 1, o.optInt("mode", 0) == 1, o.optInt("model", 0) == 1, o.optInt("queue", 0) == 1, o.optInt("move", 0) == 1)
+        Caps(o.optInt("v", 0), o.optInt("sess", 0) == 1, o.optInt("send", 0) == 1, o.optInt("dirs", 0) == 1, launch, o.optInt("edit", 0) == 1, o.optInt("hist", 0) == 1, o.optInt("mode", 0) == 1, o.optInt("model", 0) == 1, o.optInt("queue", 0) == 1, o.optInt("move", 0) == 1, o.optInt("media", 0) == 1)
     }
 
     fun sessions(json: String): List<PcSession>? = guarded {
@@ -178,6 +183,18 @@ object SessionModel {
     }
 
     /** `n models {"w","m":[names]}`: the models Claude's picker offers for window w; odd names are dropped. */
+    /** `n att {"w","ok","why"}`: the window and whether its attachments were sent. */
+    fun att(json: String): Triple<String, Boolean, String>? = guarded {
+        val o = JSONObject(json)
+        val w = o.optString("w", "")
+        if (!WINDOW.matches(w)) null else Triple(w, o.optInt("ok", 0) == 1, o.optString("why", "").take(16))
+    }
+
+    private val ATTACHED = Regex("""\[Image #\d+]|\S*/vivac/media/m-[0-9a-f]{16}\.\w+""")
+
+    /** A prompt without what attaching adds to it (image chips, stored files' paths), to tell it is the one just sent. */
+    fun bare(text: String): String = text.replace(ATTACHED, " ").trim().replace(Regex("\\s+"), " ")
+
     fun models(json: String): Pair<String, List<String>>? = guarded {
         val o = JSONObject(json)
         val w = o.optString("w", "")

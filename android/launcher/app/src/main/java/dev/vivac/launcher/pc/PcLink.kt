@@ -223,6 +223,63 @@ class PcLink(
         }
     }
 
+    /**
+     * Sends one file for an agent ([Pad.upload]) on a short line of its own, so the main one keeps its pings and a
+     * big file never holds an order back. [size] bytes are read from [open] and written in pieces, [progress] hearing
+     * the percentage after each. It never says `L on`. [Upload.Failed] when the computer is not there, the line or the
+     * file breaks, or no answer comes within [updateMs]; a kind or size the computer would refuse is not sent at all.
+     */
+    suspend fun upload(ext: String, size: Long, open: () -> java.io.InputStream, progress: (Int) -> Unit = {}): Upload {
+        if (ext !in Pad.MEDIA_EXT) return Upload.No("type")
+        val header = Pad.upload(ext, size) ?: return Upload.No("size")
+        val pairing = store.load() ?: return Upload.Failed
+        return withContext(io) {
+            for (target in LinkPolicy.targets(net.current(), pairing, tsOnCell())) {
+                val conn = dial(target, pairing) ?: continue
+                try {
+                    // Cancelled mid-file, the socket is closed at once: a blocked write would not notice otherwise.
+                    return@withContext coroutineScope {
+                        val guard = launch { try { awaitCancellation() } finally { conn.close() } }
+                        try {
+                            if (handshake(conn, pairing.token) == null) return@coroutineScope null
+                            conn.writeLine(header)
+                            open().use { input ->
+                                val piece = ByteArray(UPLOAD_PIECE)
+                                var sent = 0L
+                                while (sent < size) {
+                                    currentCoroutineContext().ensureActive()
+                                    val n = input.read(piece, 0, minOf(piece.size.toLong(), size - sent).toInt())
+                                    if (n <= 0) throw IOException("the file ended before its size")
+                                    conn.writeBytes(piece.copyOf(n))
+                                    sent += n
+                                    progress((sent * 100 / size).toInt())
+                                }
+                            }
+                            uploadAnswer(conn)
+                        } finally {
+                            guard.cancel()
+                        }
+                    } ?: continue
+                } catch (_: IOException) {
+                    return@withContext Upload.Failed
+                } finally {
+                    conn.close()
+                }
+            }
+            Upload.Failed
+        }
+    }
+
+    /** The computer's one answer to an upload; lines that are not it are skipped. */
+    private suspend fun uploadAnswer(conn: Conn): Upload {
+        val deadline = System.nanoTime() + updateMs * 1_000_000
+        while (System.nanoTime() < deadline) {
+            currentCoroutineContext().ensureActive()
+            Pad.uploaded(conn.readLine())?.let { return it }
+        }
+        return Upload.Failed
+    }
+
     /** Looks for the computer and talks to it until cancelled (while vivac is on screen). */
     suspend fun run() = withContext(io) {
         goodbye = false
@@ -391,6 +448,8 @@ class PcLink(
     }
 
     private companion object { const val BYE_MS = 500L
+        /** How much of a file goes in one write: small enough to report progress, big enough not to crawl. */
+        const val UPLOAD_PIECE = 32 * 1024
         /** The least a line may be silent before it counts as dead: shorter keep-alives (tests) would flap on a busy machine. */
         const val MIN_SILENCE_MS = 300L }
 }

@@ -132,6 +132,42 @@ object Pad {
     /** Announces [bytes] bytes of WAV for that window; only valid sizes and keys. */
     fun voiceTo(w: String, bytes: Int): String? = if (WINDOW.matches(w) && bytes in 1..VOICE_CAP) "s v $w $bytes" else null
 
+    /** The most one photo, video or audio for an agent may weigh. */
+    const val MEDIA_CAP = 256 * 1024 * 1024
+    /** How many stored files one message may carry. */
+    const val MEDIA_MAX = 8
+    /** The kinds of file the computer stores, by the extension they travel with. */
+    val MEDIA_EXT = setOf("jpg", "png", "gif", "webp", "mp4", "mov", "3gp", "m4a", "webm", "mkv", "ogg", "opus", "mp3", "aac", "wav", "flac", "amr")
+    /** What Android calls each kind of video and audio, to the extension the computer knows it by. */
+    val MEDIA_TYPES = mapOf(
+        "video/mp4" to "mp4", "video/quicktime" to "mov", "video/webm" to "webm", "video/x-matroska" to "mkv", "video/3gpp" to "3gp",
+        "audio/mpeg" to "mp3", "audio/mp4" to "m4a", "audio/x-m4a" to "m4a", "audio/aac" to "aac", "audio/ogg" to "ogg", "audio/opus" to "opus",
+        "audio/wav" to "wav", "audio/x-wav" to "wav", "audio/flac" to "flac", "audio/amr" to "amr", "audio/3gpp" to "3gp",
+    )
+    private val MEDIA_ID = Regex("^[0-9a-f]{16}$")
+    private val UPLOAD_NO = setOf("type", "off", "space", "size")
+
+    /** The extension a file of that MIME type travels with; null for a kind the computer does not store. */
+    fun mediaExt(mime: String?): String? = MEDIA_TYPES[mime?.substringBefore(';')?.trim()?.lowercase()]
+
+    /** Announces a file for an agent: exactly [bytes] bytes follow the line. Only to a computer that sent `caps.media`. */
+    fun upload(ext: String, bytes: Long): String? = if (ext in MEDIA_EXT && bytes in 1..MEDIA_CAP) "s u $ext $bytes" else null
+
+    /** The computer's answer to [upload]: the id it stored the file under, or why it did not. Null for any other line. */
+    fun uploaded(line: String?): Upload? {
+        val p = line?.split(' ') ?: return null
+        if (p.size != 3 || p[0] != "up") return null
+        return when {
+            p[1] == "ok" && MEDIA_ID.matches(p[2]) -> Upload.Ok(p[2])
+            p[1] == "no" && p[2] in UPLOAD_NO -> Upload.No(p[2])
+            else -> null
+        }
+    }
+
+    /** Pastes those stored files into that window's prompt, after what is typed there, and sends it. */
+    fun attach(w: String, ids: List<String>): String? =
+        if (WINDOW.matches(w) && ids.size in 1..MEDIA_MAX && ids.all(MEDIA_ID::matches)) "s a $w ${ids.joinToString(",")}" else null
+
     /** Starts an agent in the [index]th folder the computer last listed. */
     fun launch(agent: String, index: Int): String? = if (agent in LAUNCH && index in 0..11) "s new $agent $index" else null
 
@@ -142,7 +178,7 @@ object Pad {
     fun imageRequest(addr: String) = "i? $addr"
 
     private val ADDRESS = Regex("0x[0-9a-f]{1,16}")
-    private val NATIVE_KINDS = setOf("snap", "ws", "meta", "text", "caps", "sess", "term", "dirs", "snaps", "hist", "models", "queue")
+    private val NATIVE_KINDS = setOf("snap", "ws", "meta", "text", "caps", "sess", "term", "dirs", "snaps", "hist", "models", "queue", "att")
 
     /** Tells a line from the computer apart. Anything it does not know is [Inbound.Unknown], never an error. */
     fun inbound(line: String): Inbound = when {
@@ -192,6 +228,13 @@ sealed interface Inbound {
     data class Native(val kind: String, val json: String) : Inbound
     data object Bad : Inbound
     data object Unknown : Inbound
+}
+
+/** How an upload for an agent ended: stored under [Ok.id], refused ([No.why]), or the line failed. */
+sealed interface Upload {
+    data class Ok(val id: String) : Upload
+    data class No(val why: String) : Upload
+    data object Failed : Upload
 }
 
 /** What the computer says it has for [Pad.UPDATE]. */

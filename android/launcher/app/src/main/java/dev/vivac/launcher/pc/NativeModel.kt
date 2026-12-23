@@ -35,6 +35,8 @@ data class Workspaces(
     val hist: Hist? = null,
     /** The models Claude offers in one window, after being asked: (window, names). */
     val models: Pair<String, List<String>>? = null,
+    /** What the computer last said about attachments sent to a window. */
+    val att: Att? = null,
 ) {
     /** Whether the phone runs without the computer's session feed: no `caps`, or caps that do not say `sess`. */
     val fallback: Boolean get() = caps?.sess != true
@@ -70,6 +72,7 @@ data class Workspaces(
             "snaps" -> SessionModel.host(json)?.let { copy(host = it) } ?: this
             "models" -> SessionModel.models(json)?.let { copy(models = it) } ?: this
             "hist" -> SessionModel.hist(json)?.let { (got, replace) -> merged(got, replace) } ?: this
+            "att" -> SessionModel.att(json)?.let { (w, ok, why) -> copy(att = Att(w, ok, why, (att?.n ?: 0) + 1)) } ?: this
             "queue" -> SessionModel.queue(json)?.let { (w, waiting) -> queued(w, waiting) } ?: this
             else -> this
         }
@@ -85,8 +88,8 @@ data class Workspaces(
         val add = got.entries.filter { it.id !in had }
         if (add.isEmpty()) return this
         // The computer's copy of a prompt the phone already shows (sent a moment ago) takes its place.
-        val typed = add.filter { it.r == "u" }.mapTo(HashSet()) { it.t.trim() }
-        val kept = now.entries.filterNot { it.pending && it.t.trim() in typed }
+        val typed = add.filter { it.r == "u" }.mapTo(HashSet()) { SessionModel.bare(it.t) }
+        val kept = now.entries.filterNot { it.pending && SessionModel.bare(it.t) in typed }
         return copy(hist = now.copy(entries = (kept + add).takeLast(Hist.MAX)))
     }
 
