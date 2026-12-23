@@ -92,8 +92,8 @@ transcribed here and typed into W; W's state is "listen" meanwhile (60 s at most
 never close the connection (the audio bytes are consumed anyway); with the link off all of them are ignored.
 Media for an agent (caps.media; the phone never sends these verbs without it, an older pad would read the bytes as
 lines). "s u EXT N" + N bytes, on a short connection of its own so the main line keeps its pings, stores a photo, a
-video or an audio (EXT on vivac-pc-agents' closed list, checked against the file's first bytes; 256 MiB at most,
-streamed to disk) in $XDG_DATA_HOME/vivac/media (0700) as m-<16 hex>.EXT (0600): the name is made here, never by
+video or an audio (EXT on vivac-pc-agents' list, checked against the file's first bytes) or, with caps.files, any
+other file (EXT one to ten of a-z0-9, stored as it is; 256 MiB at most, streamed to disk) in $XDG_DATA_HOME/vivac/media (0700) as m-<16 hex>.EXT (0600): the name is made here, never by
 the phone. The answer is "up ok ID" or "up no type|off|space|size"; a refused upload's bytes are read anyway, but a
 length that makes no sense or is over the cap, or a body silent for 60 s, ends that connection. Before each upload
 the folder drops what is older than 7 days and its oldest files over 2 GiB. "s a W ID[,ID...]" (8 at most) pastes
@@ -363,7 +363,7 @@ def load_agents():
 
 AGENTS = load_agents()
 AGENT_BIN = AGENTS.agent_bins() if AGENTS else {}  # the closed map of what "s new" may run
-CAPS = {"v": 1, "sess": 1, "send": 1, "dirs": 1, "edit": 1, "launch": sorted(AGENT_BIN), "snaps": 1, "hist": 1, "mode": 1, "model": 1, "queue": 1, "move": 1, "media": 1, "close": 1}
+CAPS = {"v": 1, "sess": 1, "send": 1, "dirs": 1, "edit": 1, "launch": sorted(AGENT_BIN), "snaps": 1, "hist": 1, "mode": 1, "model": 1, "queue": 1, "move": 1, "media": 1, "close": 1, "files": 1}
 SESIONES = os.environ.get("VIVAC_SESIONES") or shutil.which("sesiones") or os.path.expanduser("~/bin/sesiones")
 SYSTEMCTL = os.environ.get("VIVAC_SYSTEMCTL") or "systemctl"
 BUSCTL = os.environ.get("VIVAC_BUSCTL") or "busctl"
@@ -1067,7 +1067,7 @@ class Client(threading.Thread):
         if want > MEDIA_CAP:
             self.send(b"up no size\n")
             return False
-        why = "type" if AGENTS is None or ext not in AGENTS.MEDIA_EXT else "off" if link_is_off() else None
+        why = "type" if AGENTS is None or not AGENTS.media_ext(ext) else "off" if link_is_off() else None
         part, out, got = None, None, 0
         self.conn.settimeout(MEDIA_STALL)
         try:

@@ -605,7 +605,7 @@ def _mpeg_audio(head):
     return head[:3] == b"ID3" or (len(head) > 1 and head[0] == 0xFF and head[1] & 0xE0 == 0xE0)
 
 
-# extension -> whether a file's first bytes are that kind. The closed list of what the phone may send.
+# extension -> whether a file's first bytes are that kind: a photo, a video or an audio must be what it says.
 MEDIA_EXT = {
     "jpg": lambda h: h[:3] == b"\xff\xd8\xff",
     "png": lambda h: h[:8] == b"\x89PNG\r\n\x1a\n",
@@ -624,19 +624,42 @@ MEDIA_EXT = {
 }
 
 
+# Any other file (caps.files) travels by a plain extension and is stored as it is: it is only ever a path in a
+# prompt, never run. "part" is the name of a half-written file.
+MEDIA_PLAIN = re.compile(r"^[a-z0-9]{1,10}$")
+MEDIA_NAME = re.compile(r"^m-([0-9a-f]{16})\.([a-z0-9]{1,10})$")
+
+
+def media_ext(ext):
+    """Pure. Whether EXT is one a stored file may have."""
+    return isinstance(ext, str) and bool(MEDIA_PLAIN.match(ext)) and ext != "part"
+
+
 def media_kind(ext, head):
-    """Pure. Whether EXT is on the list and HEAD (a file's first bytes) is that kind of file."""
+    """Pure. Whether a file with that extension and those first bytes is stored: one of MEDIA_EXT must be that kind
+    of file, any other plain extension is taken as it comes."""
+    if not media_ext(ext):
+        return False
     check = MEDIA_EXT.get(ext)
-    return bool(check and check(bytes(head[:16])))
+    return check is None or bool(check(bytes(head[:16])))
+
+
+def _media_named(name):
+    m = MEDIA_NAME.match(name)
+    return m.group(1) if m and m.group(2) != "part" else None
 
 
 def media_path(folder, mid):
     """The stored file of that id (a regular file named here, never a link), or None."""
     if not isinstance(mid, str) or not MEDIA_ID.match(mid):
         return None
-    for ext in MEDIA_EXT:
-        path = os.path.join(folder, "m-%s.%s" % (mid, ext))
-        if os.path.isfile(path) and not os.path.islink(path):
+    try:
+        names = sorted(os.listdir(folder))
+    except OSError:
+        return None
+    for name in names:
+        path = os.path.join(folder, name)
+        if _media_named(name) == mid and os.path.isfile(path) and not os.path.islink(path):
             return path
     return None
 
@@ -652,7 +675,7 @@ def media_clean(folder, keep, now=None):
         return
     for name in names:
         path = os.path.join(folder, name)
-        ours = name.startswith("m-") and name.rpartition(".")[2] in MEDIA_EXT
+        ours = _media_named(name) is not None
         if not (ours or name.endswith(".part")):
             continue
         try:

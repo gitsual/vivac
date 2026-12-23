@@ -161,6 +161,7 @@ OGG = b"OggS" + b"audio" * 100
 a = Pad(); a.send("n on")
 caps = jn(a.wait_after(0, lambda l: l.startswith("n caps ")))
 if caps.get("media") != 1: fail("caps without media: %r" % caps)
+if caps.get("files") != 1: fail("caps without files: %r" % caps)
 
 # 2. an upload on its own short connection: the pad names the file, 0700 folder, 0600 file, nothing half-written left
 u = Pad()
@@ -175,10 +176,16 @@ vid = re.fullmatch(r"up ok ([0-9a-f]{16})", u.upload("mp4", MP4)).group(1)
 aud = re.fullmatch(r"up ok ([0-9a-f]{16})", u.upload("ogg", OGG)).group(1)
 if not os.path.isfile("%s/m-%s.mp4" % (media, vid)) or not os.path.isfile("%s/m-%s.ogg" % (media, aud)): fail("video or audio not stored")
 if len({img, vid, aud}) != 3: fail("ids repeat")
+# any other file travels by its plain extension, stored as it is (caps.files): an XML, a PDF, a file with no known kind
+doc = re.fullmatch(r"up ok ([0-9a-f]{16})", u.upload("xml", b"<?xml version='1.0'?><a/>")).group(1)
+raw = re.fullmatch(r"up ok ([0-9a-f]{16})", u.upload("bin", b"MZ" + b"x" * 500)).group(1)
+if open("%s/m-%s.xml" % (media, doc), "rb").read() != b"<?xml version='1.0'?><a/>": fail("the XML was not stored whole")
+if stat.S_IMODE(os.stat("%s/m-%s.bin" % (media, raw)).st_mode) != 0o600: fail("a plain file is not 0600")
 
-# 3. refusals answer and keep the stream in step: an extension off the list, bytes that are not that kind
+# 3. refusals answer and keep the stream in step: an extension that is no plain one, bytes that are not that kind
 before = sorted(os.listdir(media))
-if u.upload("exe", JPG) != "up no type": fail("an unknown extension was not refused")
+for bad in ("XML", "tar.gz", "part", "abcdefghijk", "a_b", "é"):
+    if u.upload(bad, JPG) != "up no type": fail("the extension %r was not refused" % bad)
 if u.upload("jpg", b"MZ" + b"x" * 500) != "up no type": fail("bytes that are no JPEG were stored as one")
 if u.upload("../x", JPG) != "up no type": fail("a path as extension was not refused")
 u.send("p"); u.wait_after(0, lambda l: l == "pong")
@@ -214,6 +221,10 @@ if keys(): fail("Enter was pressed although the image did not attach")
 # a video or an audio has no chip to wait for
 reset(); n0 = len(a.lines); a.send("s a 0xa1:1 %s" % aud)
 if jn(a.wait_after(n0, lambda l: l.startswith("n att "))) != {"w": "0xa1:1", "ok": 1} or keys() != ["enter"]: fail("an audio alone was not sent")
+# so does any other file: its path, as stored
+reset(); n0 = len(a.lines); a.send("s a 0xa1:1 %s" % doc)
+if jn(a.wait_after(n0, lambda l: l.startswith("n att "))) != {"w": "0xa1:1", "ok": 1} or keys() != ["enter"]: fail("an XML alone was not sent")
+if [t for _, t in pastes()] != ["%s/m-%s.xml " % (media, doc)]: fail("pasted for the XML: %r" % pastes())
 # codex takes the paste as it is
 reset(); n0 = len(a.lines); a.send("s a 0xa1:2 %s" % img)
 if jn(a.wait_after(n0, lambda l: l.startswith("n att "))) != {"w": "0xa1:2", "ok": 1} or keys() != ["enter"]: fail("codex was not sent the image")
