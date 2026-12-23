@@ -1,6 +1,9 @@
 package dev.vivac.launcher.pc
 
 import android.annotation.SuppressLint
+import android.view.MotionEvent
+import android.view.View
+import android.view.ViewGroup
 import android.webkit.WebView
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -56,6 +59,15 @@ object BrowserLink {
 private val Field = RoundedCornerShape(12.dp)
 
 /**
+ * A finger that lands on the page stays with the page: the launcher's pages and gestures around the web view would
+ * take a drag after its first pixels, and the page would never scroll. It is not consumed, so the page still gets it.
+ */
+internal val KeepTouch = View.OnTouchListener { v, e ->
+    if (e.actionMasked == MotionEvent.ACTION_DOWN) v.parent?.requestDisallowInterceptTouchEvent(true)
+    false
+}
+
+/**
  * A browser window of the computer: the computer's own viewer page ([url]) in a web view, which shows the page and
  * takes taps, the address and the tabs. It opens as a phone; the button of the top row asks the page for the other view
  * and is named after the one it would change to.
@@ -84,9 +96,12 @@ fun BrowserScreen(title: String, url: String?, onBack: () -> Unit) {
         } else AndroidView(
             factory = { c ->
                 WebView(c).apply {
+                    // left to wrap its content, a web view lays the page out with no height and its "100%" is nothing
+                    layoutParams = ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
                     settings.javaScriptEnabled = true
                     settings.domStorageEnabled = true
                     setBackgroundColor(0xFF18131B.toInt())
+                    setOnTouchListener(KeepTouch)
                     loadUrl(url)
                     web = this
                 }

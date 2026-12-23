@@ -2,9 +2,11 @@ package dev.vivac.launcher.pc
 
 import android.app.Application
 import android.content.Intent
+import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
 import android.webkit.WebView
+import android.widget.FrameLayout
 import androidx.activity.ComponentActivity
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertHeightIsAtLeast
@@ -43,6 +45,9 @@ class BrowserScreenTest {
         val web = webView()!!
         assertEquals(url, shadowOf(web).lastLoadedUrl)
         assertTrue(web.settings.javaScriptEnabled && web.settings.domStorageEnabled)
+        // a web view left to wrap its content lays the page out with no height: its "100%" is nothing
+        assertEquals(ViewGroup.LayoutParams.MATCH_PARENT, web.layoutParams.height)
+        assertEquals(ViewGroup.LayoutParams.MATCH_PARENT, web.layoutParams.width)
         compose.onNodeWithContentDescription("Volver").assertHeightIsAtLeast(48.dp).performClick()
         assertEquals(1, back)
     }
@@ -60,6 +65,20 @@ class BrowserScreenTest {
         compose.onNodeWithText("El ordenador no ofrece su navegador a este móvil").assertIsDisplayed()
         compose.onAllNodesWithText("Vista ordenador").assertCountEquals(0)
         assertNull(webView())
+    }
+
+    @Test
+    fun `a finger that lands on the page stays with the page, whatever the launcher does with drags around it`() {
+        val asked = mutableListOf<Boolean>()
+        val around = object : FrameLayout(compose.activity) {
+            override fun requestDisallowInterceptTouchEvent(disallow: Boolean) { asked.add(disallow) }
+        }
+        val page = View(compose.activity).also { around.addView(it) }
+        fun touch(action: Int) = MotionEvent.obtain(0, 0, action, 10f, 10f, 0).let { e -> KeepTouch.onTouch(page, e).also { e.recycle() } }
+        assertEquals(false, touch(MotionEvent.ACTION_MOVE))
+        assertEquals(emptyList<Boolean>(), asked)
+        assertEquals(false, touch(MotionEvent.ACTION_DOWN))  // not consumed: the page still gets it
+        assertEquals(listOf(true), asked)
     }
 
     @Test
