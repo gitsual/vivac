@@ -61,7 +61,7 @@ send-text)
 		sed -i 's/^❯\(.*\)$/❯\1 [Image #7] /' "$FK/$name.$id.txt"
 	fi
 	;;
-send-key) ;;
+send-key | close-window) ;;
 *) exit 2 ;;
 esac
 FAKE
@@ -242,6 +242,13 @@ for i in range(40): u.upload("mp4", MP4 + bytes([i]) * 4000)
 total = sum(os.path.getsize(p) for p in glob.glob(media + "/m-*"))
 if total > 100000: fail("the folder grew past its size: %d" % total)
 if os.path.exists(path): fail("the oldest file outlived the size cap")
+
+# 7b. s x W closes that one kitty window, only while it runs an agent; anything after W is refused
+if caps.get("close") != 1: fail("caps without close: %r" % caps)
+reset(); a.send("s x 0xa1:2"); a.send("s x 0xa4:1"); a.send("s x 0xa1:1 now"); a.send("s x nope")
+n0 = len(a.lines); a.send("p"); a.wait_after(n0, lambda l: l == "pong"); time.sleep(0.8)
+shut = [c for c in calls() if " close-window " in c]
+if len(shut) != 1 or "kitty-7001" not in shut[0] or not shut[0].endswith("--match id:2"): fail("close-window calls: %r" % shut)
 
 # 8. the link off: no upload is stored, no attachment is typed
 reset(); n = len(os.listdir(media))

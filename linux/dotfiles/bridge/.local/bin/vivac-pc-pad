@@ -101,6 +101,8 @@ each stored file's path, with bracketed paste, into W's prompt after whatever is
 Claude Code turns a pasted image into an attached image, and Enter waits for that chip (3 s at most). The answer is
 "n att {"w","ok":1}" or "n att {"w","ok":0,"why":"gone|missing|paste"}" (W runs no agent now; an id is not held,
 and nothing was pasted; the prompt did not take it, and Enter was not pressed).
+"s x W" (caps.close) closes that one kitty window, on any desktop, only while it still runs an agent; the phone
+asks the person before it sends it.
 
 a f|x|m ADDR [N] focuses, closes or moves a window (vivac-pc-windows checks it is
 one of the phone's); no reply, the result arrives as a delta. "i? ADDR" asks for
@@ -361,7 +363,7 @@ def load_agents():
 
 AGENTS = load_agents()
 AGENT_BIN = AGENTS.agent_bins() if AGENTS else {}  # the closed map of what "s new" may run
-CAPS = {"v": 1, "sess": 1, "send": 1, "dirs": 1, "edit": 1, "launch": sorted(AGENT_BIN), "snaps": 1, "hist": 1, "mode": 1, "model": 1, "queue": 1, "move": 1, "media": 1}
+CAPS = {"v": 1, "sess": 1, "send": 1, "dirs": 1, "edit": 1, "launch": sorted(AGENT_BIN), "snaps": 1, "hist": 1, "mode": 1, "model": 1, "queue": 1, "move": 1, "media": 1, "close": 1}
 SESIONES = os.environ.get("VIVAC_SESIONES") or shutil.which("sesiones") or os.path.expanduser("~/bin/sesiones")
 SYSTEMCTL = os.environ.get("VIVAC_SYSTEMCTL") or "systemctl"
 BUSCTL = os.environ.get("VIVAC_BUSCTL") or "busctl"
@@ -796,7 +798,7 @@ class Client(threading.Thread):
     def screen(self, rest, line):
         if rest in ("on", "off"):
             run_phone_screen(rest)
-        elif rest[:2] in ("k ", "t ", "e ", "m ", "a ") or rest.split(" ", 1)[0] in ("models", "model", "mv"):
+        elif rest[:2] in ("k ", "t ", "e ", "m ", "a ", "x ") or rest.split(" ", 1)[0] in ("models", "model", "mv"):
             self.targeted(rest, line)
         elif rest.startswith("new "):
             self.launch_new(rest[4:], line)
@@ -840,6 +842,11 @@ class Client(threading.Thread):
                 self.warn("s", line)
                 return
             job = ("mv", w, tail, None)
+        elif verb == "x":
+            if tail:
+                self.warn("s", line)
+                return
+            job = ("x", w, None, None)
         elif verb == "a":
             ids = tail.split(",")
             if not 1 <= len(ids) <= MEDIA_IDS or not all(AGENTS.MEDIA_ID.match(i) for i in ids):
@@ -880,6 +887,9 @@ class Client(threading.Thread):
                     self.attach(w, target, arg)
                 elif target is None:
                     log("refused %s for %s: not a kitty window running an agent" % (kind, w))
+                elif kind == "x":
+                    log("s x %s: closed from the phone" % w)
+                    AGENTS.close(target)
                 elif kind == "k":
                     AGENTS.press(target, arg, askid)
                 elif kind == "e":

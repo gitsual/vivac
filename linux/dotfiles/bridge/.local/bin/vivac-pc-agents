@@ -551,6 +551,12 @@ def press(target, combo, askid=None):
                   timeout=SEND_TIMEOUT) is not None
 
 
+def close(target):
+    """Closes that one kitty window (its agent gets a hangup, as when the person closes it); the other windows of
+    the same kitty stay."""
+    return _kitty(target.path, ["close-window", "--match", "id:%d" % target.kid], target.kitty, timeout=SEND_TIMEOUT) is not None
+
+
 def trust_prompt(text):
     """The folder in Claude's "Trust this folder?" dialog while its cursor is on "No, exit" (one down then selects
     "Yes"), else None."""
