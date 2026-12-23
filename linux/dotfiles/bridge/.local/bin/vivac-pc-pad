@@ -83,7 +83,7 @@ answers "n models {"w","m":[names]}"; "s model W NAME" (only a NAME so offered) 
 "n dirs" asks for the folders a new session may start in; the answer "n dirs {"d":[{"i","label"}]}" (at most 12:
 the cwd of the live agent windows, then ~/.config/vivac/pc-dirs, each under $HOME) is frozen for that client until its
 next request, and "s new AGENT IDX" (AGENT claude or codex, IDX in that list, one per 5 s) runs kitty --detach
---directory <that folder> <the agent> as an argv list. "s k W COMBO [ASKID]" presses one key (esc enter tab shift+tab up down left right backspace 0-9 a-z; never ctrl or
+--directory <that folder> <the agent> <its bypass flag> as an argv list (it starts with its permission prompts off). "s k W COMBO [ASKID]" presses one key (esc enter tab shift+tab up down left right backspace 0-9 a-z; never ctrl or
 super), "s t W TEXT" types one line (4000 bytes, via stdin) and "s e W N TEXT" (caps.edit) erases N characters then
 types TEXT, one write, so the phone's message field and the prompt stay the same, into exactly that kitty window, after the PC has
 checked again that W is still a kitty window running an agent; with an ASKID the screen is read again and the key is
