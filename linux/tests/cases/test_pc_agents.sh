@@ -200,6 +200,11 @@ check(mod.foot_mode(FOOT % "? for shortcuts") is None, "no mode row: unknown")
 check(mod.foot_mode("● I turned plan mode on (shift+tab to cycle) for you\n" + FOOT % MODES["auto"]) == "auto",
       "only the last rows count, not a reply that quotes a footer")
 check(mod.foot_mode("") is None and mod.foot_mode(None) is None, "nothing on screen")
+# Claude lists its agents under the footer (seen on 2.1.357): the mode row is then far from the last rows
+PANEL = "\n  ● main\n" + "".join("  ◯ horma-%d  Horma part %d\n" % (i, i) for i in range(8))
+check(mod.foot_mode(FOOT % MODES["bypass"] + PANEL) == "bypass", "the mode above the list of agents: %r" % mod.foot_mode(FOOT % MODES["bypass"] + PANEL))
+body, typed, foot = mod.split_term("claude", (FOOT % MODES["bypass"] + PANEL).split("\n"))
+check(typed == "" and foot == ["Opus 5.6 │ proj", MODES["bypass"] + " · ← 2 agents"], "the list of agents is no status row: %r" % foot)
 
 cycle = ["auto", "manual", "edits", "plan"]
 at = [0]
@@ -314,6 +319,38 @@ with open(big, "w") as f:
     f.write("\n".join(LOG) + "\n")
 check([e["id"] for e in mod.read_history(big)] == [e["id"] for e in mod.history(LOG)], "only the tail of a big file is read")
 check(mod.read_history(os.path.join(home, "missing.jsonl")) is None, "a missing file gives None")
+
+# --- the agents a Claude session launched: each a transcript of its own beside the session's, with a name -----------
+import time
+check(mod.subagents(log) == [], "no agents yet")
+subs = os.path.join(log[:-len(".jsonl")], "subagents")
+os.makedirs(subs)
+SUB = [jl(type="user", uuid="s1aaaaaa-0", isSidechain=True, agentId="ab", message={"role": "user", "content": "do the part"}),
+       jl(type="assistant", uuid="s2bbbbbb-0", isSidechain=True, agentId="ab", message={"role": "assistant", "content": [{"type": "text", "text": "Done."}]})]
+def sub(aid, meta=None, age=0):
+    p = os.path.join(subs, "agent-%s.jsonl" % aid)
+    open(p, "w").write("\n".join(SUB) + "\n")
+    os.utime(p, (time.time() - age,) * 2)
+    if meta is not None:
+        open(os.path.join(subs, "agent-%s.meta.json" % aid), "w").write(meta if isinstance(meta, str) else json.dumps(meta))
+sub("ahorma-b-c649a13fb9673527", {"name": "horma-b", "description": "Part B\x1b[31m " + "x" * 200}, age=50)
+sub("ahorma-a-f9725720b95266f7", {"name": "horma-a", "description": "Part A"}, age=100)
+sub("a1b2c3", "not json", age=10)
+sub("bad id!", {"name": "x"})
+open(os.path.join(subs, "notes.txt"), "w").write("x")
+got = mod.subagents(log)
+check([a["i"] for a in got] == ["a1b2c3", "ahorma-a-f9725720b95266f7", "ahorma-b-c649a13fb9673527"], "agents, by name, only real ones: %r" % got)
+check(got[1] == {"i": "ahorma-a-f9725720b95266f7", "name": "horma-a", "desc": "Part A"}, "an agent: %r" % got[1])
+check(got[2]["desc"].startswith("Part B") and "\x1b" not in got[2]["desc"] and len(got[2]["desc"]) <= mod.SUB_TEXT, "a description is cleaned and cut")
+check(got[0] == {"i": "a1b2c3", "name": "a1b2c3", "desc": ""}, "an agent without readable meta goes by its id: %r" % got[0])
+for i in range(40):
+    sub("extra%02d" % i, {"name": "e%d" % i}, age=5)
+check(len(mod.subagents(log)) == mod.SUB_MAX, "at most SUB_MAX agents")
+check(mod.subagent_path(log, "ahorma-a-f9725720b95266f7") == os.path.join(subs, "agent-ahorma-a-f9725720b95266f7.jsonl"), "subagent_path")
+check(mod.subagent_path(log, "../x") is None and mod.subagent_path(log, "nope") is None and mod.subagent_path(None, "a1b2c3") is None, "no path for what is not there")
+check(mod.history(SUB) == [], "a session's own conversation leaves its agents out")
+check([(e["r"], e["t"]) for e in mod.history(SUB, side=True)] == [("u", "do the part"), ("a", "Done.")], "an agent's conversation: %r" % mod.history(SUB, side=True))
+check([e["t"] for e in mod.read_talk(mod.subagent_path(log, "a1b2c3"), side=True)[0]] == ["do the part", "Done."], "read_talk of an agent")
 
 # --- the prompts waiting in Claude's queue, from the queue operations of its transcript ----------------------------
 def qop(op, content=None):

@@ -173,7 +173,7 @@ kinds = [l.split(" ", 2)[1] for l in a.lines]
 if kinds[:3] != ["caps", "snap", "sess"]: fail("order after n on: %r" % kinds)
 caps = jn(a.lines[0])
 power = caps.pop("power", None)
-if caps != {"v": 1, "sess": 1, "send": 1, "dirs": 1, "edit": 1, "launch": ["claude", "codex"], "snaps": 1, "hist": 1, "mode": 1, "model": 1, "queue": 1, "move": 1, "media": 1, "close": 1, "files": 1}: fail("caps: %r" % caps)
+if caps != {"v": 1, "sess": 1, "send": 1, "dirs": 1, "edit": 1, "launch": ["claude", "codex"], "snaps": 1, "hist": 1, "mode": 1, "model": 1, "queue": 1, "move": 1, "media": 1, "close": 1, "files": 1, "agents": 1}: fail("caps: %r" % caps)
 if not isinstance(power, list) or not set(power) <= {"off", "reboot", "suspend"}: fail("caps power: %r" % power)
 sess = jn(a.kind("sess")[0])["s"]
 by = {x["w"]: x for x in sess}
@@ -256,6 +256,31 @@ q = jn(a.wait_after(n0, lambda l: l.startswith("n queue ")))
 if q != {"w": "0xa1:1", "q": []}: fail("n queue emptied: %r" % q)
 a.pump(1.0)
 if len(a.kind("queue")) != 2: fail("an unchanged queue was sent again: %d" % len(a.kind("queue")))
+# 4b''. n ags: the agents that session launched, when there are some; n ag ID shows that agent's conversation
+if a.kind("ags"): fail("agents were announced with none launched: %r" % a.kind("ags"))
+subs = log[:-len(".jsonl")] + "/subagents"; os.makedirs(subs)
+def sub_say(aid, uid, role, text):
+    c = text if role == "user" else [{"type": "text", "text": text}]
+    open("%s/agent-%s.jsonl" % (subs, aid), "a").write(json.dumps({"type": role, "uuid": uid + "-0", "isSidechain": True, "agentId": aid, "message": {"role": role, "content": c}}) + "\n")
+n0 = len(a.lines)
+sub_say("apart-a-01", "bbbb0001", "user", "haz la parte A"); sub_say("apart-a-01", "bbbb0002", "assistant", "hecha")
+json.dump({"name": "part-a", "description": "La parte A"}, open(subs + "/agent-apart-a-01.meta.json", "w"))
+qop("enqueue", "despierta")  # the session's transcript moves: the folder of agents is looked at again
+g = jn(a.wait_after(n0, lambda l: l.startswith("n ags ")))
+if g != {"w": "0xa1:1", "a": [{"i": "apart-a-01", "name": "part-a", "desc": "La parte A"}]}: fail("n ags: %r" % g)
+hists = len(a.kind("hist"))
+a.send("n ag nope"); a.send("n ag ../x"); a.pump(0.8)
+if len(a.kind("hist")) != hists: fail("an agent that is not there changed the conversation")
+n0 = len(a.lines); a.send("n ag apart-a-01")
+h = jn(a.wait_after(n0, lambda l: l.startswith("n hist ")))
+if h != {"w": "0xa1:1", "ag": "apart-a-01", "all": [{"id": "bbbb0001", "r": "u", "t": "haz la parte A"}, {"id": "bbbb0002", "r": "a", "t": "hecha"}]}: fail("the agent's conversation: %r" % h)
+n0 = len(a.lines); sub_say("apart-a-01", "bbbb0003", "assistant", "y probada")
+h = jn(a.wait_after(n0, lambda l: l.startswith("n hist ")))
+if h != {"w": "0xa1:1", "ag": "apart-a-01", "add": [{"id": "bbbb0003", "r": "a", "t": "y probada"}]}: fail("the agent's conversation grows: %r" % h)
+n0 = len(a.lines); a.send("n ag -")
+h = jn(a.wait_after(n0, lambda l: l.startswith("n hist ")))
+if "ag" in h or [e["id"] for e in h.get("all", [])][:2] != ["aaaa0001", "aaaa0002"]: fail("back to the session's own conversation: %r" % {k: h[k] for k in h if k != "all"})
+qop("popAll", "despierta"); a.pump(0.8)
 # 4c. s m: shift+tab until the footer shows that mode; a mode it does not know presses nothing
 k0 = len(kcalls("send-key"))
 a.send("s m 0xa1:1 nonsense"); a.send("s m 0xdead:1 plan"); a.pump(0.8)

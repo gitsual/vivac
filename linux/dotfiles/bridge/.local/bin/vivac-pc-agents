@@ -241,6 +241,10 @@ INPUT_LINES = 12  # a taller box is not the input prompt
 INPUT_MAX = 4000
 
 
+AGENT_ROW = re.compile(r"^[●◯○◉]\s+\S")
+FOOT_ROWS = 16  # how far up from the last row a status row can be: the list of agents sits under them
+
+
 def split_term(agent, lines):
     """Pure. (output, input, foot) for the cleaned screen lines of one window: the agent's output above its idle prompt
     box (no box, no token count), the text typed in that box (wrapped rows joined by a space; None when there is no
@@ -263,7 +267,10 @@ def split_term(agent, lines):
     body = list(lines[:start])
     while body and TOKENS_LINE.match(body[-1].strip()):
         body.pop()
-    return body, typed, [l.strip() for l in lines[end + 1:] if l.strip()]
+    under = lines[end + 1:]
+    # Claude lists the agents a session launched under its status rows («● main», «◯ name  what it does»): not status.
+    panel = next((i for i, l in enumerate(under) if AGENT_ROW.match(l.strip())), len(under))
+    return body, typed, [l.strip() for l in under[:panel] if l.strip()]
 
 
 EDIT_MAX = 4000  # backspaces in one edit
@@ -741,7 +748,7 @@ MODE_SETTLE, MODE_WAIT = 0.25, 1.5  # how often, and how long, the screen is rea
 
 def foot_mode(text):
     """Pure. The permission mode in the last rows of a Claude screen: auto, manual, edits, plan, bypass; None unknown."""
-    for line in reversed(_clean(text)[-4:]):
+    for line in reversed(_clean(text)[-FOOT_ROWS:]):
         m = MODE_ROW.match(line.strip())
         if m:
             return MODES[m.group(1)]
@@ -918,16 +925,17 @@ def _tool(block):
     return name + " · " + hint if hint else name
 
 
-def history(lines):
+def history(lines, side=False):
     """Pure. The newest prompts (r "u"), replies (r "a") and tool calls (r "t") of transcript LINES, each with a
-    stable id; subagents, meta and summary entries, thinking and tool results are left out; cut to the limits."""
+    stable id; subagents, meta and summary entries, thinking and tool results are left out; cut to the limits.
+    SIDE reads an agent's own transcript instead, where every entry is a subagent's."""
     out = []
     for raw in lines:
         try:
             o = json.loads(raw)
         except ValueError:
             continue
-        if not isinstance(o, dict) or o.get("isSidechain") or o.get("isMeta") or o.get("isCompactSummary"):
+        if not isinstance(o, dict) or bool(o.get("isSidechain")) != side or o.get("isMeta") or o.get("isCompactSummary"):
             continue
         uid = o.get("uuid")
         msg = o.get("message")
@@ -1017,7 +1025,7 @@ def queued(lines):
     return out[-QUEUE_ITEMS:]
 
 
-def read_talk(path):
+def read_talk(path, side=False):
     """(history(), queued()) of the last HIST_TAIL bytes of the transcript at PATH; None when it can not be read."""
     try:
         with open(path, "rb") as f:
@@ -1029,7 +1037,61 @@ def read_talk(path):
         return None
     lines = data.decode("utf-8", "replace").splitlines()
     lines = lines[1:] if size > HIST_TAIL else lines
-    return history(lines), queued(lines)
+    return history(lines, side), queued(lines)
+
+
+# --- The agents a Claude session launched ---------------------------------------------------------------
+# Each has a transcript of its own, <session transcript minus .jsonl>/subagents/agent-ID.jsonl, and beside it
+# agent-ID.meta.json with its name and what it does (seen on 2.1.357 on 2026-12-23).
+SUB_ID = re.compile(r"^[A-Za-z0-9_-]{1,80}$")
+SUB_MAX = 16  # agents listed: the ones that wrote last
+SUB_TEXT = 80  # characters of a name or a description
+
+
+def _sub_dir(transcript):
+    return transcript[:-len(".jsonl")] + os.sep + "subagents" if isinstance(transcript, str) and transcript.endswith(".jsonl") else None
+
+
+def _sub_word(value):
+    return re.sub(r"[\x00-\x20\x7f]+", " ", ANSI_RE.sub("", value)).strip()[:SUB_TEXT].strip() if isinstance(value, str) else ""
+
+
+def subagents(transcript):
+    """The agents of the session whose transcript is TRANSCRIPT: [{"i": id, "name", "desc"}] by name, at most SUB_MAX
+    (the ones that wrote last). An agent whose meta can not be read goes by its id."""
+    folder = _sub_dir(transcript)
+    found = []
+    try:
+        names = os.listdir(folder) if folder else []
+    except OSError:
+        names = []
+    for name in names:
+        aid = name[len("agent-"):-len(".jsonl")] if name.startswith("agent-") and name.endswith(".jsonl") else ""
+        if not SUB_ID.match(aid):
+            continue
+        try:
+            found.append((os.stat(os.path.join(folder, name)).st_mtime, aid))
+        except OSError:
+            continue
+    out = []
+    for _, aid in sorted(found)[-SUB_MAX:]:
+        try:
+            with open(os.path.join(folder, "agent-%s.meta.json" % aid), encoding="utf-8") as f:
+                meta = json.load(f)
+        except (OSError, ValueError):
+            meta = None
+        meta = meta if isinstance(meta, dict) else {}
+        out.append({"i": aid, "name": _sub_word(meta.get("name")) or aid, "desc": _sub_word(meta.get("description"))})
+    return sorted(out, key=lambda a: (a["name"], a["i"]))
+
+
+def subagent_path(transcript, aid):
+    """The transcript of that agent of the session (a regular file, never a link), or None."""
+    folder = _sub_dir(transcript)
+    if not folder or not isinstance(aid, str) or not SUB_ID.match(aid):
+        return None
+    path = os.path.join(folder, "agent-%s.jsonl" % aid)
+    return path if os.path.isfile(path) and not os.path.islink(path) else None
 
 
 def read_history(path):
