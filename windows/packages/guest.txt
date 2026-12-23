@@ -1,0 +1,8 @@
+# The guest profile: what a visit to someone else's Windows needs and nothing more. scripts/guest.ps1 installs
+# what is missing, writes down what it installed, and removes exactly that on the way out.
+glzr-io.glazewm
+glzr-io.zebar
+Flow-Launcher.Flow-Launcher
+DEVCOM.JetBrainsMonoNerdFont
+Tailscale.Tailscale
+MoonlightGameStreamingProject.Moonlight
