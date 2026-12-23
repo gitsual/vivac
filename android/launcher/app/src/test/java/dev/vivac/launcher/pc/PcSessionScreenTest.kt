@@ -171,12 +171,25 @@ class PcSessionScreenTest {
     }
 
     @Test
-    fun `a desktop with several sessions lists them by title to pick from`() {
+    fun `a desktop with several sessions opens a menu of them by title, and no row of them takes room below`() {
         setUp(entry(w, "turn", "api"), entry("0xabc:8", "working", "web"), entry("0xabc:9", "needs", "db", ws = 14))
+        compose.onAllNodesWithContentDescription("Sesión web").assertCountEquals(0)
+        compose.onNodeWithContentDescription("Escritorio 12: api, web").performClick()
+        assertEquals(emptyList<String>(), picked)
         compose.onNodeWithContentDescription("Sesión api").assertIsSelected()
+        compose.onAllNodesWithContentDescription("Sesión db").assertCountEquals(0)
         compose.onNodeWithContentDescription("Sesión web").assertHeightIsAtLeast(44.dp).performClick()
         assertEquals(listOf("0xabc:8"), picked)
-        compose.onAllNodesWithContentDescription("Sesión db").assertCountEquals(0)
+        compose.onAllNodesWithContentDescription("Sesión web").assertCountEquals(0)
+    }
+
+    @Test
+    fun `the menu of another desktop's sessions opens without leaving the open session`() {
+        setUp(entry(w, "turn", "api"), entry("0xabc:8", "working", "web", ws = 14), entry("0xabc:9", "needs", "db", ws = 14))
+        compose.onNodeWithContentDescription("Escritorio 14: web, db, necesita atención").performClick()
+        assertEquals(emptyList<String>(), picked)
+        compose.onNodeWithContentDescription("Sesión db").performClick()
+        assertEquals(listOf("0xabc:9"), picked)
     }
 
     @Test
@@ -801,7 +814,6 @@ class PcSessionScreenTest {
     private fun secondary() = listOf(
         compose.onAllNodesWithTag("select-mode"), compose.onAllNodesWithTag("select-model"),
         compose.onAllNodesWithContentDescription("Contexto usado: 29 %"), compose.onAllNodesWithText("proj main"),
-        compose.onAllNodesWithContentDescription("Sesión web"),
     )
 
     private fun type(text: String) {

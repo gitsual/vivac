@@ -57,6 +57,7 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.TextRange
@@ -101,7 +102,6 @@ fun PcSessionScreen(
     val at = tabs.indexOfFirst { it.w == w }
     val term = model.term?.takeIf { it.w == w }
     val desks = tabs.groupBy { it.ws }
-    val here = current?.let { desks[it.ws] }.orEmpty()
     val hist = model.hist?.takeIf { it.w == w }
     val mode = term?.mode?.takeIf { model.caps?.mode == true && current?.agent == "claude" }
     var lines by remember(w) { mutableIntStateOf(0) }
@@ -114,13 +114,8 @@ fun PcSessionScreen(
             ) { LineIcon(Glyph.BACK, Ink.text, 24.dp) }
             Row(Modifier.weight(1f).horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 desks.forEach { (ws, list) ->
-                    Desk(ws, list, ws == current?.ws, if (online) SessionModel.attention(list) else Attention.NONE) { onSelect(list.first()) }
+                    Desk(ws, list, w, if (online) SessionModel.attention(list) else Attention.NONE, onSelect)
                 }
-            }
-        }
-        if (here.size > 1 && !long) {
-            Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                here.forEach { SessionChip(it, it.w == w) { onSelect(it) } }
             }
         }
         Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -159,46 +154,47 @@ fun PcSessionScreen(
     }
 }
 
-/** One desktop with sessions: its number, the open one inverted, lit when one of its sessions needs you; a tap opens its first. */
+/**
+ * One desktop with sessions: its number, the one of the open session ([w]) inverted, lit when one of its sessions needs
+ * you. A tap opens its only session; with several («×N») it opens a menu of them by title to pick from.
+ */
 @Composable
-private fun Desk(ws: Int, sessions: List<PcSession>, open: Boolean, kind: Attention, onClick: () -> Unit) {
+private fun Desk(ws: Int, sessions: List<PcSession>, w: String, kind: Attention, onPick: (PcSession) -> Unit) {
+    val open = sessions.any { it.w == w }
     val style = deskStyle(kind, open)
     val soft = if (style.fill == Brand.noche800) Brand.papel300 else style.content
-    Box(
-        Modifier
-            .heightIn(min = 44.dp)
-            .deskFrame(style, RoundedCornerShape(14.dp))
-            .selectable(selected = open, role = Role.Tab, onClick = onClick)
-            .semantics {
-                contentDescription = "Escritorio $ws: " + sessions.joinToString(", ") { it.title } + deskSuffix(kind)
-                this[DeskStyleKey] = style
+    var menu by remember(ws) { mutableStateOf(false) }
+    Box {
+        Box(
+            Modifier
+                .heightIn(min = 44.dp)
+                .deskFrame(style, RoundedCornerShape(14.dp))
+                .selectable(selected = open, role = Role.Tab) { if (sessions.size > 1) menu = true else onPick(sessions.first()) }
+                .semantics {
+                    contentDescription = "Escritorio $ws: " + sessions.joinToString(", ") { it.title } + deskSuffix(kind)
+                    this[DeskStyleKey] = style
+                }
+                .padding(horizontal = 14.dp),
+            contentAlignment = Alignment.Center,
+        ) {
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                LineIcon(agentGlyph(sessions.first().agent), soft, 16.dp)
+                Text("$ws", style = Type.body.copy(color = style.content))
+                if (sessions.size > 1) Text("×${sessions.size} ▾", style = Type.cota.copy(color = soft))
             }
-            .padding(horizontal = 14.dp),
-        contentAlignment = Alignment.Center,
-    ) {
-        Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
-            LineIcon(agentGlyph(sessions.first().agent), soft, 16.dp)
-            Text("$ws", style = Type.body.copy(color = style.content))
-            if (sessions.size > 1) Text("×${sessions.size}", style = Type.cota.copy(color = soft))
+            DeskMarkIcon(style, Modifier.align(Alignment.TopEnd).offset(11.dp, 3.dp))
         }
-        DeskMarkIcon(style, Modifier.align(Alignment.TopEnd).offset(11.dp, 3.dp))
+        androidx.compose.material3.DropdownMenu(menu, { menu = false }, Modifier.background(Ink.surface)) {
+            sessions.forEach { s ->
+                androidx.compose.material3.DropdownMenuItem(
+                    text = { Text(s.title, style = Type.body.copy(color = if (s.w == w) Brand.papel100 else Ink.text), maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                    leadingIcon = { Text(if (s.w == w) "✓" else " ", style = Type.body.copy(color = Brand.glaciar400)) },
+                    onClick = { menu = false; onPick(s) },
+                    modifier = Modifier.heightIn(min = 48.dp).semantics { contentDescription = "Sesión ${s.title}"; selected = s.w == w },
+                )
+            }
+        }
     }
-}
-
-/** One session of the open desktop, by its title, when the desktop has more than one. */
-@Composable
-private fun SessionChip(s: PcSession, open: Boolean, onClick: () -> Unit) {
-    Box(
-        Modifier
-            .heightIn(min = 44.dp)
-            .widthIn(max = 220.dp)
-            .clip(RoundedCornerShape(14.dp))
-            .border(1.dp, if (open) Brand.papel100 else Ink.borderControl, RoundedCornerShape(14.dp))
-            .selectable(selected = open, role = Role.Tab, onClick = onClick)
-            .semantics { contentDescription = "Sesión ${s.title}" }
-            .padding(horizontal = 12.dp),
-        contentAlignment = Alignment.CenterStart,
-    ) { Text(s.title, style = Type.label.copy(color = if (open) Ink.text else Ink.textMuted), maxLines = 1, overflow = TextOverflow.Ellipsis) }
 }
 
 /** Claude's permission modes as the person reads them, in the order of its Shift+Tab cycle. */
