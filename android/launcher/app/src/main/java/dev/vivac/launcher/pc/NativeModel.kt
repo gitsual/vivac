@@ -35,6 +35,8 @@ data class Workspaces(
     val hist: Hist? = null,
     /** The models Claude offers in one window, after being asked: (window, names). */
     val models: Pair<String, List<String>>? = null,
+    /** The agents the pinned window's Claude launched, with that window. */
+    val agents: Pair<String, List<SubAgent>>? = null,
     /** What the computer last said about attachments sent to a window. */
     val att: Att? = null,
 ) {
@@ -73,6 +75,7 @@ data class Workspaces(
             "models" -> SessionModel.models(json)?.let { copy(models = it) } ?: this
             "hist" -> SessionModel.hist(json)?.let { (got, replace) -> merged(got, replace) } ?: this
             "att" -> SessionModel.att(json)?.let { (w, ok, why) -> copy(att = Att(w, ok, why, (att?.n ?: 0) + 1)) } ?: this
+            "ags" -> SessionModel.agents(json)?.let { copy(agents = it) } ?: this
             "queue" -> SessionModel.queue(json)?.let { (w, waiting) -> queued(w, waiting) } ?: this
             else -> this
         }
@@ -83,7 +86,7 @@ data class Workspaces(
     /** `all` replaces the conversation; `add` appends the entries not had yet, only to the same window's. */
     private fun merged(got: Hist, replace: Boolean): Workspaces {
         if (replace) return copy(hist = got)
-        val now = hist?.takeIf { it.w == got.w } ?: return this
+        val now = hist?.takeIf { it.w == got.w && it.ag == got.ag } ?: return this
         val had = now.entries.mapTo(HashSet()) { it.id }
         val add = got.entries.filter { it.id !in had }
         if (add.isEmpty()) return this
@@ -105,7 +108,7 @@ data class Workspaces(
 
     /** A prompt just sent from the phone, shown at once until the computer's transcript has it. */
     fun echoed(w: String, text: String): Workspaces {
-        val now = hist?.takeIf { it.w == w } ?: return this
+        val now = hist?.takeIf { it.w == w && it.ag == null } ?: return this
         if (text.isBlank()) return this
         return copy(hist = now.copy(entries = (now.entries + HistEntry("local-${now.entries.size}-${text.hashCode()}", "u", text, pending = true)).takeLast(Hist.MAX)))
     }

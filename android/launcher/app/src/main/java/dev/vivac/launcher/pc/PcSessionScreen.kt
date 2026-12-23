@@ -131,16 +131,18 @@ fun PcSessionScreen(
             // The desktop and the agent are already in the row above: the title alone, on one line.
             Text(current?.title ?: "Sesión cerrada", style = Type.section, maxLines = 1, overflow = TextOverflow.Ellipsis)
             term?.ctx?.takeUnless { long }?.let { ContextBar(it) }
-            // The chips and the bar say the mode, the model and the context: their footer rows would say it twice.
-            term?.foot?.takeUnless { long }?.filterNot { (mode != null && MODE_ROW.containsMatchIn(it)) || (term.model != null && it.contains(" │ ")) }
+            // The selectors and the bar say the mode, the model, the context and the agents: never their footer rows.
+            term?.foot?.takeUnless { long }?.filterNot { MODE_ROW.containsMatchIn(it) || AGENT_ROW.containsMatchIn(it) || (term.model != null && it.contains(" │ ")) }
                 ?.forEach { Text(it, style = Type.cota, maxLines = 1, overflow = TextOverflow.Ellipsis) }
         }
         val modelName = term?.model?.takeIf { model.caps?.model == true && current?.agent == "claude" }
-        if (!long && (mode != null || modelName != null)) {
+        val agents = model.agents?.takeIf { it.first == w && model.caps?.agents == true && current?.agent == "claude" }?.second.orEmpty()
+        if (!long && (mode != null || modelName != null || agents.isNotEmpty())) {
             Controls(
                 w, mode, modelName, canSend, canSend && current?.state == "turn" && term?.input == "",
                 model.models?.takeIf { it.first == w }?.second,
                 pickMode = { session.mode(w, it) }, askModels = { session.requestModels(w) }, pickModel = { session.setModel(w, it) },
+                agents = agents, agent = hist?.ag, pickAgent = { session.agent(w, it) }, online = online,
             )
         }
         if (online && model.caps?.send != true) Text("Requiere PC actualizado", style = Type.small)
@@ -213,7 +215,10 @@ private fun Desk(ws: Int, sessions: List<PcSession>, w: String, kind: Attention,
 
 /** Claude's permission modes as the person reads them, in the order of its Shift+Tab cycle. */
 /** Claude's footer row for a mode, after [termGlyphs] («▶▶ bypass permissions on …», «▌ plan mode on»). */
-private val MODE_ROW = Regex("""^(▶▶|▌)\s*[a-z ]+ on\b""")
+private val MODE_ROW = Regex("""^(▶▶|⏵⏵|▌|⏸)\s*[a-z ]+ on\b""")
+
+/** A row of Claude's list of agents under its footer («● main», «◯ name  what it does»). */
+private val AGENT_ROW = Regex("""^[●◯○◉]\s+\S""")
 
 internal val MODE_NAMES = mapOf("auto" to "Automático", "manual" to "Manual", "edits" to "Aceptar ediciones", "plan" to "Plan", "bypass" to "Bypass")
 
@@ -234,8 +239,8 @@ private fun ContextBar(pct: Int) {
 }
 
 /**
- * The two selectors of a Claude session, half the row each and alike: «Modo» and «Modelo», each a dropdown with the
- * current choice ticked. A mode is reached with Shift+Tab, so one not reached in a few seconds is not in this
+ * The selectors of a Claude session, sharing the row alike: «Modo», «Modelo» and, when it launched agents, the
+ * conversation shown (its own, «Principal», or one agent's), each a dropdown with the current choice ticked. A mode is reached with Shift+Tab, so one not reached in a few seconds is not in this
  * session's cycle and the screen says so. Models are read from Claude's own picker when the list opens, which the
  * computer does only from an idle, empty prompt ([modelReady]); the pick holds for that session only.
  */
@@ -250,6 +255,12 @@ private fun Controls(
     pickMode: (String) -> Unit,
     askModels: () -> Unit,
     pickModel: (String) -> Unit,
+    /** The agents this session launched; with any, a third selector goes to each one's conversation. */
+    agents: List<SubAgent> = emptyList(),
+    /** The agent whose conversation is shown; null, the session's own. */
+    agent: String? = null,
+    pickAgent: (String?) -> Unit = {},
+    online: Boolean = true,
 ) {
     var wanted by remember(w) { mutableStateOf<String?>(null) }
     var notice by remember(w) { mutableStateOf<String?>(null) }
@@ -261,22 +272,33 @@ private fun Controls(
         wanted = null
     }
     if (wanted != null && mode == wanted) { wanted = null; notice = null }
+    // Three selectors leave no room for the words «Modo» and «Modelo»: each then shows its choice alone.
+    val tight = agents.isNotEmpty() && mode != null && modelName != null
     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             if (mode != null) {
                 val name = MODE_NAMES[mode] ?: mode
-                Select("select-mode", "Modo: $name", enabled, "Modo de permisos: $name. Cambiar", MODE_NAMES.toList(), mode, Modifier.weight(1f), onOpen = { notice = null }) { key ->
+                Select("select-mode", if (tight) name else "Modo: $name", enabled, "Modo de permisos: $name. Cambiar", MODE_NAMES.toList(), mode, Modifier.weight(1f), onOpen = { notice = null }) { key ->
                     if (key != mode) { wanted = key; pickMode(key) }
                 }
             }
             if (modelName != null) {
                 Select(
-                    "select-model", "Modelo: $modelName", modelReady,
+                    "select-model", if (tight) modelName else "Modelo: $modelName", modelReady,
                     if (modelReady) "Modelo: $modelName. Cambiar" else "Modelo: $modelName. Se cambia con Claude en espera",
                     models?.map { it to it }, modelName, Modifier.weight(1f), onOpen = { notice = null; askModels() },
                 ) { name -> if (name != modelName) pickModel(name) }
             }
+            if (agents.isNotEmpty()) {
+                val shown = agents.firstOrNull { it.id == agent }?.name ?: "Principal"
+                Select(
+                    "select-agent", shown, online, "Conversación: $shown. Cambiar",
+                    listOf("" to "Principal") + agents.map { it.id to if (it.desc.isEmpty()) it.name else "${it.name} · ${it.desc}" },
+                    agent.orEmpty(), Modifier.weight(1f), onOpen = { notice = null },
+                ) { id -> if (id != agent.orEmpty()) pickAgent(id.ifEmpty { null }) }
+            }
         }
+        if (agent != null) Text("Lo que escribas va a la conversación principal", style = Type.small)
         notice?.let { Text(it, style = Type.small.copy(color = Ink.accentText)) }
     }
 }

@@ -33,7 +33,12 @@ data class Caps(
     val close: Boolean = false,
     /** It stores any other file too (`s u` with a plain extension). */
     val files: Boolean = false,
+    /** It lists the agents a pinned Claude launched (`n ags`) and sends the conversation of the one picked (`n ag`). */
+    val agents: Boolean = false,
 )
+
+/** An agent a Claude session launched: [id] is what an order names, [name] and [desc] what the person reads. */
+data class SubAgent(val id: String, val name: String, val desc: String)
 
 /** A stretch of the computer's desktops as the list shows them: one that holds sessions, or a run of empty ones. */
 sealed interface DeskSpan {
@@ -79,7 +84,14 @@ data class Term(val w: String, val lines: List<String>, val input: String? = nul
 data class HistEntry(val id: String, val r: String, val t: String, val pending: Boolean = false)
 
 /** The conversation of window [w], oldest first, at most [MAX] entries. */
-data class Hist(val w: String, val entries: List<HistEntry>, /** The prompts waiting in Claude's queue, oldest first. */ val queue: List<String> = emptyList()) {
+data class Hist(
+    val w: String,
+    val entries: List<HistEntry>,
+    /** The prompts waiting in Claude's queue, oldest first. */
+    val queue: List<String> = emptyList(),
+    /** The agent whose conversation this is; null, the session's own. */
+    val ag: String? = null,
+) {
     companion object {
         const val MAX = 300
         const val MAX_QUEUE = 8
@@ -144,7 +156,7 @@ object SessionModel {
     fun caps(json: String): Caps? = guarded {
         val o = JSONObject(json)
         val launch = o.optJSONArray("launch")?.let { a -> (0 until a.length()).mapNotNull { (a.opt(it) as? String)?.takeIf { n -> n in LAUNCHABLE } } }.orEmpty()
-        Caps(o.optInt("v", 0), o.optInt("sess", 0) == 1, o.optInt("send", 0) == 1, o.optInt("dirs", 0) == 1, launch, o.optInt("edit", 0) == 1, o.optInt("hist", 0) == 1, o.optInt("mode", 0) == 1, o.optInt("model", 0) == 1, o.optInt("queue", 0) == 1, o.optInt("move", 0) == 1, o.optInt("media", 0) == 1, o.optInt("close", 0) == 1, o.optInt("files", 0) == 1)
+        Caps(o.optInt("v", 0), o.optInt("sess", 0) == 1, o.optInt("send", 0) == 1, o.optInt("dirs", 0) == 1, launch, o.optInt("edit", 0) == 1, o.optInt("hist", 0) == 1, o.optInt("mode", 0) == 1, o.optInt("model", 0) == 1, o.optInt("queue", 0) == 1, o.optInt("move", 0) == 1, o.optInt("media", 0) == 1, o.optInt("close", 0) == 1, o.optInt("files", 0) == 1, o.optInt("agents", 0) == 1)
     }
 
     fun sessions(json: String): List<PcSession>? = guarded {
@@ -228,8 +240,24 @@ object SessionModel {
             val t = termGlyphs(e.optString("t", "").take(MAX_HIST_TEXT))
             if (id.isEmpty() || r !in ROLES || t.isBlank()) null else HistEntry(id, r, t)
         }
-        Hist(w, entries) to replace
+        Hist(w, entries, ag = o.optString("ag", "").takeIf(Pad::isAgentId)) to replace
     }
+
+    /** `n ags {"w","a":[{"i","name","desc"}]}`: the agents the Claude of window w launched. */
+    fun agents(json: String): Pair<String, List<SubAgent>>? = guarded {
+        val o = JSONObject(json)
+        val w = o.optString("w", "")
+        val list = o.optJSONArray("a")
+        if (!WINDOW.matches(w) || list == null) return@guarded null
+        w to (0 until minOf(list.length(), MAX_AGENTS)).mapNotNull { i ->
+            val a = list.optJSONObject(i) ?: return@mapNotNull null
+            val id = a.optString("i", "")
+            if (!Pad.isAgentId(id)) null else SubAgent(id, termGlyphs(a.optString("name", "").take(MAX_AGENT_TEXT)).ifBlank { id }, termGlyphs(a.optString("desc", "").take(MAX_AGENT_TEXT)).trim())
+        }
+    }
+
+    private const val MAX_AGENTS = 16
+    private const val MAX_AGENT_TEXT = 80
 
     /** `n queue {"w","q":[...]}`: the prompts waiting in the queue of window w's Claude, oldest first. */
     fun queue(json: String): Pair<String, List<String>>? = guarded {

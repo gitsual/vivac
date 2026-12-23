@@ -179,6 +179,28 @@ class SessionModelTest {
     }
 
     @Test
+    fun `the agents a session launched are read with their names, and an agent's conversation is told from the session's`() {
+        assertTrue(SessionModel.caps("""{"v":1,"agents":1}""")!!.agents)
+        assertFalse(SessionModel.caps("""{"v":1}""")!!.agents)
+        val (w, list) = SessionModel.agents("""{"w":"0xa1:1","a":[{"i":"apart-a-01","name":"part-a","desc":"La parte A"},{"i":"../x","name":"bad"},{"i":"b2","name":""}]}""")!!
+        assertEquals("0xa1:1", w)
+        assertEquals(listOf(SubAgent("apart-a-01", "part-a", "La parte A"), SubAgent("b2", "b2", "")), list)
+        assertNull(SessionModel.agents("""{"w":"nope","a":[]}"""))
+        assertEquals("n ag apart-a-01", Pad.agent("apart-a-01")); assertEquals("n ag -", Pad.agent(null)); assertNull(Pad.agent("../x"))
+        val main = Workspaces().after("hist", """{"w":"0xa1:1","all":[{"id":"a1","r":"u","t":"hola"}]}""")
+        assertNull(main.hist!!.ag)
+        // What an agent says is not added to the session's own conversation, nor the other way round.
+        assertEquals(main, main.after("hist", """{"w":"0xa1:1","ag":"apart-a-01","add":[{"id":"b1","r":"a","t":"hecha"}]}"""))
+        val sub = main.after("hist", """{"w":"0xa1:1","ag":"apart-a-01","all":[{"id":"b1","r":"u","t":"haz A"}]}""")
+        assertEquals("apart-a-01", sub.hist!!.ag)
+        assertEquals(sub, sub.after("hist", """{"w":"0xa1:1","add":[{"id":"a2","r":"a","t":"buenas"}]}"""))
+        assertEquals(listOf("b1", "b2"), sub.after("hist", """{"w":"0xa1:1","ag":"apart-a-01","add":[{"id":"b2","r":"a","t":"hecha"}]}""").hist!!.entries.map { it.id })
+        // A prompt sent while an agent is read goes to the session: it is not shown in the agent's conversation.
+        assertEquals(sub, sub.echoed("0xa1:1", "sigue"))
+        assertEquals(listOf("0xa1:1" to list), listOf(Workspaces().after("ags", """{"w":"0xa1:1","a":[{"i":"apart-a-01","name":"part-a","desc":"La parte A"},{"i":"b2","name":""}]}""").agents))
+    }
+
+    @Test
     fun `caps files tells a computer that stores any file`() {
         assertTrue(SessionModel.caps("""{"v":1,"media":1,"files":1}""")!!.files)
         assertFalse(SessionModel.caps("""{"v":1,"media":1}""")!!.files)

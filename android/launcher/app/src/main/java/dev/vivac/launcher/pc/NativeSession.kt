@@ -135,6 +135,11 @@ class NativeSession(
         live.value = live.value.echoed(w, text)
     }
 
+    /** Asks for the conversation of agent [id] of window [w], the pinned one, in place of its own; null goes back to it. */
+    @Synchronized fun agent(w: String, id: String?) {
+        if (SessionModel.isWindow(w) && can { it.agents }) Pad.agent(id)?.let(send)
+    }
+
     /** Asks which models that window's Claude offers, if the computer reads them. */
     @Synchronized fun requestModels(w: String) {
         if (can { it.send && it.model }) Pad.models(w)?.let(send)

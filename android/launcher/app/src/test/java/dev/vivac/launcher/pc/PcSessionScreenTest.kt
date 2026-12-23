@@ -196,7 +196,48 @@ class PcSessionScreenTest {
     fun `the status rows of the agent show under the title`() {
         setUp(entry(w, "turn", "api"), caps = edit, term = """{"w":"$w","l":["make"],"in":"","foot":["Opus 5.5 · proj 80%","⏵⏵ bypass permissions on"]}""")
         compose.onNodeWithText("Opus 5.5 · proj 80%").assertIsDisplayed()
-        compose.onNodeWithText("▶▶ bypass permissions on").assertIsDisplayed()
+    }
+
+    @Test
+    fun `the mode row and the list of agents are never status rows, even when the mode could not be read`() {
+        setUp(entry(w, "turn", "api"), caps = edit, term = """{"w":"$w","l":["make"],"in":"","foot":["proj main","⏵⏵ bypass permissions on (shift+tab to cycle)","● main","◯ part-a  La parte A"]}""")
+        compose.onNodeWithText("proj main").assertIsDisplayed()
+        compose.onAllNodesWithText("bypass permissions on", substring = true).assertCountEquals(0)
+        compose.onAllNodesWithText("part-a", substring = true).assertCountEquals(0)
+        compose.onAllNodesWithText("● main").assertCountEquals(0)
+    }
+
+    private val withAgents = """{"v":1,"sess":1,"send":1,"hist":1,"mode":1,"model":1,"agents":1}"""
+    private val twoAgents = """ags {"w":"$w","a":[{"i":"apart-a-01","name":"part-a","desc":"La parte A"},{"i":"apart-b-02","name":"part-b","desc":""}]}"""
+
+    @Test
+    fun `a session with agents gets a third selector, beside Modo and Modelo, that goes to each one's conversation and back`() {
+        setUp(entry(w, "turn", "api"), caps = withAgents, term = status)
+        compose.onAllNodesWithTag("select-agent").assertCountEquals(0)
+        session.hear(twoAgents); session.hear("""hist {"w":"$w","all":[{"id":"aaaa0001","r":"u","t":"hola"}]}"""); model = session.model.value
+        compose.onNodeWithTag("select-mode").assertIsDisplayed(); compose.onNodeWithTag("select-model").assertIsDisplayed()
+        // Three in a row: each shows its choice alone, and still says what it is to a screen reader.
+        compose.onNodeWithText("Bypass").assertIsDisplayed(); compose.onNodeWithText("Opus 5.5").assertIsDisplayed()
+        compose.onNodeWithContentDescription("Modelo: Opus 5.5. Cambiar").assertIsDisplayed()
+        compose.onNodeWithContentDescription("Conversación: Principal. Cambiar").assertIsDisplayed().performClick()
+        compose.onNodeWithText("part-a · La parte A").assertIsDisplayed()
+        compose.onNodeWithText("part-b").assertIsDisplayed().performClick()
+        assertEquals("n ag apart-b-02", sent.last())
+        session.hear("""hist {"w":"$w","ag":"apart-b-02","all":[{"id":"bbbb0001","r":"u","t":"haz la parte B"}]}"""); model = session.model.value
+        compose.onNodeWithText("haz la parte B").assertIsDisplayed()
+        compose.onAllNodesWithText("hola").assertCountEquals(0)
+        compose.onNodeWithText("Lo que escribas va a la conversación principal").assertIsDisplayed()
+        compose.onNodeWithContentDescription("Conversación: part-b. Cambiar").performClick()
+        compose.onNodeWithText("Principal").performClick()
+        assertEquals("n ag -", sent.last())
+    }
+
+    @Test
+    fun `agents alone are enough for the selectors row, and an older computer never gets one`() {
+        setUp(entry(w, "turn", "api"), caps = """{"v":1,"sess":1,"send":1,"hist":1,"agents":1}""")
+        session.hear(twoAgents); model = session.model.value
+        compose.onNodeWithTag("select-agent").assertIsDisplayed()
+        compose.onAllNodesWithTag("select-mode").assertCountEquals(0)
     }
 
     @Test

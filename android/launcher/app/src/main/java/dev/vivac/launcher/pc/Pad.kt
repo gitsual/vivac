@@ -95,6 +95,13 @@ object Pad {
     /** Claude's permission modes, in the order its Shift+Tab cycle walks them (bypass only when its launch allowed it). */
     val MODES = listOf("auto", "manual", "edits", "plan", "bypass")
 
+    private val AGENT_ID = Regex("^[A-Za-z0-9_-]{1,80}$")
+
+    fun isAgentId(id: String): Boolean = AGENT_ID.matches(id)
+
+    /** Asks for the conversation of that agent of the pinned session in place of the session's own; null goes back to it. */
+    fun agent(id: String?): String? = if (id == null) "n ag -" else id.takeIf(::isAgentId)?.let { "n ag $it" }
+
     /** Puts that window's Claude in [mode]: the computer presses Shift+Tab until its footer shows it. */
     fun mode(w: String, mode: String): String? = if (WINDOW.matches(w) && mode in MODES) "s m $w $mode" else null
 
