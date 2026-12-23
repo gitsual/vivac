@@ -14,6 +14,9 @@ import kotlinx.coroutines.flow.update
 class Draft(val sync: InputSync = InputSync()) {
     var field by mutableStateOf(TextFieldValue(""))
 
+    /** The photos, videos and audio that go with the message. */
+    val attachments = Attachments()
+
     /** What the link dropped with, not yet back in the field: a message each, or "" for an edit. */
     val lost: StateFlow<List<String>> get() = losses
     private val losses = MutableStateFlow(emptyList<String>()) // the link reports from its own thread

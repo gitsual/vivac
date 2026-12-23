@@ -99,6 +99,10 @@ fun PcSessionScreen(
     draft: Draft = remember(w) { Draft() },
     /** The phone's status line (the hour, the notices), over the row of desktops; a long text takes its room too. */
     top: (@Composable () -> Unit)? = null,
+    /** How media is picked and uploaded; absent, the composer has no attach button. */
+    attach: AttachPort? = null,
+    /** Puts text on the clipboard: a long press on a message, or on the terminal, copies it. Absent, nothing is copied. */
+    onCopy: ((String) -> Unit)? = null,
 ) {
     val tabs = model.sessions.filter { it.agent != "none" }.sortedWith(compareBy({ it.ws }, { it.w }))
     val current = model.sessions.firstOrNull { it.w == w }
@@ -145,8 +149,8 @@ fun PcSessionScreen(
             val askMax = maxHeight * 0.7f
             Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 val swiped = { step: Int -> tabs.getOrNull(at + step)?.takeIf { at >= 0 }?.let(onSelect); Unit }
-                if (hist != null) Conversation(hist.entries, Modifier.weight(1f), swiped, hist.queue, canSend) { session.key(w, "up") }
-                else Terminal(term?.lines, Modifier.weight(1f), swiped)
+                if (hist != null) Conversation(hist.entries, Modifier.weight(1f), swiped, hist.queue, canSend, onCopy) { session.key(w, "up") }
+                else Terminal(term?.lines, Modifier.weight(1f), swiped, onCopy)
                 current?.ask?.let {
                     Box(Modifier.heightIn(max = askMax).verticalScroll(rememberScrollState())) {
                         AskCard(it, canSend, model.caps?.send == true) { k -> session.key(w, k, it.id) }
@@ -155,9 +159,14 @@ fun PcSessionScreen(
             }
         }
         Composer(canSend && current != null, w, session, voice, mirror = model.caps?.edit == true, remote = term?.input, stoppable = current?.state == "working" || current?.state == "needs",
-            modifier = Modifier.leavingRoomForTerminal(8.dp), onLines = { lines = it }, asking = current?.ask != null, draft = draft, awake = current?.state == "turn")
+            modifier = Modifier.leavingRoomForTerminal(8.dp), onLines = { lines = it }, asking = current?.ask != null, draft = draft, awake = current?.state == "turn",
+            // Only where it can arrive: a computer that stores media, and an agent whose prompt takes a pasted file.
+            attach = attach?.takeIf { model.caps?.media == true && current?.agent in MEDIA_AGENTS }, att = model.att?.takeIf { it.w == w })
     }
 }
+
+/** The agents whose prompt takes a pasted file. */
+private val MEDIA_AGENTS = setOf("claude", "codex")
 
 /**
  * One desktop with sessions: its number, the one of the open session ([w]) inverted, lit when one of its sessions needs
@@ -331,6 +340,8 @@ internal fun Conversation(
     /** The prompts waiting in Claude's queue, under the conversation; a tap on one takes them back to be edited. */
     queue: List<String> = emptyList(),
     canEdit: Boolean = false,
+    /** A long press on a message copies its text, as it was written. */
+    onCopy: ((String) -> Unit)? = null,
     onEditQueue: () -> Unit = {},
 ) {
     var drag by remember { mutableStateOf(0f) }
@@ -364,7 +375,7 @@ internal fun Conversation(
         verticalArrangement = Arrangement.spacedBy(8.dp, Alignment.Bottom),
     ) {
         items(queue.size, key = { "queue-${queue.size - 1 - it}" }) { Waiting(queue[queue.size - 1 - it], canEdit, onEditQueue) }
-        items(entries.asReversed(), key = { it.id }) { Turn(it, replies) }
+        items(entries.asReversed(), key = { it.id }) { Turn(it, replies, onCopy) }
     }
 }
 
@@ -419,7 +430,7 @@ private fun Waiting(text: String, canEdit: Boolean, onEdit: () -> Unit) {
 }
 
 @Composable
-private fun Turn(e: HistEntry, replies: RichCache) {
+private fun Turn(e: HistEntry, replies: RichCache, onCopy: ((String) -> Unit)?) {
     when (e.r) {
         // What the person wrote: a blue-edged bubble on the right; faint while it is only on the phone.
         "u" -> Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.CenterEnd) {
@@ -428,6 +439,7 @@ private fun Turn(e: HistEntry, replies: RichCache) {
                 Modifier
                     .widthIn(max = 300.dp)
                     .testTag("hist-u")
+                    .copyOnLongPress(e.t, onCopy)
                     .semantics { contentDescription = "Tu mensaje: ${e.t}" }
                     .alpha(if (e.pending) 0.6f else 1f)
                     .clip(RoundedCornerShape(16.dp, 16.dp, 4.dp, 16.dp))
@@ -443,7 +455,7 @@ private fun Turn(e: HistEntry, replies: RichCache) {
             val (name, color) = KINDS.getValue(kind)
             val hint = e.t.substringAfter(" · ", "").ifEmpty { e.t.substringBefore(" · ") }
             Row(
-                Modifier.fillMaxWidth().testTag("hist-t-$kind").semantics(mergeDescendants = true) {}.height(androidx.compose.foundation.layout.IntrinsicSize.Min),
+                Modifier.fillMaxWidth().testTag("hist-t-$kind").copyOnLongPress(e.t, onCopy).semantics(mergeDescendants = true) {}.height(androidx.compose.foundation.layout.IntrinsicSize.Min),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 Box(Modifier.width(3.dp).fillMaxHeight().clip(CircleShape).background(color))
@@ -452,19 +464,20 @@ private fun Turn(e: HistEntry, replies: RichCache) {
             }
         }
         // Claude's reply: its Markdown, drawn block by block.
-        else -> RichReply(remember(e.t) { replies.get(e.t) }, Modifier.testTag("hist-a"))
+        else -> RichReply(remember(e.t) { replies.get(e.t) }, Modifier.testTag("hist-a").copyOnLongPress(e.t, onCopy))
     }
 }
 
 /** The one terminal of the screen: the tail of [lines] that fits, mono 12/16; a horizontal swipe asks for the next or previous session. */
 @Composable
-internal fun Terminal(lines: List<String>?, modifier: Modifier, swiped: (Int) -> Unit) {
+internal fun Terminal(lines: List<String>?, modifier: Modifier, swiped: (Int) -> Unit, onCopy: ((String) -> Unit)? = null) {
     var drag by remember { mutableStateOf(0f) }
     val reach = with(LocalDensity.current) { 64.dp.toPx() }
     BoxWithConstraints(
         modifier
             .fillMaxWidth()
             .testTag("terminal")
+            .copyOnLongPress(lines.orEmpty().joinToString("\n"), onCopy)
             .clip(RoundedCornerShape(18.dp))
             .background(Brand.noche950)
             .border(1.dp, Brand.noche850, RoundedCornerShape(18.dp))
@@ -553,8 +566,19 @@ internal fun Composer(
     /** A question is waiting above: the field then stops at [ASKING_LINES], so its answers stay in reach. */
     asking: Boolean = false,
     draft: Draft = remember(w) { Draft() },
+    /** How media is attached to the message; null, there is no attach button. */
+    attach: AttachPort? = null,
+    /** The computer's word on the attachments last sent to this window. */
+    att: Att? = null,
 ) {
     val sync = draft.sync
+    val box = draft.attachments
+    val attached by box.items.collectAsState()
+    val attachNotice by box.notice.collectAsState()
+    LaunchedEffect(box, att) { att?.let(box::landed) }
+    // The message waits for what is still on its way to the computer; what is there goes with it.
+    val uploading = attach != null && attached.any { it.state is AttachState.Preparing || it.state is AttachState.Uploading }
+    val carries = attach != null && attached.any { it.state is AttachState.Ready }
     var field by draft::field
     val text = field.text
     // Text that comes from the computer puts the cursor at its end, where the person goes on typing.
@@ -582,12 +606,21 @@ internal fun Composer(
         val text = field.text
         // The card already says why; cut to fit, the message would arrive short without anyone knowing.
         if (text.toByteArray().size > Pad.MAX_TEXT_BYTES) return
+        val files = if (attach != null && !box.busy) box.readyIds() else emptyList()
+        if (attach != null && box.busy) return
         // Enter only once the computer has the text; refused, the field keeps it.
         if (mirror) {
             deliver(text)
             if (sync.pending || !accept()) return
-        } else if (text.isEmpty() || !session.text(w, text)) return
-        if (!session.key(w, "enter") { draft.lose(text) }) return
+        } else if (text.isEmpty() && files.isEmpty()) return
+        else if (text.isNotEmpty() && !session.text(w, text)) return
+        if (files.isEmpty()) {
+            if (!session.key(w, "enter") { draft.lose(text) }) return
+        } else {
+            // The computer pastes the files after the text and presses Enter itself, once the agent shows them.
+            box.sent()
+            if (!session.attach(w, files) { box.unsent(); draft.lose(text) }) { box.unsent(); return }
+        }
         if (mirror) sync.sent()
         // The prompt shows in the conversation now; the computer's copy replaces it when its transcript has it.
         session.echo(w, text)
@@ -625,10 +658,13 @@ internal fun Composer(
         resting = true
     }
     if (handsFree && voice != null) return VoiceDraft(voice.note, voiceState, seconds)
+    Column(modifier, verticalArrangement = Arrangement.spacedBy(6.dp)) {
+    if (attach != null && (attached.isNotEmpty() || attachNotice != null)) AttachRow(attached, attachNotice, { attach.retry(box, it) }, { attach.remove(box, it) })
     ComposerCard(
         text,
         Type.body,
-        modifier.testTag("composer-card"),
+        Modifier.testTag("composer-card"),
+        attach = attach?.let { port -> { AttachButton(port, box, enabled && !held) } },
         field = if (held) null else { place ->
             BasicTextField(
                 field,
@@ -657,11 +693,12 @@ internal fun Composer(
         mic = { MicButton(voice, w, enabled && voice != null, held) },
         send = {
             // One button, two faces: with something to halt and nothing to send it presses Esc, which halts the agent.
-            if (stoppable && text.isEmpty()) IconButton(Glyph.STOP, "Detener (Esc)", enabled && !held, primary = true) { session.key(w, "esc") }
-            else IconButton(Glyph.SEND, "Enviar", enabled && !held && (mirror || text.isNotEmpty()), primary = true) { send() }
+            if (stoppable && text.isEmpty() && !carries) IconButton(Glyph.STOP, "Detener (Esc)", enabled && !held, primary = true) { session.key(w, "esc") }
+            else IconButton(Glyph.SEND, "Enviar", enabled && !held && !uploading && (mirror || text.isNotEmpty() || carries), primary = true) { send() }
         },
         awake = awake && enabled,
     )
+    }
 }
 
 /** Why a message will not go: its size against the limit, in the card's button row. */
@@ -783,7 +820,7 @@ private val HOLD_REACH = 72.dp
 private const val HOLD_TAP_MS = 300L
 
 @Composable
-private fun IconButton(glyph: String, description: String, enabled: Boolean, primary: Boolean = false, onClick: () -> Unit) {
+internal fun IconButton(glyph: String, description: String, enabled: Boolean, primary: Boolean = false, onClick: () -> Unit) {
     Box(
         Modifier
             .size(48.dp)

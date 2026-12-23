@@ -29,7 +29,7 @@ import dev.vivac.launcher.ui.PendingButton
  * (the qwen4 strip on the GPU, the answer actions, the handoff to Claude) marked «Pendiente». Nothing here can launch Hermes.
  */
 @Composable
-fun HermesScreen(model: Workspaces, w: String, session: NativeSession, online: Boolean, voice: VoicePort?, modifier: Modifier = Modifier, draft: Draft = remember(w) { Draft() }, onBack: () -> Unit) {
+fun HermesScreen(model: Workspaces, w: String, session: NativeSession, online: Boolean, voice: VoicePort?, modifier: Modifier = Modifier, draft: Draft = remember(w) { Draft() }, onCopy: ((String) -> Unit)? = null, onBack: () -> Unit) {
     val current = model.sessions.firstOrNull { it.w == w }
     Column(modifier.fillMaxSize().imePadding().padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         Box(
@@ -41,7 +41,7 @@ fun HermesScreen(model: Workspaces, w: String, session: NativeSession, online: B
             Text(listOfNotNull(current?.title, current?.let { "Escritorio ${it.ws}" }).joinToString(" · ").ifEmpty { "sesión cerrada" }, style = Type.cota)
         }
         PendingButton("qwen4-35b-a3b en la GPU", Glyph.GPU)
-        Terminal(model.term?.takeIf { it.w == w }?.lines, Modifier.weight(1f)) {}
+        Terminal(model.term?.takeIf { it.w == w }?.lines, Modifier.weight(1f), {}, onCopy)
         PendingButton("Mejor otra cosa", Glyph.MORE)
         PendingButton("Pasar a Claude", Glyph.CLAUDE)
         Composer(online && model.caps?.send == true && current != null, w, session, voice, modifier = Modifier.leavingRoomForTerminal(12.dp), draft = draft)

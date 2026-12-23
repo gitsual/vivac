@@ -73,6 +73,8 @@ fun LauncherApp(
     native: (@Composable (Modifier) -> Unit)? = null,
     /** The composers' unsent text by window; the activity's outlives its recreation. */
     drafts: dev.vivac.launcher.pc.Drafts = remember { dev.vivac.launcher.pc.Drafts() },
+    /** Android's choosers for media to attach; by default the real ones. */
+    picker: dev.vivac.launcher.pc.MediaPicker? = null,
 ) {
     val micPort = mic ?: dev.vivac.launcher.pc.rememberMicPermission()
     val voicePort = voice?.let { remember(it, micPort) { dev.vivac.launcher.pc.VoicePort(it, micPort, actions::say) } }
@@ -98,6 +100,15 @@ fun LauncherApp(
     val started = androidx.lifecycle.compose.LocalLifecycleOwner.current.lifecycle.currentStateFlow.collectAsState().value
         .isAtLeast(androidx.lifecycle.Lifecycle.State.STARTED)
     val appContext = androidx.compose.ui.platform.LocalContext.current
+    // Media for an agent: picked with Android's choosers, copied to the cache, uploaded on a line of its own.
+    val media = remember(appContext) { dev.vivac.launcher.pc.AndroidMedia(appContext.applicationContext).also { it.clear() } }
+    val mediaPicker = picker ?: dev.vivac.launcher.pc.rememberMediaPicker(media::newShot, actions::say)
+    val attachScope = androidx.compose.runtime.rememberCoroutineScope()
+    val attachPort = pc?.let { link ->
+        remember(link, mediaPicker, media) {
+            dev.vivac.launcher.pc.AttachPort(mediaPicker, media::prepare, { file, pct -> link.upload(file.ext, file.file.length(), { file.file.inputStream() }, pct) }, attachScope)
+        }
+    }
     val lastSeenStore = remember(appContext) { dev.vivac.launcher.pc.LastSeenStore(appContext.getSharedPreferences("vivac.pc", android.content.Context.MODE_PRIVATE)) }
     var lastSeen by remember(lastSeenStore) { androidx.compose.runtime.mutableStateOf(lastSeenStore.read()) }
     val nativeSession = remember(pc) { pc?.let { link -> dev.vivac.launcher.pc.NativeSession(sendVoice = link::voiceTo, sure = { line, lost -> link.send(line, lost) }, send = { link.send(it) }) } }
@@ -334,6 +345,8 @@ fun LauncherApp(
                                 onBack = { ordenador = ordenador.back() },
                                 voice = voicePort,
                                 draft = drafts.of(screen.w),
+                                attach = attachPort,
+                                onCopy = actions::copy,
                                 top = { dev.vivac.launcher.campamento.StatusLine(stamp.substringAfter(" · ", stamp), noticeApps, launcher::openAvisos, status, facts.batteryPercent, facts.charging) },
                             )
                             is dev.vivac.launcher.pc.OrdenadorScreen.Others -> dev.vivac.launcher.pc.OtherWindowsScreen(
@@ -347,7 +360,7 @@ fun LauncherApp(
                             is dev.vivac.launcher.pc.OrdenadorScreen.Touchpad -> pcOnline?.let { online ->
                                 dev.vivac.launcher.pc.PadScreen(online, { line -> pc?.send(line) }, { ordenador = ordenador.back() }, Modifier, voicePort, screenAsked, setScreen, launcher::setPcLinkEnabled, leave = "Volver")
                             } ?: androidx.compose.runtime.LaunchedEffect(Unit) { ordenador = ordenador.back() }
-                            is dev.vivac.launcher.pc.OrdenadorScreen.Hermes -> dev.vivac.launcher.pc.HermesScreen(model, screen.w, nativeSession, pcOnline != null, voicePort, draft = drafts.of(screen.w)) { ordenador = ordenador.back() }
+                            is dev.vivac.launcher.pc.OrdenadorScreen.Hermes -> dev.vivac.launcher.pc.HermesScreen(model, screen.w, nativeSession, pcOnline != null, voicePort, draft = drafts.of(screen.w), onCopy = actions::copy) { ordenador = ordenador.back() }
                             else -> dev.vivac.launcher.pc.NewSessionScreen(model, nativeSession, pcOnline != null) { ordenador = ordenador.back() }
                         }
                     }
