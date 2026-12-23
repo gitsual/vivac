@@ -32,15 +32,20 @@ The phone sends:
   {"t":"key","k"}                     one of KEYS
   {"t":"go","url"}                    http(s) as written; a bare host gets https://; anything else is searched
   {"t":"back"} {"t":"fwd"} {"t":"reload"}
-  {"t":"mode","m":"mob","w","h","dpr"}  the page takes the phone's size and says it is a phone (device metrics,
+  {"t":"mode","m":"mob","w","h","dpr"}  the page takes the phone's size and says it is a phone (device metrics at
+                                      the computer's own density, the picture enlarged by dpr when it is taken,
                                       user agent, touch); {"t":"mode","m":"desk"} undoes it. Neither reloads the
-                                      page, so what plays keeps playing. Chromium drops the overrides by itself
-                                      when the viewer goes.
+                                      page, so what plays keeps playing. A viewer that goes, or this process
+                                      ending, undoes it too and gives the page its true size back.
   {"t":"tab","id"}                    another of the listed tabs: it comes to the front on the computer too
+  {"t":"new"}                         a new, empty tab, which becomes the one in hand
+  {"t":"close","id"}                  closes a listed tab; the one in hand gives way to its neighbour. The last
+                                      tab stays: closing it would close the browser
   {"t":"tabs"}                        asks for the list again
   {"t":"pause","on"}                  no pictures while the phone is not looking
 Anything else is ignored and never closes the socket.
 """
+import atexit
 import base64
 import hashlib
 import hmac
@@ -288,10 +293,10 @@ def sessions(clients, tabs):
 
 # ------------------------------------------------------------------ Chromium
 
-def cdp_get(path, timeout=1.5):
-    """Chromium's /json/PATH, or None when it does not answer."""
+def cdp_get(path, timeout=1.5, method="GET"):
+    """Chromium's /json/PATH, or None when it does not answer (or answers in plain words)."""
     try:
-        with urllib.request.urlopen("http://%s/json/%s" % (CDP, path), timeout=timeout) as r:
+        with urllib.request.urlopen(urllib.request.Request("http://%s/json/%s" % (CDP, path), method=method), timeout=timeout) as r:
             return json.loads(r.read().decode("utf-8", "replace"))
     except (OSError, ValueError, urllib.error.URLError):
         return None
@@ -349,6 +354,8 @@ class Tab:
         return me
 
     def call(self, method, **params):
+        if self.dead:
+            return None
         slot = [threading.Event(), None]
         me = self.send(method, slot, **params)
         if not slot[0].wait(CALL_WAIT):
@@ -363,13 +370,32 @@ class Tab:
 
 # ------------------------------------------------------------------ one phone
 
+LIVE = set()  # the viewers at work, so that each can leave its page as the computer had it when this process ends
+
+
+def leave_all():
+    for v in list(LIVE):
+        v.leave()
+
+
+atexit.register(leave_all)
+
+
 class Viewer:
+    """One phone looking at one tab. Chromium takes an enlarged picture by changing the page's metrics for a moment,
+    and a page whose metrics are changed, or whose socket closes, in that moment keeps the picture's size for good.
+    So `busy` is held around every picture and around everything that changes the metrics, and leaving the
+    phone's view always ends by giving the page its true size back (restore)."""
+
     def __init__(self, ws, hello, off):
         self.ws, self.off = ws, off
         self.phone = self.size(hello)
         self.tab = None
         self.mode = "desk"
         self.view = (0, 0)
+        self.at = (0, 0)  # where the page is scrolled to
+        self.home = None  # ((w, h) of the page, (w, h) of its window) before the phone's view
+        self.busy = threading.RLock()
         self.hot_until = 0.0
         self.kick = threading.Event()
         self.paused = False
@@ -397,12 +423,16 @@ class Viewer:
             fresh = Tab(tid)
         except OSError:
             return False
-        old, self.tab = self.tab, fresh
-        if old:
-            old.close()
-        if self.mode == "mob":
-            self.emulate()
-        self.measure()
+        with self.busy:
+            old, self.tab = self.tab, fresh
+            if old:
+                if self.mode == "mob" and old.id in ids:
+                    self.restore(old)
+                old.close()
+            self.home = None
+            if self.mode == "mob":
+                self.emulate()
+            self.measure()
         self.say(t="tabs", tabs=listing, cur=tid)
         self.wake()
         return True
@@ -411,18 +441,66 @@ class Viewer:
         self.hot_until = time.monotonic() + HOT_FOR
         self.kick.set()
 
+    def window(self, tab):
+        b = (tab.call("Browser.getWindowForTarget") or {}).get("bounds") or {}
+        return (int(b.get("width") or 0), int(b.get("height") or 0))
+
     def emulate(self):
-        w, h, dpr = self.phone
-        dpr = int(dpr) if dpr == int(dpr) else dpr
-        self.tab.send("Emulation.setDeviceMetricsOverride", width=w, height=h, deviceScaleFactor=dpr, mobile=True)
+        """The phone's view. Called with busy held."""
+        if self.home is None:
+            v = (self.tab.call("Page.getLayoutMetrics") or {}).get("cssVisualViewport") or {}
+            size, win = (int(v.get("clientWidth") or 0), int(v.get("clientHeight") or 0)), self.window(self.tab)
+            # a page larger than its window was left wrong by someone else: not a size to give back
+            if 0 < size[0] <= win[0] and 0 < size[1] <= win[1]:
+                self.home = (size, win)
+        w, h = self.phone[:2]
+        # The density stays the computer's own (0). Frames embedded from other sites ignore an emulated one and
+        # are painted a fraction of their size; shot() enlarges the picture instead.
+        self.tab.send("Emulation.setDeviceMetricsOverride", width=w, height=h, deviceScaleFactor=0, mobile=True)
         self.tab.send("Emulation.setUserAgentOverride", userAgent=phone_ua(self.ua))
         self.tab.send("Emulation.setTouchEmulationEnabled", enabled=True)
+
+    def restore(self, tab):
+        """The computer's view again, and the page at its true size. Called with busy held."""
+        tab.send("Emulation.setUserAgentOverride", userAgent="")
+        tab.send("Emulation.setTouchEmulationEnabled", enabled=False)
+        tab.call("Emulation.clearDeviceMetricsOverride")
+        # unless the window changed meanwhile, which sets the size right by itself
+        if self.home and self.window(tab) == self.home[1]:
+            tab.call("Emulation.setVisibleSize", width=self.home[0][0], height=self.home[0][1])
+        self.home = None
+
+    def leave(self):
+        """The phone is gone, or this process is ending: nothing of the phone's view stays on the page."""
+        self.done = True
+        self.kick.set()
+        LIVE.discard(self)
+        if self.busy.acquire(timeout=CALL_WAIT + 1):
+            try:
+                tab = self.tab
+                if tab and not tab.dead:
+                    if self.mode == "mob":
+                        self.mode = "desk"
+                        self.restore(tab)
+                    tab.close()
+            finally:
+                self.busy.release()
+
+    def shot(self):
+        """What to ask of Page.captureScreenshot. In the phone's view, what the page shows (Chromium counts the cut
+        from the top of the document) enlarged until it is as wide as the phone's screen, in the phone's pixels."""
+        ask = {"format": "jpeg", "quality": QUALITY, "optimizeForSpeed": True}
+        if self.mode == "mob" and self.view[0]:
+            ask["clip"] = {"x": self.at[0], "y": self.at[1], "width": self.view[0], "height": self.view[1],
+                           "scale": round(self.phone[2] * self.phone[0] / self.view[0], 4)}
+        return ask
 
     def measure(self):
         """Ask the page its size and tell the phone when it changed."""
         r = self.tab.call("Page.getLayoutMetrics") or {}
         v = r.get("cssVisualViewport") or {}
         size = (int(v.get("clientWidth") or 0), int(v.get("clientHeight") or 0))
+        self.at = (int(v.get("pageX") or 0), int(v.get("pageY") or 0))
         if size[0] > 0 and size[1] > 0 and (size, self.mode) != getattr(self, "_told", None):
             self.view, self._told = size, (size, self.mode)
             self.say(t="view", m=self.mode, w=size[0], h=size[1])
@@ -476,22 +554,41 @@ class Viewer:
         elif t == "reload":
             tab.send("Page.reload")
         elif t == "mode":
-            if m.get("m") == "mob":
-                self.mode, self.phone = "mob", self.size(m)
-                self.emulate()
-            elif m.get("m") == "desk":
-                self.mode = "desk"
-                tab.send("Emulation.clearDeviceMetricsOverride")
-                tab.send("Emulation.setUserAgentOverride", userAgent="")
-                tab.send("Emulation.setTouchEmulationEnabled", enabled=False)
-            else:
-                return
-            self.measure()
+            with self.busy:
+                if m.get("m") == "mob":
+                    self.mode, self.phone = "mob", self.size(m)
+                    self.emulate()
+                elif m.get("m") == "desk":
+                    if self.mode == "mob":
+                        self.mode = "desk"
+                        self.restore(tab)
+                else:
+                    return
+                self.measure()
         elif t == "tab":
             listing = tabs()
             if listing and m.get("id") in [x["id"] for x in listing]:
                 cdp_get("activate/" + m["id"])
                 self.attach(m["id"], listing)
+        elif t == "new":
+            made = cdp_get("new?about:blank", method="PUT")
+            listing = tabs()
+            if isinstance(made, dict) and listing and made.get("id") in [x["id"] for x in listing]:
+                self.attach(made["id"], listing)
+        elif t == "close":
+            listing = tabs() or []
+            ids = [x["id"] for x in listing]
+            gone = m.get("id")
+            if gone not in ids or len(ids) < 2:
+                return
+            cdp_get("close/" + gone)
+            left = [x for x in listing if x["id"] != gone]
+            if gone == tab.id:
+                near = left[max(0, ids.index(gone) - 1)]["id"]
+                cdp_get("activate/" + near)
+                self.attach(near, left)
+            else:
+                self.say(t="tabs", tabs=left, cur=tab.id)
         elif t == "tabs":
             listing = tabs()
             if listing is not None:
@@ -522,9 +619,12 @@ class Viewer:
                 continue
             if tab is not tab_seen:
                 last, nav, tab_seen = None, None, tab
-            r = tab.call("Page.captureScreenshot", format="jpeg", quality=QUALITY, optimizeForSpeed=True)
-            if tab is not self.tab:
-                continue
+            with self.busy:
+                if tab is not self.tab or self.done:
+                    continue
+                if self.mode == "mob":
+                    self.measure()  # the cut follows the scroll, so it is read right before the picture
+                r = tab.call("Page.captureScreenshot", **self.shot())
             if r and r.get("data"):
                 try:
                     data = base64.b64decode(r["data"])
@@ -558,6 +658,7 @@ class Viewer:
         if not self.attach(want, tabs()):
             self.say(t="err", why="nobrowser")
             return
+        LIVE.add(self)
         threading.Thread(target=self.pictures, daemon=True).start()
         try:
             while not self.done:
@@ -575,10 +676,7 @@ class Viewer:
         except (OSError, EOFError):
             pass
         finally:
-            self.done = True
-            self.kick.set()
-            if self.tab:
-                self.tab.close()
+            self.leave()
 
 
 # ------------------------------------------------------------------ the server
@@ -704,10 +802,13 @@ canvas { position: absolute; left: 0; top: 0; transform-origin: 0 0; display: bl
 #note[hidden], #sheet[hidden] { display: none; }
 #note button { background: var(--frontal400); color: var(--noche950); font-weight: 700; padding: 0 24px; }
 #sheet { position: absolute; inset: 0; background: var(--noche950); overflow-y: auto; padding: 8px; display: flex; flex-direction: column; gap: 8px; }
-#sheet button { width: 100%; height: 56px; flex-direction: column; align-items: flex-start; gap: 0; padding: 0 16px; line-height: 20px; }
-#sheet button span { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-#sheet button span + span { color: var(--papel300); font-size: 14px; }
-#sheet button[aria-current="true"] { box-shadow: inset 0 0 0 2px var(--frontal400); }
+#sheet > button { width: 100%; justify-content: flex-start; padding: 0 16px; }
+#sheet .row { display: flex; gap: 8px; flex: none; }
+#sheet .row button { height: 56px; }
+#sheet .tab { flex: 1; min-width: 0; flex-direction: column; align-items: flex-start; gap: 0; padding: 0 16px; line-height: 20px; }
+#sheet .tab span { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#sheet .tab span + span { color: var(--papel300); font-size: 14px; }
+#sheet .tab[aria-current="true"] { box-shadow: inset 0 0 0 2px var(--frontal400); }
 </style>
 </head>
 <body>
@@ -866,14 +967,27 @@ $("typeform").onsubmit = e => { e.preventDefault(); const v = $("type").value; i
 $("bksp").onclick = () => { if ($("type").value) $("type").value = $("type").value.slice(0, -1); else say({ t: "key", k: "Backspace" }); };
 $("enter").onclick = () => { const v = $("type").value; if (v) { say({ t: "text", s: v }); $("type").value = ""; } else say({ t: "key", k: "Enter" }); };
 
+const PLUS = '<svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg>', CROSS = '<svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg>';
 function sheet() {
   const box = $("sheet"); box.textContent = "";
+  const add = document.createElement("button");
+  add.innerHTML = PLUS; add.append("Nueva pestaña");
+  add.onclick = () => { say({ t: "new" }); box.hidden = true; $("url").value = ""; $("url").focus(); };
+  box.append(add);
   for (const t of tabs) {
-    const b = document.createElement("button"), a = document.createElement("span"), h = document.createElement("span");
-    a.textContent = t.title || t.host; h.textContent = t.host;
-    b.append(a, h); b.setAttribute("aria-current", t.id === cur);
+    const row = document.createElement("div"), b = document.createElement("button"), a = document.createElement("span"), h = document.createElement("span");
+    const blank = t.host === "about:blank";
+    a.textContent = blank ? "Pestaña nueva" : t.title || t.host; h.textContent = blank ? "Vacía" : t.host;
+    b.className = "tab"; b.append(a, h); b.setAttribute("aria-current", t.id === cur);
     b.onclick = () => { say({ t: "tab", id: t.id }); box.hidden = true; };
-    box.append(b);
+    row.className = "row"; row.append(b);
+    if (tabs.length > 1) {
+      const x = document.createElement("button");
+      x.className = "icon"; x.innerHTML = CROSS; x.setAttribute("aria-label", "Cerrar pestaña");
+      x.onclick = () => say({ t: "close", id: t.id });
+      row.append(x);
+    }
+    box.append(row);
   }
 }
 $("tabsbtn").onclick = () => { const box = $("sheet"); if (box.hidden) { say({ t: "tabs" }); sheet(); box.hidden = false; } else box.hidden = true; };

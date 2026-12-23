@@ -25,7 +25,9 @@ dead_web="$(free_port)"
 printf 'sekret-token\n' >"$sandbox/token"
 
 cat >"$sandbox/fake_chromium.py" <<'FAKE'
-"""A Chromium that only answers /json/* and a page socket: every call is logged as "TAB METHOD {params}"."""
+"""A Chromium that only answers /json/* and a page socket: every call is logged as "TAB METHOD {params}".
+It has the real one's defect: once a picture was enlarged, dropping the phone's metrics leaves the page at the
+enlarged size, until it is told its visible size."""
 import base64, importlib.machinery, importlib.util, json, socket, sys, threading
 
 tool, port, calls = sys.argv[1], int(sys.argv[2]), sys.argv[3]
@@ -49,7 +51,7 @@ def log(line):
 
 
 def page(ws, tab):
-    state = {"n": 0, "size": (1000, 500)}
+    state = {"n": 0, "size": (1000, 500), "stuck": None}
     while True:
         op, data = ws.recv()
         if op is None:
@@ -60,14 +62,20 @@ def page(ws, tab):
         r = {}
         if method.startswith("Input.") or method.startswith("Page.navigate") or method == "Page.reload":
             state["n"] += 1
+        if method == "Page.captureScreenshot" and "clip" in p:
+            state["stuck"] = (round(p["clip"]["width"] * p["clip"]["scale"]), round(p["clip"]["height"] * p["clip"]["scale"]))
         if method == "Page.captureScreenshot":
             r = {"data": base64.b64encode(b"\xff\xd8 %s frame %d" % (tab.encode(), state["n"])).decode()}
         elif method == "Page.getLayoutMetrics":
-            r = {"cssVisualViewport": {"clientWidth": state["size"][0], "clientHeight": state["size"][1]}}
+            r = {"cssVisualViewport": {"clientWidth": state["size"][0], "clientHeight": state["size"][1], "pageX": 0, "pageY": 120}}
         elif method == "Emulation.setDeviceMetricsOverride":
             state["size"] = (p["width"], p["height"])
         elif method == "Emulation.clearDeviceMetricsOverride":
-            state["size"] = (1000, 500)
+            state["size"] = state["stuck"] or (1000, 500)
+        elif method == "Emulation.setVisibleSize":
+            state["size"], state["stuck"] = (p["width"], p["height"]), None
+        elif method == "Browser.getWindowForTarget":
+            r = {"windowId": 1, "bounds": {"width": 1000, "height": 600}}
         elif method == "Page.getNavigationHistory":
             r = {"currentIndex": 1, "entries": [{"id": 7, "url": "https://a.example/", "title": "A"},
                                                 {"id": 8, "url": "https://www.youtube.com/watch?v=1", "title": "Celebration - YouTube"}]}
@@ -91,6 +99,16 @@ def one(conn):
             body = {"User-Agent": UA}
         elif path.startswith("/json/activate/"):
             log("activate " + path.rsplit("/", 1)[1])
+            body = "ok"
+        elif path.startswith("/json/new?"):
+            log("new %s %s" % (method, path.split("?", 1)[1]))
+            if method == "PUT":
+                body = {"id": "N%d" % (1 + sum(t["id"].startswith("N") for t in TABS)), "type": "page", "title": "", "url": path.split("?", 1)[1]}
+                TABS.append(body)
+        elif path.startswith("/json/close/"):
+            tid = path.rsplit("/", 1)[1]
+            log("close " + tid)
+            TABS[:] = [t for t in TABS if t["id"] != tid]
             body = "ok"
         data = json.dumps(body).encode()
         conn.sendall(b"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: %d\r\nConnection: close\r\n\r\n" % len(data) + data)
@@ -229,6 +247,8 @@ r = urllib.request.urlopen("http://127.0.0.1:%d/" % web)
 html = r.read().decode()
 if r.status != 200 or "text/html" not in r.headers["Content-Type"] or "<canvas" not in html:
     fail("the viewer page is not served")
+if "Nueva pestaña" not in html or "Cerrar pestaña" not in html:
+    fail("the page cannot open or close tabs")
 if "sekret-token" in html:
     fail("the page carries the token")
 if "no-store" not in r.headers.get("Cache-Control", ""):
@@ -342,8 +362,12 @@ if any("navigateToHistoryEntry" in x for x in log()[n:]):
 # the phone's view: the page takes the phone's size, says so, and says it is a phone; and back
 p.say(t="mode", m="mob", w=412, h=800, dpr=2.625)
 m = until("metrics", lambda: logged("T1 Emulation.setDeviceMetricsOverride"))
-if (m["width"], m["height"], m["deviceScaleFactor"], m["mobile"]) != (412, 800, 2.625, True):
+# the density stays the computer's own (0): frames embedded from other sites ignore an emulated one and come out
+# a fraction of their size; the picture is enlarged to the phone's density when it is taken, and cut where the page
+# is scrolled to (Chromium counts that cut from the top of the document, not of the window)
+if (m["width"], m["height"], m["deviceScaleFactor"], m["mobile"]) != (412, 800, 0, True):
     fail("phone metrics: %s" % m)
+until("phone picture", lambda: logged("T1 Page.captureScreenshot", clip={"x": 0, "y": 120, "width": 412, "height": 800, "scale": 2.625}))
 ua = until("ua", lambda: logged("T1 Emulation.setUserAgentOverride"))["userAgent"]
 if "Mobile Safari" not in ua or "Android" not in ua or "X11" in ua or "Chrome/159" not in ua:
     fail("phone user agent: %s" % ua)
@@ -353,13 +377,17 @@ p.say(t="tap", x=0.5, y=0.5)
 until("phone tap", lambda: logged("T1 Input.dispatchMouseEvent", type="mousePressed", x=206, y=400))
 p.say(t="mode", m="mob", w=5, h=99999, dpr=40)
 held = until("held metrics", lambda: logged("T1 Emulation.setDeviceMetricsOverride", width=240))
-if (held["height"], held["deviceScaleFactor"]) != (4000, 4):
+if (held["height"], held["deviceScaleFactor"]) != (4000, 0):
     fail("held metrics: %s" % held)
+until("held picture", lambda: logged("T1 Page.captureScreenshot", clip={"x": 0, "y": 120, "width": 240, "height": 4000, "scale": 4}))
 p.say(t="mode", m="desk")
 until("clear", lambda: logged("T1 Emulation.clearDeviceMetricsOverride") is not None)
 until("ua back", lambda: logged("T1 Emulation.setUserAgentOverride", userAgent=""))
 until("touch off", lambda: logged("T1 Emulation.setTouchEmulationEnabled", enabled=False))
-p.got("view", m="desk", w=1000, h=500)
+# ...and the page is given back the size it had: Chromium may leave it at the enlarged picture's
+until("true size back", lambda: logged("T1 Emulation.setVisibleSize", width=1000, height=500))
+until("computer picture", lambda: "clip" not in logged("T1 Page.captureScreenshot"))
+until("computer view told", lambda: [m for m in p.msgs if m.get("t") == "view"][-1] == {"t": "view", "m": "desk", "w": 1000, "h": 500} or p.pump() and None)
 
 # another tab: shown on the computer too, and the picture is now its own; an unknown one changes nothing
 p.say(t="tab", id="ZZ")
@@ -371,6 +399,33 @@ if "activate ZZ" in log():
     fail("an unknown tab was activated")
 p.say(t="tap", x=0.1, y=0.1)
 until("tap on T2", lambda: logged("T2 Input.dispatchMouseEvent", type="mousePressed", x=100, y=50))
+
+# a new tab: opened the way Chromium asks (PUT), shown, and now the one in hand
+p.say(t="new")
+until("new tab", lambda: "new PUT about:blank" in log())
+got = p.got("tabs", cur="N1")
+if [t["id"] for t in got["tabs"]] != ["T1", "T2", "N1"]:
+    fail("tabs after a new one: %s" % got)
+p.frame(b"N1 frame")
+# closing another tab keeps the one in hand; an unknown one closes nothing
+p.say(t="close", id="ZZ")
+p.say(t="close", id="T1")
+until("close", lambda: "close T1" in log())
+until("tabs without T1", lambda: [t["id"] for t in p.got("tabs", cur="N1")["tabs"]] == ["T2", "N1"] or p.pump() and None)
+if "close ZZ" in log():
+    fail("an unknown tab was closed")
+# closing the one in hand moves to its neighbour, shown on the computer too
+shown = log().count("activate T2")
+p.say(t="close", id="N1")
+until("close the one in hand", lambda: "close N1" in log())
+until("neighbour shown", lambda: log().count("activate T2") > shown)
+until("tabs without N1", lambda: [t["id"] for t in p.got("tabs", cur="T2")["tabs"]] == ["T2"] or p.pump() and None)
+# the last tab stays: closing it would close the browser
+p.say(t="close", id="T2")
+p.say(t="tabs")
+time.sleep(0.3)
+if "close T2" in log():
+    fail("the last tab was closed")
 
 # paused: no more pictures are asked for until it resumes
 p.say(t="pause", on=True)
@@ -387,6 +442,14 @@ q = Phone(web, tab="T2")
 q.got("tabs", cur="T2")
 q.frame(b"T2 frame")
 
+# a phone that leaves in its own view leaves the page as the computer had it
+q.say(t="mode", m="mob", w=412, h=800, dpr=2)
+until("T2 phone picture", lambda: logged("T2 Page.captureScreenshot", clip={"x": 0, "y": 120, "width": 412, "height": 800, "scale": 2}))
+n = len(log())
+q.ws.close()
+until("metrics dropped on leaving", lambda: any(x.startswith("T2 Emulation.clearDeviceMetricsOverride") for x in log()[n:]))
+until("true size back on leaving", lambda: any(x.startswith("T2 Emulation.setVisibleSize") and json.loads(x.split(" ", 2)[2]) == {"width": 1000, "height": 500} for x in log()[n:]))
+
 # the link switch: off refuses new viewers and drops the open ones
 open(off, "w").close()
 if not p.closed():
@@ -399,6 +462,15 @@ os.remove(off)
 gone = Phone(dead_web)
 if gone.got("err")["why"] != "nobrowser":
     fail("no Chromium, no word")
+
+# a page laid out wider than the phone (no viewport of its own) still fills the phone's width, no more
+v = B.Viewer(None, {"w": 412, "h": 800, "dpr": 2.625}, lambda: False)
+v.mode, v.view, v.at = "mob", (980, 1550), (0, 40)
+if v.shot().get("clip") != {"x": 0, "y": 40, "width": 980, "height": 1550, "scale": 1.1036}:
+    fail("a wide page's picture: %s" % v.shot())
+v.mode = "desk"
+if "clip" in v.shot():
+    fail("the computer's view is cut")
 
 # which windows are browsers the phone may open, and which tab each shows
 clients = [
