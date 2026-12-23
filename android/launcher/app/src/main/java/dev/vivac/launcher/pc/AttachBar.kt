@@ -51,6 +51,7 @@ internal fun mediaGlyph(kind: MediaKind): String = when (kind) {
     MediaKind.PHOTO -> Glyph.IMAGE
     MediaKind.VIDEO -> Glyph.VIDEO
     MediaKind.AUDIO -> Glyph.NOTE
+    MediaKind.FILE -> Glyph.FOLDER
 }
 
 internal fun pickGlyph(what: MediaPick): String = if (what == MediaPick.CAMERA) Glyph.CAMERA else mediaGlyph(what.kind)
@@ -76,15 +77,15 @@ internal fun Modifier.copyOnLongPress(text: String, copy: ((String) -> Unit)?): 
 
 /**
  * The composer's left button: it opens the kinds of media the phone can attach, and a kind opens Android's chooser
- * for it. What is chosen is attached to [box] and starts uploading at once.
+ * for it; any file at all only with [files] (a computer that stores them). What is chosen is attached to [box] and starts uploading at once.
  */
 @Composable
-internal fun AttachButton(port: AttachPort, box: Attachments, enabled: Boolean) {
+internal fun AttachButton(port: AttachPort, box: Attachments, enabled: Boolean, files: Boolean = false) {
     var open by remember { mutableStateOf(false) }
     Box {
         IconButton(Glyph.CLIP, "Adjuntar", enabled) { open = true }
         DropdownMenu(open, { open = false }, Modifier.background(Ink.surface)) {
-            MediaPick.entries.forEach { what ->
+            MediaPick.entries.filter { files || it != MediaPick.FILES }.forEach { what ->
                 DropdownMenuItem(
                     text = { Text(what.label, style = Type.body.copy(color = Ink.text)) },
                     leadingIcon = { LineIcon(pickGlyph(what), Ink.textMuted, 20.dp) },

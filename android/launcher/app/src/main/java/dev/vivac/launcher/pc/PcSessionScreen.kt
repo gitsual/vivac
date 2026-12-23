@@ -161,7 +161,7 @@ fun PcSessionScreen(
         Composer(canSend && current != null, w, session, voice, mirror = model.caps?.edit == true, remote = term?.input, stoppable = current?.state == "working" || current?.state == "needs",
             modifier = Modifier.leavingRoomForTerminal(8.dp), onLines = { lines = it }, asking = current?.ask != null, draft = draft, awake = current?.state == "turn",
             // Only where it can arrive: a computer that stores media, and an agent whose prompt takes a pasted file.
-            attach = attach?.takeIf { model.caps?.media == true && current?.agent in MEDIA_AGENTS }, att = model.att?.takeIf { it.w == w })
+            attach = attach?.takeIf { model.caps?.media == true && current?.agent in MEDIA_AGENTS }, att = model.att?.takeIf { it.w == w }, files = model.caps?.files == true)
     }
 }
 
@@ -570,6 +570,8 @@ internal fun Composer(
     attach: AttachPort? = null,
     /** The computer's word on the attachments last sent to this window. */
     att: Att? = null,
+    /** The computer stores any file, not only media: the attach button offers «Archivos» too. */
+    files: Boolean = false,
 ) {
     val sync = draft.sync
     val box = draft.attachments
@@ -664,7 +666,7 @@ internal fun Composer(
         text,
         Type.body,
         Modifier.testTag("composer-card"),
-        attach = attach?.let { port -> { AttachButton(port, box, enabled && !held) } },
+        attach = attach?.let { port -> { AttachButton(port, box, enabled && !held, files) } },
         field = if (held) null else { place ->
             BasicTextField(
                 field,

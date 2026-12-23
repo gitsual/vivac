@@ -83,6 +83,16 @@ class PcSessionAttachTest {
     }
 
     @Test
+    fun `a computer that stores any file offers Archivos too`() {
+        show(caps = """{"v":1,"sess":1,"send":1,"media":1,"files":1}""")
+        compose.onNodeWithContentDescription("Adjuntar").performClick()
+        listOf("Fotos", "Vídeos", "Audio", "Archivos", "Cámara").forEach { compose.onNodeWithText(it).assertExists() }
+        compose.onNodeWithText("Archivos").performClick()
+        compose.waitForIdle()
+        assertEquals(listOf(MediaPick.FILES), asked)
+    }
+
+    @Test
     fun `no attach button on an older computer`() {
         show(caps = """{"v":1,"sess":1,"send":1}""")
         compose.onNodeWithContentDescription("Adjuntar").assertDoesNotExist()
@@ -105,6 +115,7 @@ class PcSessionAttachTest {
         show()
         compose.onNodeWithContentDescription("Adjuntar").performClick()
         listOf("Fotos", "Vídeos", "Audio", "Cámara").forEach { compose.onNodeWithText(it).assertExists() }
+        compose.onNodeWithText("Archivos").assertDoesNotExist()
         compose.onNodeWithText("Vídeos").performClick()
         compose.waitForIdle()
         assertEquals(listOf(MediaPick.VIDEOS), asked)
@@ -190,8 +201,8 @@ class PcSessionAttachTest {
         assertEquals("Listo", attachLabel(Attachment(1, MediaKind.PHOTO, "Foto", AttachState.Ready(a))))
         assertEquals("Formato no admitido", attachLabel(Attachment(1, MediaKind.PHOTO, "Foto", AttachState.Failed("Formato no admitido"))))
         assertEquals("Sin red · toca para reintentar", attachLabel(Attachment(1, MediaKind.PHOTO, "Foto", AttachState.Failed("Sin red"), f)))
-        assertEquals(listOf(Glyph.IMAGE, Glyph.VIDEO, Glyph.NOTE), MediaKind.entries.map(::mediaGlyph))
-        assertEquals(listOf(Glyph.IMAGE, Glyph.VIDEO, Glyph.NOTE, Glyph.CAMERA), MediaPick.entries.map(::pickGlyph))
+        assertEquals(listOf(Glyph.IMAGE, Glyph.VIDEO, Glyph.NOTE, Glyph.FOLDER), MediaKind.entries.map(::mediaGlyph))
+        assertEquals(listOf(Glyph.IMAGE, Glyph.VIDEO, Glyph.NOTE, Glyph.FOLDER, Glyph.CAMERA), MediaPick.entries.map(::pickGlyph))
         for (d in listOf(Glyph.CLIP, Glyph.IMAGE, Glyph.VIDEO, Glyph.NOTE, Glyph.CAMERA)) {
             val box = RectF()
             PathParser().parsePathString(d).toPath().asAndroidPath().computeBounds(box, true)

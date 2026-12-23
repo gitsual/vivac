@@ -71,7 +71,7 @@ class PcLinkUploadTest {
     @Test
     fun `a kind or a size the computer would refuse is never dialled`() {
         val l = link { error("no dial") }
-        assertEquals(Upload.No("type"), runBlocking { l.upload("exe", 10, { error("not opened") }) })
+        assertEquals(Upload.No("type"), runBlocking { l.upload("tar.gz", 10, { error("not opened") }) })
         assertEquals(Upload.No("size"), runBlocking { l.upload("mp4", Pad.MEDIA_CAP + 1L, { error("not opened") }) })
         assertEquals(Upload.No("size"), runBlocking { l.upload("mp4", 0, { error("not opened") }) })
         assertTrue(dials.isEmpty())

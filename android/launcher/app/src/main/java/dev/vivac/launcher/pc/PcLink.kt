@@ -230,7 +230,7 @@ class PcLink(
      * file breaks, or no answer comes within [updateMs]; a kind or size the computer would refuse is not sent at all.
      */
     suspend fun upload(ext: String, size: Long, open: () -> java.io.InputStream, progress: (Int) -> Unit = {}): Upload {
-        if (ext !in Pad.MEDIA_EXT) return Upload.No("type")
+        if (!Pad.plainExt(ext)) return Upload.No("type")
         val header = Pad.upload(ext, size) ?: return Upload.No("size")
         val pairing = store.load() ?: return Upload.Failed
         return withContext(io) {

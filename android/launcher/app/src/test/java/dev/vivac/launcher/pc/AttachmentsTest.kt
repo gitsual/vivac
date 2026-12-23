@@ -189,8 +189,8 @@ class AttachmentsTest {
 
     @Test
     fun `each kind of media has its name, its noun and what Android calls it`() {
-        assertEquals(listOf("Fotos", "Vídeos", "Audio", "Cámara"), MediaPick.entries.map { it.label })
-        assertEquals(listOf(MediaKind.PHOTO, MediaKind.VIDEO, MediaKind.AUDIO, MediaKind.PHOTO), MediaPick.entries.map { it.kind })
-        assertEquals(listOf("Foto", "Vídeo", "Audio"), MediaKind.entries.map { it.noun })
+        assertEquals(listOf("Fotos", "Vídeos", "Audio", "Archivos", "Cámara"), MediaPick.entries.map { it.label })
+        assertEquals(listOf(MediaKind.PHOTO, MediaKind.VIDEO, MediaKind.AUDIO, MediaKind.FILE, MediaKind.PHOTO), MediaPick.entries.map { it.kind })
+        assertEquals(listOf("Foto", "Vídeo", "Audio", "Archivo"), MediaKind.entries.map { it.noun })
     }
 }

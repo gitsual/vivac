@@ -126,6 +126,21 @@ class AndroidMediaTest {
     }
 
     @Test
+    fun `any other file leaves as it is, with the plain ending of its name, or bin when it has none`() {
+        val body = "<?xml version='1.0'?><a/>".toByteArray()
+        val xml = prepare(put("pom", body, "text/xml", shown = "Pom.XML"), MediaKind.FILE) as Prep.Ok
+        assertEquals("xml", xml.file.ext); assertEquals("Pom.XML", xml.file.name)
+        assertTrue(xml.file.file.readBytes().contentEquals(body))
+        // A picture or a video chosen as a file is not redrawn: it goes whole, by its name.
+        assertEquals("png", (prepare(put("a.png", picture(64, 64), "image/png"), MediaKind.FILE) as Prep.Ok).file.ext)
+        // No ending, one that is no plain extension, a hidden file: bin.
+        listOf("Makefile", "notas.d'été", ".bashrc", "x.part", "raro.abcdefghijk").forEach {
+            assertEquals(it, "bin", (prepare(put(it, body, "application/octet-stream"), MediaKind.FILE) as Prep.Ok).file.ext)
+        }
+        assertEquals("Archivo", (prepare(put("sin", body, null, shown = null), MediaKind.FILE) as Prep.Ok).file.name)
+    }
+
+    @Test
     fun `what can not be sent says why, and leaves no copy behind`() {
         assertEquals(Prep.No("Formato no admitido"), prepare(put("doc.pdf", ByteArray(10), "application/pdf"), MediaKind.VIDEO))
         assertEquals(Prep.No("Formato no admitido"), prepare(put("foto.jpg", ByteArray(10), null), MediaKind.AUDIO))
@@ -193,6 +208,10 @@ class AndroidMediaTest {
         assertEquals(ActivityResultContracts.PickVisualMedia.VideoOnly, (launched[1].second as PickVisualMediaRequest).mediaType)
         assertTrue(launched[2].first is ActivityResultContracts.GetMultipleContents)
         assertEquals("audio/*", launched[2].second)
+        // Any file at all: the file chooser with nothing greyed out.
+        assertEquals(listOf("content://m/1", "content://m/2"), pick(p, MediaPick.FILES))
+        assertTrue(launched[3].first is ActivityResultContracts.GetMultipleContents)
+        assertEquals("*/*", launched[3].second)
         // Backing out of the chooser gives nothing.
         results = { emptyList<Uri>() }
         assertEquals(emptyList<String>(), pick(p, MediaPick.PHOTOS))

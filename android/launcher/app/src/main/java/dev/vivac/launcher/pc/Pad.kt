@@ -139,7 +139,7 @@ object Pad {
     const val MEDIA_CAP = 256 * 1024 * 1024
     /** How many stored files one message may carry. */
     const val MEDIA_MAX = 8
-    /** The kinds of file the computer stores, by the extension they travel with. */
+    /** The photos, videos and audio the computer stores, by the extension they travel with. */
     val MEDIA_EXT = setOf("jpg", "png", "gif", "webp", "mp4", "mov", "3gp", "m4a", "webm", "mkv", "ogg", "opus", "mp3", "aac", "wav", "flac", "amr")
     /** What Android calls each kind of video and audio, to the extension the computer knows it by. */
     val MEDIA_TYPES = mapOf(
@@ -154,7 +154,12 @@ object Pad {
     fun mediaExt(mime: String?): String? = MEDIA_TYPES[mime?.substringBefore(';')?.trim()?.lowercase()]
 
     /** Announces a file for an agent: exactly [bytes] bytes follow the line. Only to a computer that sent `caps.media`. */
-    fun upload(ext: String, bytes: Long): String? = if (ext in MEDIA_EXT && bytes in 1..MEDIA_CAP) "s u $ext $bytes" else null
+    fun upload(ext: String, bytes: Long): String? = if (plainExt(ext) && bytes in 1..MEDIA_CAP) "s u $ext $bytes" else null
+
+    private val PLAIN_EXT = Regex("^[a-z0-9]{1,10}$")
+
+    /** Whether [ext] is an extension a file may travel with: any other file goes as it is, to a computer with `caps.files`. */
+    fun plainExt(ext: String): Boolean = PLAIN_EXT.matches(ext) && ext != "part"
 
     /** The computer's answer to [upload]: the id it stored the file under, or why it did not. Null for any other line. */
     fun uploaded(line: String?): Upload? {

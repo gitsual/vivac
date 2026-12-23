@@ -18,7 +18,9 @@ class MediaWireTest {
     fun `an upload announces its kind and its size, only for a kind on the list and a size that fits`() {
         assertEquals("s u jpg 1200", Pad.upload("jpg", 1200))
         assertEquals("s u mp4 ${Pad.MEDIA_CAP}", Pad.upload("mp4", Pad.MEDIA_CAP.toLong()))
-        assertNull(Pad.upload("exe", 10))
+        // Any other file goes by its plain extension; what is no plain extension does not go.
+        assertEquals("s u xml 10", Pad.upload("xml", 10))
+        listOf("XML", "tar.gz", "part", "abcdefghijk", "", "a_b").forEach { assertNull(it, Pad.upload(it, 10)) }
         assertNull(Pad.upload("jpg", 0))
         assertNull(Pad.upload("jpg", Pad.MEDIA_CAP + 1L))
     }

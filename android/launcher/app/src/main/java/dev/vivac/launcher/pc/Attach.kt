@@ -12,11 +12,12 @@ import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicInteger
 
 /** What a file attached to a message is. */
-enum class MediaKind(val noun: String) { PHOTO("Foto"), VIDEO("Vídeo"), AUDIO("Audio") }
+enum class MediaKind(val noun: String) { PHOTO("Foto"), VIDEO("Vídeo"), AUDIO("Audio"), FILE("Archivo") }
 
-/** What the attach button offers: each opens Android's own chooser for that kind. */
+/** What the attach button offers: each opens Android's own chooser for that kind. [FILES] is any file at all, as it is. */
 enum class MediaPick(val label: String, val kind: MediaKind) {
-    PHOTOS("Fotos", MediaKind.PHOTO), VIDEOS("Vídeos", MediaKind.VIDEO), AUDIO("Audio", MediaKind.AUDIO), CAMERA("Cámara", MediaKind.PHOTO),
+    PHOTOS("Fotos", MediaKind.PHOTO), VIDEOS("Vídeos", MediaKind.VIDEO), AUDIO("Audio", MediaKind.AUDIO), FILES("Archivos", MediaKind.FILE),
+    CAMERA("Cámara", MediaKind.PHOTO),
 }
 
 /** Opens Android's chooser for one kind of media; [got] hears what was chosen (nothing, when the person backed out). */

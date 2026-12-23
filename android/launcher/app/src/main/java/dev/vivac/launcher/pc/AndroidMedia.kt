@@ -31,8 +31,8 @@ import java.util.concurrent.atomic.AtomicInteger
 /**
  * Android's side of attaching media: what the person chose (a `content://` address) becomes a copy in vivac's own
  * cache, which outlives the chooser's permission to read it. A photo is redrawn as a JPEG no longer than
- * [PHOTO_SIDE] on its long side (smaller to send, its location data gone, its rotation in the pixels); a video or an
- * audio is copied as it is, [cap] bytes at most.
+ * [PHOTO_SIDE] on its long side (smaller to send, its location data gone, its rotation in the pixels); a video, an
+ * audio or any other file is copied as it is, [cap] bytes at most.
  */
 class AndroidMedia(private val context: Context, private val io: CoroutineDispatcher = Dispatchers.IO, private val cap: Long = Pad.MEDIA_CAP.toLong()) {
     private val folder = File(context.cacheDir, "outgoing")
@@ -53,7 +53,11 @@ class AndroidMedia(private val context: Context, private val io: CoroutineDispat
         try {
             folder.mkdirs()
             val name = shownName(uri)
-            val ext = if (kind == MediaKind.PHOTO) "jpg" else ext(uri, name) ?: return@withContext Prep.No("Formato no admitido")
+            val ext = when (kind) {
+                MediaKind.PHOTO -> "jpg"
+                MediaKind.FILE -> name?.substringAfterLast('.', "")?.lowercase()?.takeIf { name.indexOf('.') > 0 && Pad.plainExt(it) } ?: "bin"
+                else -> ext(uri, name) ?: return@withContext Prep.No("Formato no admitido")
+            }
             val to = File(folder, "m-${count.incrementAndGet()}.$ext").also { copy = it }
             val fits = context.contentResolver.openInputStream(uri)!!.use { input -> if (kind == MediaKind.PHOTO) redraw(input.readNBytes((cap + 1).toInt()), to) else copy(input, to) }
             if (!fits) { to.delete(); return@withContext Prep.No("Demasiado grande") }
@@ -117,7 +121,7 @@ class AndroidMedia(private val context: Context, private val io: CoroutineDispat
 
 /**
  * The real [MediaPicker]: Android's photo picker for photos and for videos (no permission needed), its file chooser
- * for audio, and the camera app for a new photo, written to the place [newShot] gives. The camera asks for its
+ * for audio and for any file, and the camera app for a new photo, written to the place [newShot] gives. The camera asks for its
  * permission the first time; [say] tells the person when it is refused or the phone has no app for a chooser.
  */
 @Composable
@@ -143,6 +147,7 @@ fun rememberMediaPicker(newShot: () -> String, say: (String) -> Unit): MediaPick
                 MediaPick.PHOTOS -> open { visual.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) }
                 MediaPick.VIDEOS -> open { visual.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.VideoOnly)) }
                 MediaPick.AUDIO -> open { audio.launch("audio/*") }
+                MediaPick.FILES -> open { audio.launch("*/*") }
                 MediaPick.CAMERA ->
                     if (ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED) shoot()
                     else open { permission.launch(Manifest.permission.CAMERA) }
