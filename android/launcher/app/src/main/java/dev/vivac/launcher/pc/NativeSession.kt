@@ -140,6 +140,11 @@ class NativeSession(
         if (SessionModel.isWindow(w) && can { it.agents }) Pad.agent(id)?.let(send)
     }
 
+    /** Stops agent [id] of window [w], the pinned one, if the computer can. */
+    @Synchronized fun stopAgent(w: String, id: String) {
+        if (can { it.agents && it.agstop }) Pad.stopAgent(w, id)?.let(send)
+    }
+
     /** Asks which models that window's Claude offers, if the computer reads them. */
     @Synchronized fun requestModels(w: String) {
         if (can { it.send && it.model }) Pad.models(w)?.let(send)

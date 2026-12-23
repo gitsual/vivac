@@ -233,6 +233,35 @@ class PcSessionScreenTest {
     }
 
     @Test
+    fun `the agent whose conversation is shown can be stopped, after asking, and the answer is told`() {
+        setUp(entry(w, "turn", "api"), caps = withAgents.replace("}", ""","agstop":1}"""), term = status)
+        session.hear(twoAgents); session.hear("""hist {"w":"$w","all":[{"id":"aaaa0001","r":"u","t":"hola"}]}"""); model = session.model.value
+        compose.onAllNodesWithText("Detener agente").assertCountEquals(0)
+        session.hear("""hist {"w":"$w","ag":"apart-b-02","all":[{"id":"bbbb0001","r":"u","t":"haz la parte B"}]}"""); model = session.model.value
+        compose.onNodeWithText("Detener agente").assertIsDisplayed().assertHeightIsAtLeast(48.dp).performClick()
+        compose.onNodeWithText("¿Detener este agente?").assertIsDisplayed()
+        compose.onNodeWithText("Cancelar").performClick()
+        assertTrue(sent.none { it.startsWith("s ax") })
+        compose.onNodeWithText("Detener agente").performClick()
+        compose.onNodeWithText("Detener").performClick()
+        assertEquals("s ax $w apart-b-02", sent.last())
+        session.hear("""agx {"w":"$w","i":"apart-b-02","ok":0,"why":"missing"}"""); model = session.model.value
+        compose.onNodeWithText("«part-b» ya no está en marcha").assertIsDisplayed()
+        session.hear("""agx {"w":"$w","i":"apart-b-02","ok":1}"""); model = session.model.value
+        compose.onNodeWithText("«part-b» detenido").assertIsDisplayed()
+        session.hear("""agx {"w":"$w","i":"apart-b-02","ok":0,"why":"busy"}"""); model = session.model.value
+        compose.onNodeWithText("No se pudo detener «part-b»").assertIsDisplayed()
+    }
+
+    @Test
+    fun `a computer that can not stop agents offers no button`() {
+        setUp(entry(w, "turn", "api"), caps = withAgents, term = status)
+        session.hear(twoAgents); session.hear("""hist {"w":"$w","ag":"apart-b-02","all":[{"id":"bbbb0001","r":"u","t":"haz la parte B"}]}"""); model = session.model.value
+        compose.onNodeWithText("Lo que escribas va a la conversación principal").assertIsDisplayed()
+        compose.onAllNodesWithText("Detener agente").assertCountEquals(0)
+    }
+
+    @Test
     fun `agents alone are enough for the selectors row, and an older computer never gets one`() {
         setUp(entry(w, "turn", "api"), caps = """{"v":1,"sess":1,"send":1,"hist":1,"agents":1}""")
         session.hear(twoAgents); model = session.model.value

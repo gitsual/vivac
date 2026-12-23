@@ -179,6 +179,19 @@ class SessionModelTest {
     }
 
     @Test
+    fun `stopping one agent is an order of its own, and its answer says whether it went`() {
+        assertTrue(SessionModel.caps("""{"v":1,"agstop":1}""")!!.agstop)
+        assertFalse(SessionModel.caps("""{"v":1,"agents":1}""")!!.agstop)
+        assertEquals("s ax 0xa1:1 apart-a-01", Pad.stopAgent("0xa1:1", "apart-a-01"))
+        assertNull(Pad.stopAgent("nope", "apart-a-01")); assertNull(Pad.stopAgent("0xa1:1", "../x"))
+        assertEquals(AgStop("0xa1:1", "apart-a-01", true, "", 0), SessionModel.agx("""{"w":"0xa1:1","i":"apart-a-01","ok":1}"""))
+        assertEquals(AgStop("0xa1:1", "apart-a-01", false, "missing", 0), SessionModel.agx("""{"w":"0xa1:1","i":"apart-a-01","ok":0,"why":"missing"}"""))
+        assertNull(SessionModel.agx("""{"w":"x","i":"apart-a-01","ok":1}""")); assertNull(SessionModel.agx("""{"w":"0xa1:1","i":"../x","ok":1}""")); assertNull(SessionModel.agx("nope"))
+        val heard = Workspaces().after("agx", """{"w":"0xa1:1","i":"apart-a-01","ok":1}""").after("agx", """{"w":"0xa1:1","i":"apart-a-01","ok":0,"why":"busy"}""")
+        assertEquals(AgStop("0xa1:1", "apart-a-01", false, "busy", 2), heard.agx)
+    }
+
+    @Test
     fun `the agents a session launched are read with their names, and an agent's conversation is told from the session's`() {
         assertTrue(SessionModel.caps("""{"v":1,"agents":1}""")!!.agents)
         assertFalse(SessionModel.caps("""{"v":1}""")!!.agents)

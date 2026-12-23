@@ -39,6 +39,8 @@ data class Workspaces(
     val agents: Pair<String, List<SubAgent>>? = null,
     /** What the computer last said about attachments sent to a window. */
     val att: Att? = null,
+    /** The last answer to stopping an agent. */
+    val agx: AgStop? = null,
 ) {
     /** Whether the phone runs without the computer's session feed: no `caps`, or caps that do not say `sess`. */
     val fallback: Boolean get() = caps?.sess != true
@@ -75,6 +77,7 @@ data class Workspaces(
             "models" -> SessionModel.models(json)?.let { copy(models = it) } ?: this
             "hist" -> SessionModel.hist(json)?.let { (got, replace) -> merged(got, replace) } ?: this
             "att" -> SessionModel.att(json)?.let { (w, ok, why) -> copy(att = Att(w, ok, why, (att?.n ?: 0) + 1)) } ?: this
+            "agx" -> SessionModel.agx(json)?.let { copy(agx = it.copy(n = (agx?.n ?: 0) + 1)) } ?: this
             "ags" -> SessionModel.agents(json)?.let { copy(agents = it) } ?: this
             "queue" -> SessionModel.queue(json)?.let { (w, waiting) -> queued(w, waiting) } ?: this
             else -> this

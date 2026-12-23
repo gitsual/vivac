@@ -109,6 +109,9 @@ object Pad {
     fun sendTo(w: String, desk: Int): String? = if (WINDOW.matches(w) && desk in 1..20) "s mv $w $desk" else null
 
     /** Closes that agent session's terminal on the computer, whichever desktop it is on. Only with `caps.close`. */
+    /** Stops that one agent of the pinned session [w]. */
+    fun stopAgent(w: String, id: String): String? = if (WINDOW.matches(w) && isAgentId(id)) "s ax $w $id" else null
+
     fun closeSession(w: String): String? = if (WINDOW.matches(w)) "s x $w" else null
 
     /** A model name as Claude's picker prints it: one short line of letters, digits, spaces, dots and dashes. */

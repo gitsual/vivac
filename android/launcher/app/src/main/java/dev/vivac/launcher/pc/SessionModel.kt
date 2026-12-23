@@ -35,6 +35,8 @@ data class Caps(
     val files: Boolean = false,
     /** It lists the agents a pinned Claude launched (`n ags`) and sends the conversation of the one picked (`n ag`). */
     val agents: Boolean = false,
+    /** It stops one of those agents (`s ax`) and says whether it went (`n agx`). */
+    val agstop: Boolean = false,
 )
 
 /** An agent a Claude session launched: [id] is what an order names, [name] and [desc] what the person reads. */
@@ -48,6 +50,9 @@ sealed interface DeskSpan {
 
 /** The computer's word on the attachments last sent to window [w]: whether they went, and [why] not. [n] tells one from the last. */
 data class Att(val w: String, val ok: Boolean, val why: String, val n: Int)
+
+/** The computer's answer to stopping agent [id] of window [w]; [n] counts the answers, so a repeated one is seen. */
+data class AgStop(val w: String, val id: String, val ok: Boolean, val why: String, val n: Int)
 
 data class AskOption(val k: String, val label: String)
 
@@ -156,7 +161,7 @@ object SessionModel {
     fun caps(json: String): Caps? = guarded {
         val o = JSONObject(json)
         val launch = o.optJSONArray("launch")?.let { a -> (0 until a.length()).mapNotNull { (a.opt(it) as? String)?.takeIf { n -> n in LAUNCHABLE } } }.orEmpty()
-        Caps(o.optInt("v", 0), o.optInt("sess", 0) == 1, o.optInt("send", 0) == 1, o.optInt("dirs", 0) == 1, launch, o.optInt("edit", 0) == 1, o.optInt("hist", 0) == 1, o.optInt("mode", 0) == 1, o.optInt("model", 0) == 1, o.optInt("queue", 0) == 1, o.optInt("move", 0) == 1, o.optInt("media", 0) == 1, o.optInt("close", 0) == 1, o.optInt("files", 0) == 1, o.optInt("agents", 0) == 1)
+        Caps(o.optInt("v", 0), o.optInt("sess", 0) == 1, o.optInt("send", 0) == 1, o.optInt("dirs", 0) == 1, launch, o.optInt("edit", 0) == 1, o.optInt("hist", 0) == 1, o.optInt("mode", 0) == 1, o.optInt("model", 0) == 1, o.optInt("queue", 0) == 1, o.optInt("move", 0) == 1, o.optInt("media", 0) == 1, o.optInt("close", 0) == 1, o.optInt("files", 0) == 1, o.optInt("agents", 0) == 1, o.optInt("agstop", 0) == 1)
     }
 
     fun sessions(json: String): List<PcSession>? = guarded {
@@ -206,6 +211,14 @@ object SessionModel {
 
     /** `n models {"w","m":[names]}`: the models Claude's picker offers for window w; odd names are dropped. */
     /** `n att {"w","ok","why"}`: the window and whether its attachments were sent. */
+    /** `n agx {"w","i","ok"[,"why"]}`: whether that agent was stopped. */
+    fun agx(json: String): AgStop? = guarded {
+        val o = JSONObject(json)
+        val w = o.optString("w", "")
+        val id = o.optString("i", "")
+        if (!WINDOW.matches(w) || !Pad.isAgentId(id)) null else AgStop(w, id, o.optInt("ok", 0) == 1, o.optString("why", "").take(16), 0)
+    }
+
     fun att(json: String): Triple<String, Boolean, String>? = guarded {
         val o = JSONObject(json)
         val w = o.optString("w", "")

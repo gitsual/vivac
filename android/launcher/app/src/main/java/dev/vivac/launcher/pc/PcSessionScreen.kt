@@ -143,6 +143,8 @@ fun PcSessionScreen(
                 model.models?.takeIf { it.first == w }?.second,
                 pickMode = { session.mode(w, it) }, askModels = { session.requestModels(w) }, pickModel = { session.setModel(w, it) },
                 agents = agents, agent = hist?.ag, pickAgent = { session.agent(w, it) }, online = online,
+                stopAgent = if (model.caps?.agstop == true && canSend) ({ id -> session.stopAgent(w, id) }) else null,
+                stopped = model.agx?.takeIf { it.w == w },
             )
         }
         if (online && model.caps?.send != true) Text("Requiere PC actualizado", style = Type.small)
@@ -261,7 +263,12 @@ private fun Controls(
     agent: String? = null,
     pickAgent: (String?) -> Unit = {},
     online: Boolean = true,
+    /** Stops the agent shown; null where the computer can not. */
+    stopAgent: ((String) -> Unit)? = null,
+    /** The computer's last answer to that. */
+    stopped: AgStop? = null,
 ) {
+    var asking by remember(w) { mutableStateOf<SubAgent?>(null) }
     var wanted by remember(w) { mutableStateOf<String?>(null) }
     var notice by remember(w) { mutableStateOf<String?>(null) }
     val now by androidx.compose.runtime.rememberUpdatedState(mode)
@@ -298,8 +305,33 @@ private fun Controls(
                 ) { id -> if (id != agent.orEmpty()) pickAgent(id.ifEmpty { null }) }
             }
         }
-        if (agent != null) Text("Lo que escribas va a la conversación principal", style = Type.small)
+        val shownAgent = agents.firstOrNull { it.id == agent }
+        if (agent != null) Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+            Text("Lo que escribas va a la conversación principal", Modifier.weight(1f), style = Type.small)
+            if (stopAgent != null && shownAgent != null) Box(
+                Modifier.heightIn(min = 48.dp).clip(Round).background(Brand.noche800).border(1.dp, Ink.borderControl, Round)
+                    .clickable(role = Role.Button) { asking = shownAgent }.padding(horizontal = 12.dp),
+                contentAlignment = Alignment.Center,
+            ) { Text("Detener agente", style = Type.label.copy(color = Ink.accentText)) }
+        }
+        stopped?.let { answer ->
+            val name = agents.firstOrNull { it.id == answer.id }?.name ?: answer.id
+            Text(
+                when { answer.ok -> "«$name» detenido"; answer.why == "missing" -> "«$name» ya no está en marcha"; else -> "No se pudo detener «$name»" },
+                style = Type.small.copy(color = Ink.accentText),
+            )
+        }
         notice?.let { Text(it, style = Type.small.copy(color = Ink.accentText)) }
+    }
+    asking?.let { one ->
+        androidx.compose.material3.AlertDialog(
+            onDismissRequest = { asking = null },
+            containerColor = Ink.raised,
+            title = { Text("¿Detener este agente?", style = Type.section) },
+            text = { Text("«${one.name}» deja lo que esté haciendo en el ordenador. La sesión principal sigue.", style = Type.body) },
+            confirmButton = { androidx.compose.material3.TextButton({ asking = null; stopAgent?.invoke(one.id) }, Modifier.heightIn(min = 48.dp)) { Text("Detener", style = Type.body.copy(color = Ink.accentText)) } },
+            dismissButton = { androidx.compose.material3.TextButton({ asking = null }, Modifier.heightIn(min = 48.dp)) { Text("Cancelar", style = Type.body) } },
+        )
     }
 }
 
