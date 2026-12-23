@@ -66,6 +66,7 @@ sleep "$(cat "$FK/stt-sleep" 2>/dev/null || echo 0.8)"
 printf '  hola   desde la voz\n'
 FAKE
 printf '#!/usr/bin/env bash\n' | tee "$sandbox/bin/claude" "$sandbox/bin/codex" >/dev/null
+printf '#!/usr/bin/env bash\nprintf "chromium %%s\\n" "$*" >>"$CALLS"\n' >"$sandbox/bin/chromium"
 chmod +x "$sandbox/bin"/*
 mkdir -p "$sandbox/userhome/other" "$sandbox/userhome/extra" "$sandbox/userhome/zzz" "$sandbox/userhome/.config/vivac"
 ln -s /usr "$sandbox/userhome/escape"
@@ -175,7 +176,7 @@ caps = jn(a.lines[0])
 power = caps.pop("power", None)
 webat = caps.pop("webat", None)
 if not (isinstance(webat, str) and re.fullmatch(r"127\.0\.0\.1:\d{2,5}", webat)): fail("caps webat: %r" % webat)
-if caps != {"v": 1, "sess": 1, "send": 1, "dirs": 1, "edit": 1, "launch": ["claude", "codex"], "snaps": 1, "hist": 1, "mode": 1, "model": 1, "queue": 1, "move": 1, "media": 1, "close": 1, "files": 1, "agents": 1, "agstop": 1}: fail("caps: %r" % caps)
+if caps != {"v": 1, "sess": 1, "send": 1, "dirs": 1, "edit": 1, "launch": ["claude", "codex"], "snaps": 1, "hist": 1, "mode": 1, "model": 1, "queue": 1, "move": 1, "media": 1, "close": 1, "files": 1, "agents": 1, "agstop": 1, "webnew": 1}: fail("caps: %r" % caps)
 if not isinstance(power, list) or not set(power) <= {"off", "reboot", "suspend"}: fail("caps power: %r" % power)
 sess = jn(a.kind("sess")[0])["s"]
 by = {x["w"]: x for x in sess}
@@ -454,6 +455,16 @@ time.sleep(1.2)
 a.send("s new claude 2"); time.sleep(0.6)
 if launches()[1:] != ["kitty --detach --directory %s/extra %s/bin/claude --dangerously-skip-permissions" % (home, sb)]: fail("second launch: %r" % launches())
 if os.path.exists(sb + "/x") or os.path.exists("x"): fail("a shell ran the argument")
+# s new web (caps.webnew): a new window of the computer's browser, the same closed way and at the same pace
+def browsers(): return [c for c in calls() if c.startswith("chromium")]
+time.sleep(1.6)
+for line in ["s new web 0", "s new Web", "s new web;touch x", "s new  web"]:
+    a.send(line)
+time.sleep(0.5)
+if browsers(): fail("a refused s new web launched: %r" % browsers())
+a.send("s new web"); a.send("s new web"); time.sleep(0.6)
+if browsers() != ["chromium --new-window"]: fail("browser launch: %r" % browsers())
+time.sleep(1.6)
 n2 = len(a.lines)
 a.send("n dirs")
 d = jn(a.wait_after(n2, lambda l: l.startswith("n dirs ")))["d"]

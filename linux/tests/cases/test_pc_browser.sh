@@ -496,6 +496,32 @@ if recs != [{"w": "0xc:0", "a": "0xc", "ws": 2, "agent": "web", "state": "", "ti
     fail("sessions: %s" % recs)
 if B.sessions(clients, None) != []:
     fail("sessions without Chromium's port")
+# a new window asked from the phone: the first browser on PATH, one closed argv; none installed, nothing runs
+import tempfile
+d = tempfile.mkdtemp()
+with open(d + "/chromium", "w") as f:
+    f.write('#!/bin/sh\necho "$0 $*" >> %s/log\n' % d)
+os.chmod(d + "/chromium", 0o755)
+path = os.environ["PATH"]
+os.environ["PATH"] = d
+if B.browser() != d + "/chromium":
+    fail("browser: %r" % B.browser())
+if not B.launch():
+    fail("launch refused")
+for _ in range(50):
+    if os.path.exists(d + "/log"): break
+    time.sleep(0.05)
+if open(d + "/log").read() != d + "/chromium --new-window\n":
+    fail("launch argv: %r" % open(d + "/log").read())
+os.environ["PATH"] = d + "/none"
+if B.browser() is not None or B.launch():
+    fail("a browser where there is none")
+os.environ["PATH"] = path
+# vivac's own screen opens the page already as a phone and without the page's switch, and flips the view itself
+page = B.PAGE if isinstance(B.PAGE, str) else B.PAGE.decode()
+for part in ("window.vivacMode", '"mob"', "bare"):
+    if part not in page:
+        fail("the page lacks %s" % part)
 print("ok")
 CHECK
 python3 "$sandbox/check.py" "$tool" "$web_port" "$dead_web" "$sandbox/calls" "$sandbox/link-off" ||

@@ -53,8 +53,10 @@ import html
 import json
 import os
 import re
+import shutil
 import socket
 import struct
+import subprocess
 import sys
 import threading
 import time
@@ -292,6 +294,29 @@ def sessions(clients, tabs):
 
 
 # ------------------------------------------------------------------ Chromium
+
+def browser():
+    """The computer's browser: the first of BROWSERS on PATH, or None."""
+    for name in BROWSERS:
+        found = shutil.which(name)
+        if found:
+            return found
+    return None
+
+
+def launch(env=None):
+    """A new window of the computer's browser, as an argv list (no shell): of the one already open, or a first one.
+    False when there is no browser or it does not start."""
+    binary = browser()
+    if not binary:
+        return False
+    try:
+        subprocess.Popen([binary, "--new-window"], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                         stderr=subprocess.DEVNULL, env=env, start_new_session=True)
+    except OSError:
+        return False
+    return True
+
 
 def cdp_get(path, timeout=1.5, method="GET"):
     """Chromium's /json/PATH, or None when it does not answer (or answers in plain words)."""
@@ -795,6 +820,8 @@ form { display: flex; flex: 1; min-width: 0; gap: 8px; }
 .seg { display: flex; flex: 1; background: var(--noche850); border-radius: 8px; }
 .seg button { flex: 1; background: none; color: var(--papel300); }
 .seg button[aria-pressed="true"] { background: var(--frontal400); color: var(--noche950); font-weight: 700; }
+.bare .seg { display: none; }
+.bare #tabsbtn { flex: 1; }
 #stage { flex: 1; min-height: 0; position: relative; overflow: hidden; touch-action: none; background: var(--noche950); }
 canvas { position: absolute; left: 0; top: 0; transform-origin: 0 0; display: block; }
 #note { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center;
@@ -840,9 +867,16 @@ canvas { position: absolute; left: 0; top: 0; transform-origin: 0 0; display: bl
 "use strict";
 const $ = id => document.getElementById(id);
 const stage = $("stage"), pic = $("pic"), ctx = pic.getContext("2d");
-let token = location.hash.slice(1) || sessionStorage.getItem("vivac-web") || "";
-if (location.hash) { sessionStorage.setItem("vivac-web", token); history.replaceState(null, "", location.pathname); }
-let ws = null, mode = "desk", tries = 0, final = false, tabs = [], cur = sessionStorage.getItem("vivac-tab") || "";
+// after the "#": the token, then what vivac's own screen asks for: "mob" starts as a phone, "bare" hides the switch
+const asked = location.hash.slice(1).split("&");
+let token = asked[0] || sessionStorage.getItem("vivac-web") || "";
+if (location.hash) {
+  sessionStorage.setItem("vivac-web", token); sessionStorage.setItem("vivac-how", asked.slice(1).join("&"));
+  history.replaceState(null, "", location.pathname);
+}
+const how = (sessionStorage.getItem("vivac-how") || "").split("&");
+if (how.includes("bare")) document.body.classList.add("bare");
+let ws = null, mode = how.includes("mob") ? "mob" : "desk", tries = 0, final = false, tabs = [], cur = sessionStorage.getItem("vivac-tab") || "";
 let zoom = 1, panX = 0, panY = 0;
 
 function note(text, retry) {
@@ -957,8 +991,11 @@ $("fwd").onclick = () => say({ t: "fwd" });
 $("reload").onclick = () => say({ t: "reload" });
 $("goform").onsubmit = e => { e.preventDefault(); const v = $("url").value.trim(); if (v) say({ t: "go", url: v }); $("url").blur(); };
 $("url").onfocus = () => $("url").select();
-$("desk").onclick = () => { setMode("desk"); say({ t: "mode", m: "desk" }); };
-$("mob").onclick = () => { setMode("mob"); say(Object.assign({ t: "mode", m: "mob" }, area())); };
+function askMode(m) { setMode(m); say(m === "mob" ? Object.assign({ t: "mode", m: "mob" }, area()) : { t: "mode", m: "desk" }); }
+$("desk").onclick = () => askMode("desk");
+$("mob").onclick = () => askMode("mob");
+// vivac's own screen has the switch in its top row: it flips the view here and is told the one now shown
+window.vivacMode = () => { askMode(mode === "mob" ? "desk" : "mob"); return mode; };
 $("keysbtn").onclick = () => {
   const show = $("keys").hidden; $("keys").hidden = !show; $("keysbtn").setAttribute("aria-pressed", show);
   if (show) $("type").focus(); else $("type").blur();
@@ -997,6 +1034,7 @@ new ResizeObserver(() => {
   place(); clearTimeout(sized);
   sized = setTimeout(() => { if (mode === "mob") say(Object.assign({ t: "mode", m: "mob" }, area())); }, 300);
 }).observe(stage);
+setMode(mode);
 connect();
 </script>
 </body>

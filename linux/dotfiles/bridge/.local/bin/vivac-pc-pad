@@ -83,7 +83,9 @@ answers "n models {"w","m":[names]}"; "s model W NAME" (only a NAME so offered) 
 "n dirs" asks for the folders a new session may start in; the answer "n dirs {"d":[{"i","label"}]}" (at most 12:
 the cwd of the live agent windows, then ~/.config/vivac/pc-dirs, each under $HOME) is frozen for that client until its
 next request, and "s new AGENT IDX" (AGENT claude or codex, IDX in that list, one per 5 s) runs kitty --detach
---directory <that folder> <the agent> <its bypass flag> as an argv list (it starts with its permission prompts off). "s k W COMBO [ASKID]" presses one key (esc enter tab shift+tab up down left right backspace 0-9 a-z; never ctrl or
+--directory <that folder> <the agent> <its bypass flag> as an argv list (it starts with its permission prompts off).
+"s new web" (caps.webnew, when a browser is installed) opens a new window of the computer's browser instead, the same
+closed way and at the same pace; it shows up in n sess like any other. "s k W COMBO [ASKID]" presses one key (esc enter tab shift+tab up down left right backspace 0-9 a-z; never ctrl or
 super), "s t W TEXT" types one line (4000 bytes, via stdin) and "s e W N TEXT" (caps.edit) erases N characters then
 types TEXT, one write, so the phone's message field and the prompt stay the same, into exactly that kitty window, after the PC has
 checked again that W is still a kitty window running an agent; with an ASKID the screen is read again and the key is
@@ -426,6 +428,8 @@ def caps(client=None):
             name = None
         if isinstance(name, tuple) and name and name[0]:  # a TCP socket: the tests' socket pairs have no address
             out["webat"] = "%s:%d" % (name[0], WEB.PORT)
+    if WEB and WEB.browser():
+        out["webnew"] = 1
     return out
 LAUNCH_EVERY = float(os.environ.get("VIVAC_PAD_LAUNCH_EVERY", "5"))  # at most one launch per client in this time
 PC_DIRS = os.path.expanduser("~/.config/vivac/pc-dirs")
@@ -1040,7 +1044,17 @@ class Client(threading.Thread):
         self.run_host([SYSTEMCTL, verb], 30)
 
     def launch_new(self, rest, line):
-        """s new AGENT IDX: kitty --detach --directory <frozen dirs[IDX]> <agent binary>, once per LAUNCH_EVERY."""
+        """s new AGENT IDX: kitty --detach --directory <frozen dirs[IDX]> <agent binary>, once per LAUNCH_EVERY.
+        s new web: a new window of the computer's browser, at the same pace."""
+        if rest == "web" and WEB:
+            now = time.monotonic()
+            if link_is_off() or (self.launched_at is not None and now - self.launched_at < LAUNCH_EVERY):
+                return
+            if WEB.launch(AGENTS.wayland_env() if AGENTS else None):
+                self.launched_at = now
+            else:
+                log("s new web: no browser, or it did not start")
+            return
         f = rest.split(" ")
         if len(f) != 2 or f[0] not in AGENT_BIN or not re.fullmatch(r"0|[1-9][0-9]?", f[1]):
             self.warn("s", line)
