@@ -90,6 +90,17 @@ checked again that W is still a kitty window running an agent; with an ASKID the
 pressed only if it still shows that prompt and the key is one of its options. "s v W N" + N bytes of WAV is
 transcribed here and typed into W; W's state is "listen" meanwhile (60 s at most). Refused lines do nothing and
 never close the connection (the audio bytes are consumed anyway); with the link off all of them are ignored.
+Media for an agent (caps.media; the phone never sends these verbs without it, an older pad would read the bytes as
+lines). "s u EXT N" + N bytes, on a short connection of its own so the main line keeps its pings, stores a photo, a
+video or an audio (EXT on vivac-pc-agents' closed list, checked against the file's first bytes; 256 MiB at most,
+streamed to disk) in $XDG_DATA_HOME/vivac/media (0700) as m-<16 hex>.EXT (0600): the name is made here, never by
+the phone. The answer is "up ok ID" or "up no type|off|space|size"; a refused upload's bytes are read anyway, but a
+length that makes no sense or is over the cap, or a body silent for 60 s, ends that connection. Before each upload
+the folder drops what is older than 7 days and its oldest files over 2 GiB. "s a W ID[,ID...]" (8 at most) pastes
+each stored file's path, with bracketed paste, into W's prompt after whatever is typed there, and presses Enter;
+Claude Code turns a pasted image into an attached image, and Enter waits for that chip (3 s at most). The answer is
+"n att {"w","ok":1}" or "n att {"w","ok":0,"why":"gone|missing|paste"}" (W runs no agent now; an id is not held,
+and nothing was pasted; the prompt did not take it, and Enter was not pressed).
 
 a f|x|m ADDR [N] focuses, closes or moves a window (vivac-pc-windows checks it is
 one of the phone's); no reply, the result arrives as a delta. "i? ADDR" asks for
@@ -350,13 +361,21 @@ def load_agents():
 
 AGENTS = load_agents()
 AGENT_BIN = AGENTS.agent_bins() if AGENTS else {}  # the closed map of what "s new" may run
-CAPS = {"v": 1, "sess": 1, "send": 1, "dirs": 1, "edit": 1, "launch": sorted(AGENT_BIN), "snaps": 1, "hist": 1, "mode": 1, "model": 1, "queue": 1, "move": 1}
+CAPS = {"v": 1, "sess": 1, "send": 1, "dirs": 1, "edit": 1, "launch": sorted(AGENT_BIN), "snaps": 1, "hist": 1, "mode": 1, "model": 1, "queue": 1, "move": 1, "media": 1}
 SESIONES = os.environ.get("VIVAC_SESIONES") or shutil.which("sesiones") or os.path.expanduser("~/bin/sesiones")
 SYSTEMCTL = os.environ.get("VIVAC_SYSTEMCTL") or "systemctl"
 BUSCTL = os.environ.get("VIVAC_BUSCTL") or "busctl"
 # The phone's word -> (logind's Can* method, systemctl verb, whether the session is saved first)
 POWER = {"off": ("CanPowerOff", "poweroff", True), "reboot": ("CanReboot", "reboot", True), "suspend": ("CanSuspend", "suspend", False)}
 SNAPS_MAX = 20
+# What the phone uploads for an agent (s u), under names made here; s a pastes their paths into a prompt.
+MEDIA = os.environ.get("VIVAC_PAD_MEDIA") or os.path.join(DATA, "vivac", "media")
+MEDIA_CAP = int(os.environ.get("VIVAC_PAD_MEDIA_CAP", str(256 * 1024 * 1024)))  # one file
+MEDIA_KEEP = int(os.environ.get("VIVAC_PAD_MEDIA_KEEP", str(2 * 1024 * 1024 * 1024)))  # the whole folder
+MEDIA_SPARE = 64 * 1024 * 1024  # the disk keeps this much free after an upload
+MEDIA_STALL = 60  # seconds an upload may send nothing
+MEDIA_IDS = 8  # files in one s a
+CHIP_WAIT = float(os.environ.get("VIVAC_PAD_CHIP_WAIT", "3"))  # how long Claude may take to show a pasted image
 
 
 def power_verbs():
@@ -554,6 +573,10 @@ class Client(threading.Thread):
                         continue
                     if text.startswith("s v ") or text == "s v":
                         if not self.voice_to(text[4:], rf, text):
+                            break
+                        continue
+                    if text.startswith("s u ") or text == "s u":
+                        if not self.upload(text[4:], rf, text):
                             break
                         continue
                     self.handle(text)
@@ -773,7 +796,7 @@ class Client(threading.Thread):
     def screen(self, rest, line):
         if rest in ("on", "off"):
             run_phone_screen(rest)
-        elif rest[:2] in ("k ", "t ", "e ", "m ") or rest.split(" ", 1)[0] in ("models", "model", "mv"):
+        elif rest[:2] in ("k ", "t ", "e ", "m ", "a ") or rest.split(" ", 1)[0] in ("models", "model", "mv"):
             self.targeted(rest, line)
         elif rest.startswith("new "):
             self.launch_new(rest[4:], line)
@@ -781,8 +804,8 @@ class Client(threading.Thread):
             self.warn("s", line)
 
     def targeted(self, rest, line):
-        """s k W COMBO [ASKID] / s t W TEXT / s e W N TEXT / s m W MODE / s mv W N: queued for the window's own worker; anything
-        malformed is ignored."""
+        """s k W COMBO [ASKID] / s t W TEXT / s e W N TEXT / s m W MODE / s mv W N / s a W ID[,ID...]: queued for the
+        window's own worker; anything malformed is ignored."""
         if AGENTS is None or link_is_off():
             return
         verb, _, args = rest.partition(" ")
@@ -817,6 +840,12 @@ class Client(threading.Thread):
                 self.warn("s", line)
                 return
             job = ("mv", w, tail, None)
+        elif verb == "a":
+            ids = tail.split(",")
+            if not 1 <= len(ids) <= MEDIA_IDS or not all(AGENTS.MEDIA_ID.match(i) for i in ids):
+                self.warn("s", line)
+                return
+            job = ("a", w, ids, None)
         elif verb == "m":
             if tail not in AGENTS.MODES.values():
                 self.warn("s", line)
@@ -847,7 +876,9 @@ class Client(threading.Thread):
                 continue
             try:
                 target = AGENTS.resolve(w, hypr_json("clients"), kitty_socket, KITTY)
-                if target is None:
+                if kind == "a":
+                    self.attach(w, target, arg)
+                elif target is None:
                     log("refused %s for %s: not a kitty window running an agent" % (kind, w))
                 elif kind == "k":
                     AGENTS.press(target, arg, askid)
@@ -872,6 +903,18 @@ class Client(threading.Thread):
             except Exception as e:  # one bad job never stops the worker
                 log("send failed: %s" % e)
             FEED.touch()
+
+    def attach(self, w, target, ids):
+        """s a W IDS: the stored files' paths pasted into W's prompt and Enter pressed; `n att` says whether it went,
+        and why not (gone: W runs no agent now; missing: an id is not held; paste: the prompt did not take it)."""
+        if target is None:
+            why = "gone"
+        else:
+            paths = [AGENTS.media_path(MEDIA, i) for i in ids]
+            why = "missing" if None in paths else AGENTS.attach(target, paths, CHIP_WAIT)
+        if why:
+            log("s a %s: not sent (%s)" % (w, why))
+        self.send(encode_n("att", {"w": w, "ok": 0, "why": why} if why else {"w": w, "ok": 1}))
 
     def send_dirs(self):
         """n dirs: answer with the folder list and freeze it for this client (only ever in answer to the request)."""
@@ -1000,6 +1043,68 @@ class Client(threading.Thread):
         if data[:4] == b"RIFF" and not link_is_off():
             threading.Thread(target=dictate, args=(f[0], data), daemon=True).start()
         return True
+
+    def upload(self, rest, rf, line):
+        """s u EXT N + N bytes: a file for an agent, streamed to MEDIA under a name made here. Answers `up ok ID`, or
+        `up no WHY` (type: not a kind on the list; off: the link is off; space: the disk is full; size: over the
+        cap). A refused upload's bytes are still read, so the line keeps its place; False when it cannot (a length
+        that makes no sense or is over the cap, a body that stops), and the line ends."""
+        f = rest.split(" ")
+        if len(f) != 2 or not re.fullmatch(r"[1-9][0-9]{0,11}", f[1]):
+            self.warn("s", line)
+            return False
+        ext, want = f[0], int(f[1])
+        if want > MEDIA_CAP:
+            self.send(b"up no size\n")
+            return False
+        why = "type" if AGENTS is None or ext not in AGENTS.MEDIA_EXT else "off" if link_is_off() else None
+        part, out, got = None, None, 0
+        self.conn.settimeout(MEDIA_STALL)
+        try:
+            while got < want:
+                chunk = rf.read(min(65536, want - got))
+                if not chunk:
+                    return False
+                if got == 0 and not why:
+                    if not AGENTS.media_kind(ext, chunk):
+                        why = "type"
+                    else:
+                        os.makedirs(MEDIA, mode=0o700, exist_ok=True)
+                        os.chmod(MEDIA, 0o700)
+                        AGENTS.media_clean(MEDIA, max(0, MEDIA_KEEP - want))
+                        if shutil.disk_usage(MEDIA).free < want + MEDIA_SPARE:
+                            why = "space"
+                        else:
+                            mid = secrets.token_hex(8)
+                            part = os.path.join(MEDIA, "m-%s.%s.part" % (mid, ext))
+                            out = os.fdopen(os.open(part, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600), "wb")
+                got += len(chunk)
+                if out:
+                    out.write(chunk)
+            if out:
+                out.close()
+                out = None
+                os.rename(part, part[:-5])
+                part = None
+                self.send(("up ok %s\n" % mid).encode())
+            else:
+                self.send(("up no %s\n" % why).encode())
+            return True
+        except OSError as e:  # a stalled or broken body, or a disk that refused: the line cannot be trusted
+            log("upload failed: %s" % e)
+            return False
+        finally:
+            if out:
+                out.close()
+            if part:
+                try:
+                    os.remove(part)
+                except OSError:
+                    pass
+            try:
+                self.conn.settimeout(None)
+            except OSError:
+                pass
 
 
 # --- The native workspaces feed ---------------------------------------------------------------------

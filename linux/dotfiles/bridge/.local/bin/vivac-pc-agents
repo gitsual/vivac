@@ -577,6 +577,128 @@ def accept_trust(target, folder):
     return True
 
 
+# --- Media from the phone ---------------------------------------------------------------------------
+# A file the phone uploads is stored under a name made here and reaches the agent as its path, pasted into the
+# prompt. Claude Code turns a pasted image path into an attached image (`[Image #N]`, seen on 2.1.357 on
+# 2026-12-23, in under 0.1 s); a video or an audio stays as its path, for the agent to open with its tools.
+MEDIA_ID = re.compile(r"^[0-9a-f]{16}$")
+MEDIA_IMAGES = ("jpg", "png", "gif", "webp")
+MEDIA_AGE = 7 * 86400  # a stored file lives this long
+MEDIA_PART_AGE = 3600  # a half-written one, this long
+PASTE_SETTLE = 0.15  # after a paste that shows no chip, before the next key
+
+
+def _ftyp(head):
+    return head[4:8] == b"ftyp"
+
+
+def _mpeg_audio(head):
+    return head[:3] == b"ID3" or (len(head) > 1 and head[0] == 0xFF and head[1] & 0xE0 == 0xE0)
+
+
+# extension -> whether a file's first bytes are that kind. The closed list of what the phone may send.
+MEDIA_EXT = {
+    "jpg": lambda h: h[:3] == b"\xff\xd8\xff",
+    "png": lambda h: h[:8] == b"\x89PNG\r\n\x1a\n",
+    "gif": lambda h: h[:4] == b"GIF8",
+    "webp": lambda h: h[:4] == b"RIFF" and h[8:12] == b"WEBP",
+    "mp4": _ftyp, "mov": _ftyp, "3gp": _ftyp, "m4a": _ftyp,
+    "webm": lambda h: h[:4] == b"\x1aE\xdf\xa3",
+    "mkv": lambda h: h[:4] == b"\x1aE\xdf\xa3",
+    "ogg": lambda h: h[:4] == b"OggS",
+    "opus": lambda h: h[:4] == b"OggS",
+    "mp3": _mpeg_audio,
+    "aac": lambda h: h[:4] == b"ADIF" or _mpeg_audio(h),
+    "wav": lambda h: h[:4] == b"RIFF" and h[8:12] == b"WAVE",
+    "flac": lambda h: h[:4] == b"fLaC",
+    "amr": lambda h: h[:5] == b"#!AMR",
+}
+
+
+def media_kind(ext, head):
+    """Pure. Whether EXT is on the list and HEAD (a file's first bytes) is that kind of file."""
+    check = MEDIA_EXT.get(ext)
+    return bool(check and check(bytes(head[:16])))
+
+
+def media_path(folder, mid):
+    """The stored file of that id (a regular file named here, never a link), or None."""
+    if not isinstance(mid, str) or not MEDIA_ID.match(mid):
+        return None
+    for ext in MEDIA_EXT:
+        path = os.path.join(folder, "m-%s.%s" % (mid, ext))
+        if os.path.isfile(path) and not os.path.islink(path):
+            return path
+    return None
+
+
+def media_clean(folder, keep, now=None):
+    """Removes the stored files past MEDIA_AGE, the half-written ones past MEDIA_PART_AGE, then the oldest until the
+    folder weighs KEEP bytes at most. Only names made here (m-*.EXT, *.part) are ever touched."""
+    now = time.time() if now is None else now
+    held = []
+    try:
+        names = os.listdir(folder)
+    except OSError:
+        return
+    for name in names:
+        path = os.path.join(folder, name)
+        ours = name.startswith("m-") and name.rpartition(".")[2] in MEDIA_EXT
+        if not (ours or name.endswith(".part")):
+            continue
+        try:
+            st = os.lstat(path)
+            if now - st.st_mtime > (MEDIA_AGE if ours else MEDIA_PART_AGE):
+                os.remove(path)
+            elif ours:
+                held.append((st.st_mtime, st.st_size, path))
+        except OSError:
+            continue
+    total = sum(size for _, size, _ in held)
+    for _, size, path in sorted(held):
+        if total <= keep:
+            break
+        try:
+            os.remove(path)
+            total -= size
+        except OSError:
+            pass
+
+
+def chips(agent, text):
+    """Pure. How many image chips the agent's prompt shows (the whole screen when it has no boxed prompt)."""
+    lines = _clean(text or "")
+    typed = split_term(agent, lines)[1]
+    return (typed if typed is not None else "\n".join(lines)).count("[Image #")
+
+
+def paste(target, text):
+    """TEXT into that window as one bracketed paste, through stdin (no shell, no argv, no escape interpretation)."""
+    line = clean_line(text)
+    return line is not None and _kitty(target.path, ["send-text", "--match", "id:%d" % target.kid, "--bracketed-paste", "enable", "--stdin"],
+                                       target.kitty, line.encode("utf-8"), SEND_TIMEOUT) is not None
+
+
+def attach(target, paths, wait=3.0):
+    """Pastes each stored file's path into that window's prompt, in order, then presses Enter. An image given to
+    Claude must show as one more chip within WAIT seconds: if it does not, it did not attach, and Enter is not
+    pressed. None when sent, else why not."""
+    for path in paths:
+        chip = target.agent == "claude" and path.rpartition(".")[2] in MEDIA_IMAGES
+        before = chips(target.agent, read_screen(target)) if chip else 0
+        if not paste(target, path + " "):
+            return "paste"
+        if not chip:
+            time.sleep(PASTE_SETTLE)
+            continue
+        end = time.monotonic() + wait
+        while chips(target.agent, read_screen(target)) <= before:
+            if time.monotonic() >= end:
+                return "paste"
+            time.sleep(0.05)
+    return None if press(target, "enter") else "paste"
+
+
 # --- Claude's permission mode -----------------------------------------------------------------------
 # The footer row of each mode as Claude Code 2.1.355 prints it (read off a real screen on 2026-12-22). Shift+Tab
 # walks a cycle whose members depend on how Claude was started: bypass is only in it when the launch allowed it.
