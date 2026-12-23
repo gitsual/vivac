@@ -412,6 +412,9 @@ rows = B.windows(clients, tabs)
 if rows != [{"a": "0xc", "ws": 2, "title": "Something else", "tab": ""},
             {"a": "0xa", "ws": 5, "title": "Celebration - YouTube", "tab": "T1"}]:
     fail("windows: %s" % rows)
+# Chromium writes its titles HTML-escaped
+if B.pages([{"type": "page", "id": "x", "title": "Kool &amp; The Gang", "url": "https://a.example/"}])[0]["title"] != "Kool & The Gang":
+    fail("an escaped title")
 if B.windows(clients, None) != []:
     fail("windows without Chromium's port")
 # ...as rows of the phone's list of sessions: an agent of its own kind, never a kitty window's id

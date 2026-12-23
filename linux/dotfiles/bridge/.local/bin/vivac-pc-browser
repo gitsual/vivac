@@ -44,6 +44,7 @@ Anything else is ignored and never closes the socket.
 import base64
 import hashlib
 import hmac
+import html
 import json
 import os
 import re
@@ -256,7 +257,7 @@ def pages(listing):
         url = str(t.get("url", ""))
         if t.get("type") != "page" or url.startswith(("devtools://", "chrome-extension://")):
             continue
-        out.append({"id": str(t.get("id", "")), "title": str(t.get("title", ""))[:200],
+        out.append({"id": str(t.get("id", "")), "title": html.unescape(str(t.get("title", "")))[:200],
                     "host": urllib.parse.urlsplit(url).hostname or url[:60]})
     return out[:TABS_MAX]
 
