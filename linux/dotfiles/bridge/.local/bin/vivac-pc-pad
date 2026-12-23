@@ -75,7 +75,8 @@ also gets "n queue {"w","q":[...]}" (caps.queue): the prompts waiting in Claude'
 characters, whole each time they change (a conversation sent whole starts with none); "s k W up" takes them back into
 the prompt to edit. It also gets "n hist {"w","all":[...]}" (caps.hist): its conversation from its own transcript, the newest prompts (r
 "u"), replies ("a") and tool calls ("t") with stable ids, at most 80 entries and 24000 characters; afterwards only
-"n hist {"w","add":[...]}" with the entries it has not had. "s m W MODE" (caps.mode) presses Shift+Tab in W until
+"n hist {"w","add":[...]}" with the entries it has not had. "s mv W N" (caps.move) sends the window of that agent session to desktop N (1-20), from whichever desktop it is on, without
+following it; only a window that resolves as a kitty running an agent moves. "s m W MODE" (caps.mode) presses Shift+Tab in W until
 its footer shows MODE, at most one round of the cycle. The status row "MODEL │ … NN%" gives "model" and "ctx" in
 n term (caps.model); "s models W" opens Claude's /model picker from an idle, empty prompt, reads it, closes it and
 answers "n models {"w","m":[names]}"; "s model W NAME" (only a NAME so offered) takes it for that session only.
@@ -349,7 +350,7 @@ def load_agents():
 
 AGENTS = load_agents()
 AGENT_BIN = AGENTS.agent_bins() if AGENTS else {}  # the closed map of what "s new" may run
-CAPS = {"v": 1, "sess": 1, "send": 1, "dirs": 1, "edit": 1, "launch": sorted(AGENT_BIN), "snaps": 1, "hist": 1, "mode": 1, "model": 1, "queue": 1}
+CAPS = {"v": 1, "sess": 1, "send": 1, "dirs": 1, "edit": 1, "launch": sorted(AGENT_BIN), "snaps": 1, "hist": 1, "mode": 1, "model": 1, "queue": 1, "move": 1}
 SESIONES = os.environ.get("VIVAC_SESIONES") or shutil.which("sesiones") or os.path.expanduser("~/bin/sesiones")
 SYSTEMCTL = os.environ.get("VIVAC_SYSTEMCTL") or "systemctl"
 BUSCTL = os.environ.get("VIVAC_BUSCTL") or "busctl"
@@ -772,7 +773,7 @@ class Client(threading.Thread):
     def screen(self, rest, line):
         if rest in ("on", "off"):
             run_phone_screen(rest)
-        elif rest[:2] in ("k ", "t ", "e ", "m ") or rest.split(" ", 1)[0] in ("models", "model"):
+        elif rest[:2] in ("k ", "t ", "e ", "m ") or rest.split(" ", 1)[0] in ("models", "model", "mv"):
             self.targeted(rest, line)
         elif rest.startswith("new "):
             self.launch_new(rest[4:], line)
@@ -780,7 +781,7 @@ class Client(threading.Thread):
             self.warn("s", line)
 
     def targeted(self, rest, line):
-        """s k W COMBO [ASKID] / s t W TEXT / s e W N TEXT / s m W MODE: queued for the window's own worker; anything
+        """s k W COMBO [ASKID] / s t W TEXT / s e W N TEXT / s m W MODE / s mv W N: queued for the window's own worker; anything
         malformed is ignored."""
         if AGENTS is None or link_is_off():
             return
@@ -811,6 +812,11 @@ class Client(threading.Thread):
                 self.warn("s", line)
                 return
             job = ("model", w, tail, None)
+        elif verb == "mv":
+            if not re.fullmatch(r"[1-9]|1[0-9]|20", tail):
+                self.warn("s", line)
+                return
+            job = ("mv", w, tail, None)
         elif verb == "m":
             if tail not in AGENTS.MODES.values():
                 self.warn("s", line)
@@ -855,6 +861,9 @@ class Client(threading.Thread):
                 elif kind == "model":
                     if not AGENTS.set_model(target, arg):
                         log("s model %s: did not take %s" % (w, arg))
+                elif kind == "mv":
+                    subprocess.run([PC_WINDOWS, "send", w.partition(":")[0], arg], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                                   stderr=subprocess.DEVNULL, timeout=ACTION_TIMEOUT, check=False, env=hypr_env())
                 elif kind == "m":
                     if target.agent != "claude" or not AGENTS.set_mode(target, arg):
                         log("s m %s: %s did not take mode %s" % (w, target.agent, arg))

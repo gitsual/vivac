@@ -75,6 +75,8 @@ export HYPRCTL="$sandbox/bin/hyprctl-fake" VIVAC_KITTY="$sandbox/bin/kitty-fake"
 export XDG_RUNTIME_DIR="$sandbox/run" XDG_STATE_HOME="$sandbox/state" HYPRLAND_INSTANCE_SIGNATURE=fakesig
 export VIVAC_PAD_PORT="$port" VIVAC_PAD_BIND=127.0.0.1 VIVAC_PAD_SINK="$sandbox/sink" VIVAC_PAD_WATCH=30
 export PATH="$sandbox/bin:$PATH" VIVAC_PAD_LAUNCH_EVERY=1.5
+printf '#!/usr/bin/env bash\nprintf "%%s\\n" "$*" >>"%s/pcw.log"\n' "$sandbox" >"$sandbox/bin/pcw-fake"; chmod +x "$sandbox/bin/pcw-fake"
+export VIVAC_PC_WINDOWS="$sandbox/bin/pcw-fake"
 export VIVAC_PAD_STT="$sandbox/bin/stt" VIVAC_PAD_LISTEN_MAX=1.5
 export VIVAC_PAD_SESS_EVERY=0.4 VIVAC_PAD_SESS_FAST=0.15 VIVAC_PAD_TEXT_EVERY=0.3
 screen_port="$(python3 -c 'import socket; s=socket.socket(); s.bind(("127.0.0.1",0)); print(s.getsockname()[1])')"
@@ -171,7 +173,7 @@ kinds = [l.split(" ", 2)[1] for l in a.lines]
 if kinds[:3] != ["caps", "snap", "sess"]: fail("order after n on: %r" % kinds)
 caps = jn(a.lines[0])
 power = caps.pop("power", None)
-if caps != {"v": 1, "sess": 1, "send": 1, "dirs": 1, "edit": 1, "launch": ["claude", "codex"], "snaps": 1, "hist": 1, "mode": 1, "model": 1, "queue": 1}: fail("caps: %r" % caps)
+if caps != {"v": 1, "sess": 1, "send": 1, "dirs": 1, "edit": 1, "launch": ["claude", "codex"], "snaps": 1, "hist": 1, "mode": 1, "model": 1, "queue": 1, "move": 1}: fail("caps: %r" % caps)
 if not isinstance(power, list) or not set(power) <= {"off", "reboot", "suspend"}: fail("caps power: %r" % power)
 sess = jn(a.kind("sess")[0])["s"]
 by = {x["w"]: x for x in sess}
@@ -264,6 +266,12 @@ a.send("s m 0xa1:1 plan"); a.pump(3.0)
 sent = kcalls("send-key")[k0:]
 if not sent or any(not c.endswith("send-key --match id:1 shift+tab") or "kitty-7001" not in c for c in sent): fail("s m keys: %r" % sent)
 if len(sent) > 5: fail("s m pressed more than one round: %d" % len(sent))
+# 4c'. s mv: an agent's window goes to any of the twenty desktops; a window with no agent, or a bad desktop, goes nowhere
+def moves(): return open(sb + "/pcw.log").read().splitlines() if os.path.exists(sb + "/pcw.log") else []
+a.send("s mv 0xa1:1 0"); a.send("s mv 0xa1:1 21"); a.send("s mv 0xa1:1 x"); a.send("s mv 0xdead:1 3"); a.send("s mv 0xa1:1 3 4"); a.pump(0.8)
+if moves(): fail("a bad s mv moved a window: %r" % moves())
+a.send("s mv 0xa1:1 3"); a.pump(1.0)
+if moves() != ["send 0xa1 3"]: fail("s mv: %r" % moves())
 # 4d. the model: read off the status row; s model only names a model this phone was offered; s models opens /model
 t = jn(a.kind("term")[-1]) if '"0xa1:1"' in a.kind("term")[-1] else jn(a.wait(lambda l: l.startswith("n term ") and '"0xa1:1"' in l))
 if (t.get("model"), t.get("ctx")) != ("Opus 5.5", 80): fail("model and context: %r" % {k: t.get(k) for k in ("model", "ctx")})

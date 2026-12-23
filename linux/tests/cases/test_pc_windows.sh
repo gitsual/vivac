@@ -73,6 +73,20 @@ expect_call 'hl.dsp.window.close({ window = "address:0xa2" })' "close is not key
 run move 0xa2 15 || fail "move refused"
 expect_call 'hl.dsp.window.move({ workspace = 15, follow = false, window = "address:0xa2" })' "move is not keyed or not silent"
 
+# send: an agent session's window goes to any of the twenty workspaces, from any of them (the bridge only asks for
+# a window it just resolved as an agent's); still keyed, silent, and only for a window that exists.
+: >"$CALLS"
+run send 0xb1 15 || fail "send from the computer's own set refused"
+expect_call 'hl.dsp.window.move({ workspace = 15, follow = false, window = "address:0xb1" })' "send is not keyed or not silent"
+: >"$CALLS"
+run send 0xa2 3 || fail "send out of the phone's set refused"
+expect_call 'hl.dsp.window.move({ workspace = 3, follow = false, window = "address:0xa2" })' "send to the computer's set"
+refused "send to workspace 0" send 0xa2 0
+refused "send past the twenty" send 0xa2 21
+refused "send to a non-number" send 0xa2 x
+refused "send an unknown address" send 0xff 3
+refused "send with no workspace" send 0xa2
+
 # Unknown, foreign, malformed: no dispatch at all.
 refused "unknown address" close 0xff
 refused "a window of the computer's own workspaces" close 0xb1
