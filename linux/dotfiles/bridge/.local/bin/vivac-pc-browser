@@ -421,6 +421,7 @@ class Viewer:
         self.view = (0, 0)
         self.at = (0, 0)  # where the page is scrolled to
         self.home = None  # ((w, h) of the page, (w, h) of its window) before the phone's view
+        self.dense = 1  # pixels of the computer's screen for each of the page's
         self.busy = threading.RLock()
         self.hot_until = 0.0
         self.kick = threading.Event()
@@ -473,11 +474,13 @@ class Viewer:
 
     def emulate(self):
         """The phone's view. Called with busy held."""
+        # the window's own measure, scroll bar included (that is what setVisibleSize takes back), and its screen's
+        # density, which a picture already carries
+        v = ((self.tab.call("Runtime.evaluate", expression="[innerWidth, innerHeight, devicePixelRatio]",
+                            returnByValue=True) or {}).get("result") or {}).get("value")
+        v = v if isinstance(v, list) and len(v) == 3 and all(isinstance(n, (int, float)) for n in v) else (0, 0, 1)
+        self.dense = v[2] if 0.5 <= v[2] <= 8 else 1
         if self.home is None:
-            # the window's own measure, scroll bar included: that is what setVisibleSize takes back
-            v = ((self.tab.call("Runtime.evaluate", expression="[innerWidth, innerHeight]", returnByValue=True) or {})
-                 .get("result") or {}).get("value")
-            v = v if isinstance(v, list) and len(v) == 2 and all(isinstance(n, (int, float)) for n in v) else (0, 0)
             size, win = (int(v[0]), int(v[1])), self.window(self.tab)
             # a page larger than its window was left wrong by someone else: not a size to give back
             if 0 < size[0] <= win[0] and 0 < size[1] <= win[1]:
@@ -529,7 +532,7 @@ class Viewer:
         ask = {"format": "jpeg", "quality": QUALITY, "optimizeForSpeed": True}
         if self.mode == "mob" and self.view[0]:
             ask["clip"] = {"x": self.at[0], "y": self.at[1], "width": self.view[0], "height": self.view[1],
-                           "scale": round(self.phone[2] * self.phone[0] / self.view[0], 4)}
+                           "scale": round(self.phone[2] * self.phone[0] / self.view[0] / self.dense, 4)}
         return ask
 
     def measure(self):

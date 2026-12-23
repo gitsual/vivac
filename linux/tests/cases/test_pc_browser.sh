@@ -82,7 +82,8 @@ def page(ws, tab):
         elif method == "Emulation.setVisibleSize":
             state["size"], state["stuck"] = (p["width"] - bar, p["height"]), None
         elif method == "Runtime.evaluate" and "innerWidth" in p["expression"]:
-            r = {"result": {"type": "object", "value": [state["size"][0] + bar, state["size"][1]]}}
+            # T2's window is on a screen of density 2: a picture of it has two pixels for each of the page's
+            r = {"result": {"type": "object", "value": [state["size"][0] + bar, state["size"][1], 2 if tab == "T2" else 1]}}
         elif method == "Browser.getWindowForTarget":
             r = {"windowId": 1, "bounds": {"width": 1100, "height": 600}}
         elif method == "Page.getNavigationHistory":
@@ -457,7 +458,7 @@ q.say(t="mode", m="mob", w=412, h=800, dpr=2)
 # computer's scroll bar
 until("T2 laid out as wide as the phone", lambda: logged("T2 Emulation.setDeviceMetricsOverride", width=412, height=800, mobile=False))
 until("T2 without scroll bars", lambda: logged("T2 Emulation.setScrollbarsHidden", hidden=True))
-until("T2 phone picture", lambda: logged("T2 Page.captureScreenshot", clip={"x": 0, "y": 120, "width": 412, "height": 800, "scale": 2}))
+until("T2 phone picture", lambda: logged("T2 Page.captureScreenshot", clip={"x": 0, "y": 120, "width": 412, "height": 800, "scale": 1}))
 q.got("view", m="mob", w=412, h=800)
 if any(m.get("t") == "view" and m.get("w") == 1120 for m in q.msgs):
     fail("the phone was told the width the page fixed for itself")
