@@ -1,0 +1,4 @@
+#!/usr/bin/env bash
+# Leaves the tailnet first, so the node is removed now instead of lingering until it expires, then powers off.
+sudo tailscale logout >/dev/null 2>&1 || true
+exec systemctl poweroff

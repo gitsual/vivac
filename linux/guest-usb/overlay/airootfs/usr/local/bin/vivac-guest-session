@@ -1,0 +1,65 @@
+#!/usr/bin/env bash
+# The guest's front door: network, then the tailnet, then the stream from the home computer.
+set -uo pipefail
+
+# shellcheck disable=SC1091
+[[ -r /etc/vivac-guest.conf ]] && . /etc/vivac-guest.conf
+home_host="${VIVAC_HOME_HOST:-}"
+
+say() { printf '\n== %s\n' "$1"; }
+pause() { read -r -p "Press Enter to continue " _; }
+
+ensure_network() {
+	until nm-online -q -t 5; do
+		say "No network yet. Pick a Wi-Fi network (or plug a cable / USB tethering)."
+		nmtui connect || true
+	done
+}
+
+tailnet_up() { tailscale status >/dev/null 2>&1; }
+
+ensure_tailnet() {
+	tailnet_up && return 0
+	say "Joining the tailnet. Scan the code with the phone and approve this machine."
+	sudo tailscale up --qr --hostname="vivac-guest-$(tr -dc 'a-z0-9' </dev/urandom | head -c 4)" || return 1
+	tailnet_up
+}
+
+ask_host() {
+	[[ -n "$home_host" ]] && return 0
+	read -r -p "Tailnet name of the home computer: " home_host
+	[[ -n "$home_host" ]]
+}
+
+link_quality() {
+	say "Path to $home_host (direct is good, a relay means lag):"
+	tailscale ping -c 3 "$home_host" || true
+}
+
+pair() {
+	local pin
+	pin="$(tr -dc '0-9' </dev/urandom | head -c 4)"
+	say "Pairing with $home_host. Enter this PIN in Sunshine on the home computer: $pin"
+	moonlight pair "$home_host" --pin "$pin" || true
+}
+
+menu() {
+	while true; do
+		say "vivac guest -> ${home_host:-?}"
+		printf ' 1) Play (open Moonlight)\n 2) Pair with the home computer\n 3) Check the connection\n'
+		printf ' 4) Wi-Fi\n 5) Bluetooth controller\n 6) Leave the tailnet and power off\n'
+		read -r -p "> " choice
+		case "$choice" in
+		1) moonlight >/dev/null 2>&1 & ;;
+		2) ask_host && pair ;;
+		3) ask_host && link_quality && pause ;;
+		4) nmtui ;;
+		5) bluetoothctl ;;
+		6) exec vivac-guest-leave ;;
+		esac
+	done
+}
+
+ensure_network
+ensure_tailnet || say "Not on the tailnet yet; option 3 will fail until it is."
+menu
