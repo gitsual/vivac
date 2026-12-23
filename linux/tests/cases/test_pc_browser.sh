@@ -574,6 +574,9 @@ if B.browser() is not None or B.launch():
 os.environ["PATH"] = path
 # vivac's own screen opens the page already as a phone and without the page's switch, and flips the view itself
 page = B.PAGE if isinstance(B.PAGE, str) else B.PAGE.decode()
+# a phone on its side is short: the lower bar goes up beside the address, so the picture keeps the height
+if "orientation: landscape" not in page or 'id="low"' not in page:
+    fail("the page has no layout for a phone on its side")
 for part in ("window.vivacMode", '"mob"', "bare"):
     if part not in page:
         fail("the page lacks %s" % part)
