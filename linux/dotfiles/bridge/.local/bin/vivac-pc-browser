@@ -15,11 +15,11 @@ HTTP: "GET /" is the viewer page, the same for the phone's browser and for vivac
 
 WebSocket, JSON text messages with a "t"; pictures go to the phone as binary messages, each a whole JPEG.
 The phone opens with {"t":"hello","token","tab","w","h","dpr"} (the tab it wants, or "", and the size of its
-picture area in CSS pixels); a wrong token, a first message that is not hello, or the link switched off gets
+picture area in CSS pixels; with "m", the view it wants from the first picture, as in "mode" below); a wrong token, a first message that is not hello, or the link switched off gets
 {"t":"no"} and the socket is closed. A Chromium that does not answer gets {"t":"err","why":"nobrowser"}.
 Then the PC sends, whenever they change:
   {"t":"tabs","tabs":[{"id","title","host"}],"cur":ID}   pages only, at most 40
-  {"t":"view","m":"desk"|"mob","w","h"}                   the page's own size in CSS pixels
+  {"t":"view","m":"mob"|"tab"|"desk","w","h"}             the page's own size in CSS pixels
   {"t":"nav","url","title","back","fwd"}
 and a JPEG of the page each time it differs from the last one sent: asked for every VIVAC_WEB_HOT seconds (0.12) in
 the 3 s after the phone did something, else every VIVAC_WEB_IDLE (2). Pictures are single screenshots, not
@@ -32,11 +32,16 @@ The phone sends:
   {"t":"key","k"}                     one of KEYS
   {"t":"go","url"}                    http(s) as written; a bare host gets https://; anything else is searched
   {"t":"back"} {"t":"fwd"} {"t":"reload"}
-  {"t":"mode","m":"mob","w","h","dpr"}  the page takes the phone's size and says it is a phone (device metrics at
-                                      the computer's own density, the picture enlarged by dpr when it is taken,
-                                      user agent, touch); {"t":"mode","m":"desk"} undoes it. Neither reloads the
-                                      page, so what plays keeps playing. A viewer that goes, or this process
-                                      ending, undoes it too and gives the page its true size back.
+  {"t":"mode","m","w","h","dpr"}      the view: the page is laid out as wide as a phone ("mob": the phone's own
+                                      width), a tablet ("tab": 820, or 1180 on its side) or a computer ("desk":
+                                      1280), and as tall as the phone's picture area is to its width, so the
+                                      picture always covers that area whole. Phone and tablet say so (user agent,
+                                      touch); the computer's is the browser as it is, with a mouse. The density
+                                      stays the computer's own and the picture is enlarged when taken. Without w
+                                      and h the last ones said hold. Nothing reloads the page, so what plays keeps
+                                      playing. Until a view is asked for, the page is shown as the computer has
+                                      it. A viewer that goes, another tab taken, or this process ending, gives the
+                                      page its true size back.
   {"t":"tab","id"}                    another of the listed tabs: it comes to the front on the computer too
   {"t":"new"}                         a new, empty tab, which becomes the one in hand
   {"t":"close","id"}                  closes a listed tab; the one in hand gives way to its neighbour. The last
@@ -71,6 +76,8 @@ IDLE = float(os.environ.get("VIVAC_WEB_IDLE", "2"))
 HOT_FOR = 3.0
 QUALITY = 55
 CALL_WAIT = 4.0  # seconds Chromium may take to answer one call
+# how wide each view lays the page out, upright and on its side; the phone's is its own
+WIDTHS = {"mob": (0, 0), "tab": (820, 1180), "desk": (1280, 1280)}
 WIDER = 1.05  # a page this many times the phone's width under a phone's viewport rules does not follow them
 TABS_MAX = 40
 TEXT_MAX = 2000
@@ -239,6 +246,11 @@ def phone_ua(ua):
     """Chromium's own user agent, as its Android build would say it."""
     ua = re.sub(r"\((X11|Windows|Macintosh)[^)]*\)", "(Linux; Android 10; K)", ua, count=1)
     return ua if "Mobile Safari/" in ua else ua.replace(" Safari/", " Mobile Safari/")
+
+
+def tablet_ua(ua):
+    """The same on an Android tablet: Android, and not "Mobile"."""
+    return re.sub(r"\((X11|Windows|Macintosh)[^)]*\)", "(Linux; Android 10; K)", ua, count=1)
 
 
 def hold(value, low, high, default):
@@ -417,7 +429,9 @@ class Viewer:
         self.ws, self.off = ws, off
         self.phone = self.size(hello)
         self.tab = None
-        self.mode = "desk"
+        # the view the phone asks for; until it asks for one the page is shown as the computer has it
+        self.fit = hello.get("m") in WIDTHS
+        self.mode = hello["m"] if self.fit else "desk"
         self.view = (0, 0)
         self.at = (0, 0)  # where the page is scrolled to
         self.home = None  # ((w, h) of the page, (w, h) of its window) before the phone's view
@@ -453,11 +467,11 @@ class Viewer:
         with self.busy:
             old, self.tab = self.tab, fresh
             if old:
-                if self.mode == "mob" and old.id in ids:
+                if self.fit and old.id in ids:
                     self.restore(old)
                 old.close()
             self.home = None
-            if self.mode == "mob":
+            if self.fit:
                 self.emulate()
             self.measure()
         self.say(t="tabs", tabs=listing, cur=tid)
@@ -473,7 +487,8 @@ class Viewer:
         return (int(b.get("width") or 0), int(b.get("height") or 0))
 
     def emulate(self):
-        """The phone's view. Called with busy held."""
+        """The view the phone asked for: the page as wide as that device, and as tall as the phone's screen is to its
+        width, so its picture covers the phone's screen whole. Called with busy held."""
         # the window's own measure, scroll bar included (that is what setVisibleSize takes back), and its screen's
         # density, which a picture already carries
         v = ((self.tab.call("Runtime.evaluate", expression="[innerWidth, innerHeight, devicePixelRatio]",
@@ -485,18 +500,26 @@ class Viewer:
             # a page larger than its window was left wrong by someone else: not a size to give back
             if 0 < size[0] <= win[0] and 0 < size[1] <= win[1]:
                 self.home = (size, win)
-        w, h = self.phone[:2]
+        w = max(WIDTHS[self.mode][self.phone[0] > self.phone[1]], self.phone[0])
+        h = max(1, round(w * self.phone[1] / self.phone[0]))
         # The density stays the computer's own (0). Frames embedded from other sites ignore an emulated one and
         # are painted a fraction of their size; shot() enlarges the picture instead.
+        if self.mode == "desk":
+            # a computer has no viewport rules; its scroll bar would take its share unless hidden before the size
+            self.tab.call("Emulation.setScrollbarsHidden", hidden=True)
+            self.tab.call("Emulation.setDeviceMetricsOverride", width=w, height=h, deviceScaleFactor=0, mobile=False)
+            self.tab.send("Emulation.setUserAgentOverride", userAgent="")
+            self.tab.send("Emulation.setTouchEmulationEnabled", enabled=False)
+            return
         self.tab.call("Emulation.setDeviceMetricsOverride", width=w, height=h, deviceScaleFactor=0, mobile=True)
         # A page that fixes its own width (Wikipedia's 1120) or names none (980) would come out as the computer's
         # page made small, since nothing here reloads it as a phone would: without a phone's viewport rules it is
-        # laid out as wide as the phone, and without the scroll bar those rules were hiding.
+        # laid out as wide as asked, and without the scroll bar those rules were hiding.
         v = (self.tab.call("Page.getLayoutMetrics") or {}).get("cssVisualViewport") or {}
         if int(v.get("clientWidth") or 0) > w * WIDER:
             self.tab.call("Emulation.setScrollbarsHidden", hidden=True)  # first: it counts when the size is set
             self.tab.call("Emulation.setDeviceMetricsOverride", width=w, height=h, deviceScaleFactor=0, mobile=False)
-        self.tab.send("Emulation.setUserAgentOverride", userAgent=phone_ua(self.ua))
+        self.tab.send("Emulation.setUserAgentOverride", userAgent=(phone_ua if self.mode == "mob" else tablet_ua)(self.ua))
         self.tab.send("Emulation.setTouchEmulationEnabled", enabled=True)
 
     def restore(self, tab):
@@ -519,8 +542,8 @@ class Viewer:
             try:
                 tab = self.tab
                 if tab and not tab.dead:
-                    if self.mode == "mob":
-                        self.mode = "desk"
+                    if self.fit:
+                        self.fit = False
                         self.restore(tab)
                     tab.close()
             finally:
@@ -530,9 +553,10 @@ class Viewer:
         """What to ask of Page.captureScreenshot. In the phone's view, what the page shows (Chromium counts the cut
         from the top of the document) enlarged until it is as wide as the phone's screen, in the phone's pixels."""
         ask = {"format": "jpeg", "quality": QUALITY, "optimizeForSpeed": True}
-        if self.mode == "mob" and self.view[0]:
+        if self.fit and self.view[0]:
+            # as many pixels as the phone's screen is wide, and never fewer than the page has: two fingers enlarge it
             ask["clip"] = {"x": self.at[0], "y": self.at[1], "width": self.view[0], "height": self.view[1],
-                           "scale": round(self.phone[2] * self.phone[0] / self.view[0] / self.dense, 4)}
+                           "scale": round(max(self.phone[2] * self.phone[0] / self.view[0], 1) / self.dense, 4)}
         return ask
 
     def measure(self):
@@ -595,15 +619,12 @@ class Viewer:
             tab.send("Page.reload")
         elif t == "mode":
             with self.busy:
-                if m.get("m") == "mob":
-                    self.mode, self.phone = "mob", self.size(m)
-                    self.emulate()
-                elif m.get("m") == "desk":
-                    if self.mode == "mob":
-                        self.mode = "desk"
-                        self.restore(tab)
-                else:
+                if m.get("m") not in WIDTHS:
                     return
+                self.mode, self.fit = m["m"], True
+                if "w" in m:
+                    self.phone = self.size(m)
+                self.emulate()
                 self.measure()
         elif t == "tab":
             listing = tabs()
@@ -662,7 +683,7 @@ class Viewer:
             with self.busy:
                 if tab is not self.tab or self.done:
                     continue
-                if self.mode == "mob":
+                if self.fit:
                     self.measure()  # the cut follows the scroll, so it is read right before the picture
                 r = tab.call("Page.captureScreenshot", **self.shot())
             if r and r.get("data"):
@@ -872,8 +893,9 @@ canvas { position: absolute; left: 0; top: 0; transform-origin: 0 0; display: bl
 </div>
 <div class="bar">
   <div class="seg" role="group" aria-label="Vista">
-    <button id="desk" aria-pressed="true">Ordenador</button>
     <button id="mob" aria-pressed="false">Móvil</button>
+    <button id="tab" aria-pressed="false">Tablet</button>
+    <button id="desk" aria-pressed="true">Ordenador</button>
   </div>
   <button id="tabsbtn" aria-label="Pestañas"><svg viewBox="0 0 24 24"><rect x="4" y="8" width="13" height="12" rx="2"/><path d="M8 4h10a2 2 0 0 1 2 2v10"/></svg><span id="tabcount"></span></button>
   <button class="icon" id="keysbtn" aria-label="Teclado" aria-pressed="false"><svg viewBox="0 0 24 24"><rect x="3" y="6" width="18" height="12" rx="2"/><path d="M7 10h.01M11 10h.01M15 10h.01M8 14h8"/></svg></button>
@@ -882,7 +904,9 @@ canvas { position: absolute; left: 0; top: 0; transform-origin: 0 0; display: bl
 "use strict";
 const $ = id => document.getElementById(id);
 const stage = $("stage"), pic = $("pic"), ctx = pic.getContext("2d");
-// after the "#": the token, then what vivac's own screen asks for: "mob" starts as a phone, "bare" hides the switch
+// after the "#": the token, then what vivac's own screen asks for: a view to start in ("mob", "tab" or "desk"), and
+// "bare" hides the switch
+const VIEWS = ["mob", "tab", "desk"];
 const asked = location.hash.slice(1).split("&");
 let token = asked[0] || sessionStorage.getItem("vivac-web") || "";
 if (location.hash) {
@@ -891,7 +915,7 @@ if (location.hash) {
 }
 const how = (sessionStorage.getItem("vivac-how") || "").split("&");
 if (how.includes("bare")) document.body.classList.add("bare");
-let ws = null, mode = how.includes("mob") ? "mob" : "desk", tries = 0, final = false, tabs = [], cur = sessionStorage.getItem("vivac-tab") || "";
+let ws = null, mode = VIEWS.find(v => how.includes(v)) || "desk", tries = 0, final = false, tabs = [], cur = sessionStorage.getItem("vivac-tab") || "";
 let zoom = 1, panX = 0, panY = 0;
 
 function note(text, retry) {
@@ -901,8 +925,11 @@ function say(m) { if (ws && ws.readyState === 1) ws.send(JSON.stringify(m)); }
 function area() { return { w: Math.round(stage.clientWidth), h: Math.round(stage.clientHeight), dpr: Math.min(3, window.devicePixelRatio || 1) }; }
 
 function place() {
-  // The picture fills the width; in the computer's view two fingers zoom and move it.
-  const base = stage.clientWidth / pic.width;
+  // The picture fills the width, and the height with it: every view has the shape of this area. Two fingers zoom
+  // and move it.
+  // a rounding short of the height is covered too, by a hair more of the picture's width
+  const wide = stage.clientWidth / pic.width, tall = stage.clientHeight / pic.height;
+  const base = tall > wide && tall < wide * 1.02 ? tall : wide;
   const maxX = Math.max(0, pic.width * base * zoom - stage.clientWidth);
   const maxY = Math.max(0, pic.height * base * zoom - stage.clientHeight);
   panX = Math.min(maxX, Math.max(0, panX)); panY = Math.min(maxY, Math.max(0, panY));
@@ -910,7 +937,7 @@ function place() {
 }
 function setMode(m) {
   mode = m; zoom = 1; panX = panY = 0;
-  $("desk").setAttribute("aria-pressed", m === "desk"); $("mob").setAttribute("aria-pressed", m === "mob");
+  for (const v of VIEWS) $(v).setAttribute("aria-pressed", m === v);
   place();
 }
 
@@ -919,7 +946,7 @@ function connect() {
   note("Conectando con el ordenador…");
   ws = new WebSocket((location.protocol === "https:" ? "wss://" : "ws://") + location.host + "/ws");
   ws.binaryType = "blob";
-  ws.onopen = () => { const a = area(); say({ t: "hello", token: token, tab: cur, w: a.w, h: a.h, dpr: a.dpr }); if (mode === "mob") say(Object.assign({ t: "mode", m: "mob" }, a)); };
+  ws.onopen = () => { const a = area(); say({ t: "hello", token: token, tab: cur, m: mode, w: a.w, h: a.h, dpr: a.dpr }); };
   ws.onmessage = async e => {
     if (typeof e.data !== "string") {
       const bmp = await createImageBitmap(e.data);
@@ -1006,11 +1033,11 @@ $("fwd").onclick = () => say({ t: "fwd" });
 $("reload").onclick = () => say({ t: "reload" });
 $("goform").onsubmit = e => { e.preventDefault(); const v = $("url").value.trim(); if (v) say({ t: "go", url: v }); $("url").blur(); };
 $("url").onfocus = () => $("url").select();
-function askMode(m) { setMode(m); say(m === "mob" ? Object.assign({ t: "mode", m: "mob" }, area()) : { t: "mode", m: "desk" }); }
-$("desk").onclick = () => askMode("desk");
-$("mob").onclick = () => askMode("mob");
-// vivac's own screen has the switch in its top row: it flips the view here and is told the one now shown
-window.vivacMode = () => { askMode(mode === "mob" ? "desk" : "mob"); return mode; };
+function askMode(m) { setMode(m); say(Object.assign({ t: "mode", m: m }, area())); }
+for (const v of VIEWS) $(v).onclick = () => askMode(v);
+// vivac's own screen has the switch in its top row: it asks here for a view by name, or for the next one (phone,
+// tablet, computer), and is told the one now shown
+window.vivacMode = m => { askMode(VIEWS.includes(m) ? m : VIEWS[(VIEWS.indexOf(mode) + 1) % VIEWS.length]); return mode; };
 $("keysbtn").onclick = () => {
   const show = $("keys").hidden; $("keys").hidden = !show; $("keysbtn").setAttribute("aria-pressed", show);
   if (show) $("type").focus(); else $("type").blur();
@@ -1047,7 +1074,7 @@ $("tabsbtn").onclick = () => { const box = $("sheet"); if (box.hidden) { say({ t
 let sized = 0;
 new ResizeObserver(() => {
   place(); clearTimeout(sized);
-  sized = setTimeout(() => { if (mode === "mob") say(Object.assign({ t: "mode", m: "mob" }, area())); }, 300);
+  sized = setTimeout(() => say(Object.assign({ t: "mode", m: mode }, area())), 300);
 }).observe(stage);
 setMode(mode);
 connect();

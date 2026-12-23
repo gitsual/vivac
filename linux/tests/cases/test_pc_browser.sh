@@ -198,12 +198,12 @@ def until(what, f, secs=3):
 
 
 class Phone:
-    def __init__(self, port, token="sekret-token", tab="", hello=True):
+    def __init__(self, port, token="sekret-token", tab="", hello=True, extra=None):
         self.ws = B.ws_dial("127.0.0.1", port, "/ws")
         self.ws.sock.settimeout(3)
         self.msgs, self.frames = [], []
         if hello:
-            self.say(t="hello", token=token, tab=tab, w=412, h=800, dpr=2.625)
+            self.say(**dict({"t": "hello", "token": token, "tab": tab, "w": 412, "h": 800, "dpr": 2.625}, **(extra or {})))
 
     def say(self, **m):
         self.ws.send_text(json.dumps(m))
@@ -257,6 +257,8 @@ r = urllib.request.urlopen("http://127.0.0.1:%d/" % web)
 html = r.read().decode()
 if r.status != 200 or "text/html" not in r.headers["Content-Type"] or "<canvas" not in html:
     fail("the viewer page is not served")
+if not all(x in html for x in ('id="mob"', 'id="tab"', 'id="desk"', ">Tablet<")):
+    fail("the page does not offer the three views")
 if "Nueva pestaña" not in html or "Cerrar pestaña" not in html:
     fail("the page cannot open or close tabs")
 if "sekret-token" in html:
@@ -390,16 +392,38 @@ held = until("held metrics", lambda: logged("T1 Emulation.setDeviceMetricsOverri
 if (held["height"], held["deviceScaleFactor"]) != (4000, 0):
     fail("held metrics: %s" % held)
 until("held picture", lambda: logged("T1 Page.captureScreenshot", clip={"x": 0, "y": 120, "width": 240, "height": 4000, "scale": 4}))
+# a tablet's view: a tablet's width, as tall as the phone's screen is to its width, so the picture covers it whole;
+# it says it is a tablet (Android, not "Mobile") and is touched
+p.say(t="mode", m="tab", w=412, h=800, dpr=2.625)
+m = until("tablet metrics", lambda: logged("T1 Emulation.setDeviceMetricsOverride", width=820))
+if (m["height"], m["deviceScaleFactor"], m["mobile"]) != (1592, 0, True):
+    fail("tablet metrics: %s" % m)
+ua = until("tablet ua", lambda: logged("T1 Emulation.setUserAgentOverride"))["userAgent"]
+if "Android" not in ua or "Mobile" in ua or "X11" in ua:
+    fail("tablet user agent: %s" % ua)
+until("tablet picture", lambda: logged("T1 Page.captureScreenshot", clip={"x": 0, "y": 120, "width": 820, "height": 1592, "scale": 1.3189}))
+p.got("view", m="tab", w=820, h=1592)
+# a phone held sideways is a tablet held sideways
+p.say(t="mode", m="tab", w=915, h=412, dpr=2.625)
+until("tablet on its side", lambda: logged("T1 Emulation.setDeviceMetricsOverride", width=1180, height=531))
+p.say(t="mode", m="tab", w=412, h=800, dpr=2.625)
+until("tablet upright again", lambda: logged("T1 Emulation.setDeviceMetricsOverride", width=820, height=1592))
+
+# a computer's view: a computer's width with the phone's shape too, its own user agent, a mouse, no scroll bars
+# (hidden before the size is set, or they take their share), and never fewer pixels than the page has
 p.say(t="mode", m="desk")
-until("clear", lambda: logged("T1 Emulation.clearDeviceMetricsOverride") is not None)
+m = until("computer metrics", lambda: logged("T1 Emulation.setDeviceMetricsOverride", width=1280))
+if (m["height"], m["deviceScaleFactor"], m["mobile"]) != (2485, 0, False):
+    fail("computer metrics: %s" % m)
 until("ua back", lambda: logged("T1 Emulation.setUserAgentOverride", userAgent=""))
 until("touch off", lambda: logged("T1 Emulation.setTouchEmulationEnabled", enabled=False))
-# ...and the page is given back the size it had: Chromium may leave it at the enlarged picture's
-until("true size back", lambda: logged("T1 Emulation.setVisibleSize", width=1000, height=500))
-until("computer picture", lambda: "clip" not in logged("T1 Page.captureScreenshot"))
-until("computer view told", lambda: [m for m in p.msgs if m.get("t") == "view"][-1] == {"t": "view", "m": "desk", "w": 1000, "h": 500} or p.pump() and None)
+until("computer picture", lambda: logged("T1 Page.captureScreenshot", clip={"x": 0, "y": 120, "width": 1280, "height": 2485, "scale": 1}))
+p.got("view", m="desk", w=1280, h=2485)
+if logged("T1 Emulation.setVisibleSize") is not None:
+    fail("the page was given a size back while the phone still looks at it")
 
 # another tab: shown on the computer too, and the picture is now its own; an unknown one changes nothing
+n = len(log())
 p.say(t="tab", id="ZZ")
 p.say(t="tab", id="T2")
 until("activate", lambda: "activate T2" in log())
@@ -407,8 +431,14 @@ p.got("tabs", cur="T2")
 p.frame(b"T2 frame 0")
 if "activate ZZ" in log():
     fail("an unknown tab was activated")
+# the tab it leaves is the computer's again, at the size it had: Chromium may leave it at the enlarged picture's
+until("clear", lambda: any(x.startswith("T1 Emulation.clearDeviceMetricsOverride") for x in log()[n:]))
+until("true size back", lambda: logged("T1 Emulation.setVisibleSize", width=1000, height=500))
+# and the one it takes is seen the same way
+until("T2 as a computer", lambda: logged("T2 Emulation.setDeviceMetricsOverride", width=1280, height=2485, mobile=False))
+p.got("view", m="desk", w=1280, h=2485)
 p.say(t="tap", x=0.1, y=0.1)
-until("tap on T2", lambda: logged("T2 Input.dispatchMouseEvent", type="mousePressed", x=100, y=50))
+until("tap on T2", lambda: logged("T2 Input.dispatchMouseEvent", type="mousePressed", x=128, y=248))
 
 # a new tab: opened the way Chromium asks (PUT), shown, and now the one in hand
 p.say(t="new")
@@ -483,12 +513,19 @@ if gone.got("err")["why"] != "nobrowser":
 
 # a page laid out wider than the phone (no viewport of its own) still fills the phone's width, no more
 v = B.Viewer(None, {"w": 412, "h": 800, "dpr": 2.625}, lambda: False)
-v.mode, v.view, v.at = "mob", (980, 1550), (0, 40)
+v.mode, v.fit, v.view, v.at = "mob", True, (980, 1550), (0, 40)
 if v.shot().get("clip") != {"x": 0, "y": 40, "width": 980, "height": 1550, "scale": 1.1036}:
     fail("a wide page's picture: %s" % v.shot())
-v.mode = "desk"
+v.fit = False
 if "clip" in v.shot():
-    fail("the computer's view is cut")
+    fail("a page nobody asked a view of is cut")
+
+# a phone that says its view in hello gets it from the first picture
+h = Phone(web, tab="T1", extra={"m": "tab", "w": 412, "h": 800, "dpr": 2})
+h.got("view", m="tab", w=820, h=1592)
+if any(m.get("t") == "view" and m.get("m") == "desk" for m in h.msgs):
+    fail("a view the phone did not ask for was shown first")
+h.ws.close()
 
 # which windows are browsers the phone may open, and which tab each shows
 clients = [
