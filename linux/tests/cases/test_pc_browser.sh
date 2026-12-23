@@ -52,6 +52,7 @@ def log(line):
 
 def page(ws, tab):
     state = {"n": 0, "size": (1000, 500), "stuck": None}
+    bar = 15 if tab == "T2" else 0  # T2's page scrolls: the window gives it 15 pixels more than the page counts
     while True:
         op, data = ws.recv()
         if op is None:
@@ -69,13 +70,21 @@ def page(ws, tab):
         elif method == "Page.getLayoutMetrics":
             r = {"cssVisualViewport": {"clientWidth": state["size"][0], "clientHeight": state["size"][1], "pageX": 0, "pageY": 120}}
         elif method == "Emulation.setDeviceMetricsOverride":
-            state["size"] = (p["width"], p["height"])
+            # T2's page asks for a viewport 1120 wide, as Wikipedia's does: a phone's viewport rules give it that
+            fixed = tab == "T2" and p.get("mobile")
+            # and outside those rules the computer's scroll bars take their 15 pixels, unless hidden beforehand
+            bars = 0 if p.get("mobile") or state.get("nobars") else 15
+            state["size"] = (1120, round(p["height"] * 1120 / p["width"])) if fixed else (p["width"] - bars, p["height"] - bars)
+        elif method == "Emulation.setScrollbarsHidden":
+            state["nobars"] = p["hidden"]
         elif method == "Emulation.clearDeviceMetricsOverride":
             state["size"] = state["stuck"] or (1000, 500)
         elif method == "Emulation.setVisibleSize":
-            state["size"], state["stuck"] = (p["width"], p["height"]), None
+            state["size"], state["stuck"] = (p["width"] - bar, p["height"]), None
+        elif method == "Runtime.evaluate" and "innerWidth" in p["expression"]:
+            r = {"result": {"type": "object", "value": [state["size"][0] + bar, state["size"][1]]}}
         elif method == "Browser.getWindowForTarget":
-            r = {"windowId": 1, "bounds": {"width": 1000, "height": 600}}
+            r = {"windowId": 1, "bounds": {"width": 1100, "height": 600}}
         elif method == "Page.getNavigationHistory":
             r = {"currentIndex": 1, "entries": [{"id": 7, "url": "https://a.example/", "title": "A"},
                                                 {"id": 8, "url": "https://www.youtube.com/watch?v=1", "title": "Celebration - YouTube"}]}
@@ -444,11 +453,19 @@ q.frame(b"T2 frame")
 
 # a phone that leaves in its own view leaves the page as the computer had it
 q.say(t="mode", m="mob", w=412, h=800, dpr=2)
+# its page fixes its own width, wider than a phone: it is laid out at the phone's width all the same, without the
+# computer's scroll bar
+until("T2 laid out as wide as the phone", lambda: logged("T2 Emulation.setDeviceMetricsOverride", width=412, height=800, mobile=False))
+until("T2 without scroll bars", lambda: logged("T2 Emulation.setScrollbarsHidden", hidden=True))
 until("T2 phone picture", lambda: logged("T2 Page.captureScreenshot", clip={"x": 0, "y": 120, "width": 412, "height": 800, "scale": 2}))
+q.got("view", m="mob", w=412, h=800)
+if any(m.get("t") == "view" and m.get("w") == 1120 for m in q.msgs):
+    fail("the phone was told the width the page fixed for itself")
 n = len(log())
 q.ws.close()
+until("scroll bars back on leaving", lambda: any(x.startswith("T2 Emulation.setScrollbarsHidden") and json.loads(x.split(" ", 2)[2]) == {"hidden": False} for x in log()[n:]))
 until("metrics dropped on leaving", lambda: any(x.startswith("T2 Emulation.clearDeviceMetricsOverride") for x in log()[n:]))
-until("true size back on leaving", lambda: any(x.startswith("T2 Emulation.setVisibleSize") and json.loads(x.split(" ", 2)[2]) == {"width": 1000, "height": 500} for x in log()[n:]))
+until("true size back on leaving", lambda: any(x.startswith("T2 Emulation.setVisibleSize") and json.loads(x.split(" ", 2)[2]) == {"width": 1015, "height": 500} for x in log()[n:]))
 
 # the link switch: off refuses new viewers and drops the open ones
 open(off, "w").close()

@@ -71,6 +71,7 @@ IDLE = float(os.environ.get("VIVAC_WEB_IDLE", "2"))
 HOT_FOR = 3.0
 QUALITY = 55
 CALL_WAIT = 4.0  # seconds Chromium may take to answer one call
+WIDER = 1.05  # a page this many times the phone's width under a phone's viewport rules does not follow them
 TABS_MAX = 40
 TEXT_MAX = 2000
 PHONE_MSG = 64 * 1024
@@ -473,15 +474,25 @@ class Viewer:
     def emulate(self):
         """The phone's view. Called with busy held."""
         if self.home is None:
-            v = (self.tab.call("Page.getLayoutMetrics") or {}).get("cssVisualViewport") or {}
-            size, win = (int(v.get("clientWidth") or 0), int(v.get("clientHeight") or 0)), self.window(self.tab)
+            # the window's own measure, scroll bar included: that is what setVisibleSize takes back
+            v = ((self.tab.call("Runtime.evaluate", expression="[innerWidth, innerHeight]", returnByValue=True) or {})
+                 .get("result") or {}).get("value")
+            v = v if isinstance(v, list) and len(v) == 2 and all(isinstance(n, (int, float)) for n in v) else (0, 0)
+            size, win = (int(v[0]), int(v[1])), self.window(self.tab)
             # a page larger than its window was left wrong by someone else: not a size to give back
             if 0 < size[0] <= win[0] and 0 < size[1] <= win[1]:
                 self.home = (size, win)
         w, h = self.phone[:2]
         # The density stays the computer's own (0). Frames embedded from other sites ignore an emulated one and
         # are painted a fraction of their size; shot() enlarges the picture instead.
-        self.tab.send("Emulation.setDeviceMetricsOverride", width=w, height=h, deviceScaleFactor=0, mobile=True)
+        self.tab.call("Emulation.setDeviceMetricsOverride", width=w, height=h, deviceScaleFactor=0, mobile=True)
+        # A page that fixes its own width (Wikipedia's 1120) or names none (980) would come out as the computer's
+        # page made small, since nothing here reloads it as a phone would: without a phone's viewport rules it is
+        # laid out as wide as the phone, and without the scroll bar those rules were hiding.
+        v = (self.tab.call("Page.getLayoutMetrics") or {}).get("cssVisualViewport") or {}
+        if int(v.get("clientWidth") or 0) > w * WIDER:
+            self.tab.call("Emulation.setScrollbarsHidden", hidden=True)  # first: it counts when the size is set
+            self.tab.call("Emulation.setDeviceMetricsOverride", width=w, height=h, deviceScaleFactor=0, mobile=False)
         self.tab.send("Emulation.setUserAgentOverride", userAgent=phone_ua(self.ua))
         self.tab.send("Emulation.setTouchEmulationEnabled", enabled=True)
 
@@ -489,6 +500,7 @@ class Viewer:
         """The computer's view again, and the page at its true size. Called with busy held."""
         tab.send("Emulation.setUserAgentOverride", userAgent="")
         tab.send("Emulation.setTouchEmulationEnabled", enabled=False)
+        tab.send("Emulation.setScrollbarsHidden", hidden=False)
         tab.call("Emulation.clearDeviceMetricsOverride")
         # unless the window changed meanwhile, which sets the size right by itself
         if self.home and self.window(tab) == self.home[1]:
