@@ -71,7 +71,9 @@ ask), at most 24 and 16 KB, sent only when it changed. Polling runs only while s
 screen of that one window, any desktop, at most 40 lines of 320 columns and 16 KiB) until unpinned; for an agent with a
 boxed prompt (claude) "l" is its output only, "in" what is typed in the prompt and "foot" the status rows under it;
 for claude "mode" is its permission mode (auto manual edits plan bypass) when its footer shows one. A pinned claude
-also gets "n hist {"w","all":[...]}" (caps.hist): its conversation from its own transcript, the newest prompts (r
+also gets "n queue {"w","q":[...]}" (caps.queue): the prompts waiting in Claude's queue, oldest first, at most 8 of 4000
+characters, whole each time they change (a conversation sent whole starts with none); "s k W up" takes them back into
+the prompt to edit. It also gets "n hist {"w","all":[...]}" (caps.hist): its conversation from its own transcript, the newest prompts (r
 "u"), replies ("a") and tool calls ("t") with stable ids, at most 80 entries and 24000 characters; afterwards only
 "n hist {"w","add":[...]}" with the entries it has not had. "s m W MODE" (caps.mode) presses Shift+Tab in W until
 its footer shows MODE, at most one round of the cycle. The status row "MODEL │ … NN%" gives "model" and "ctx" in
@@ -347,7 +349,7 @@ def load_agents():
 
 AGENTS = load_agents()
 AGENT_BIN = AGENTS.agent_bins() if AGENTS else {}  # the closed map of what "s new" may run
-CAPS = {"v": 1, "sess": 1, "send": 1, "dirs": 1, "edit": 1, "launch": sorted(AGENT_BIN), "snaps": 1, "hist": 1, "mode": 1, "model": 1}
+CAPS = {"v": 1, "sess": 1, "send": 1, "dirs": 1, "edit": 1, "launch": sorted(AGENT_BIN), "snaps": 1, "hist": 1, "mode": 1, "model": 1, "queue": 1}
 SESIONES = os.environ.get("VIVAC_SESIONES") or shutil.which("sesiones") or os.path.expanduser("~/bin/sesiones")
 SYSTEMCTL = os.environ.get("VIVAC_SYSTEMCTL") or "systemctl"
 BUSCTL = os.environ.get("VIVAC_BUSCTL") or "busctl"
@@ -414,6 +416,7 @@ class Client(threading.Thread):
         self.pin = None  # (W, Target) the phone pinned, or None
         self.term_sent = None  # the lines last sent as n term
         self.hist_sent = None  # (W, transcript path, ids) of the conversation last sent as n hist
+        self.queue_sent = []  # the waiting prompts last sent as n queue for that conversation
         self.models_frozen = {}  # W -> the model names last offered to this client for that window
         self.dirs_frozen = None  # [full path] the phone saw in its last "n dirs" answer; "s new" indexes into it
         self.launched_at = None  # monotonic time of this client's last launch
@@ -1144,7 +1147,7 @@ class HyprFeed:
     def __init__(self):
         self.lock = threading.Lock()
         self.subs = []
-        self.hist_cache = {}  # W -> ((path, size, mtime), entries)
+        self.hist_cache = {}  # W -> ((path, size, mtime), entries, queue)
         self.model = None
         self.trust = None  # (folder, monotonic deadline): a session the phone opened there may stop at Claude's trust dialog
         self.stop = None
@@ -1395,7 +1398,8 @@ class HyprFeed:
 
     def hist_tick(self, pinned):
         """n hist for each pinned claude window whose transcript changed: all of it the first time (or after the
-        session changed), then only the entries the phone has not had."""
+        session changed), then only the entries the phone has not had. Then n queue, the prompts waiting in Claude's
+        queue, whole whenever they changed; a conversation sent whole starts with none."""
         read = {}
         for client, (w, target) in pinned:
             if target.agent != "claude":
@@ -1411,31 +1415,36 @@ class HyprFeed:
                 if key is None:
                     read[w] = None
                 elif cached and cached[0] == key:
-                    read[w] = (path, cached[1])
+                    read[w] = (path, cached[1], cached[2])
                 else:
-                    entries = AGENTS.read_history(path)
-                    if entries is not None:
-                        self.hist_cache[w] = (key, entries)
-                    read[w] = (path, entries) if entries is not None else None
+                    talk = AGENTS.read_talk(path)
+                    if talk is not None:
+                        self.hist_cache[w] = (key, talk[0], talk[1])
+                    read[w] = (path, talk[0], talk[1]) if talk is not None else None
             got = read[w]
             if got is None:
                 continue
-            path, entries = got
+            path, entries, queue = got
             with self.lock:
                 if client not in self.subs or not client.pin or client.pin[0] != w or link_is_off():
                     continue
                 sent = client.hist_sent
                 ids = [e["id"] for e in entries]
+                out = []
                 if sent is None or sent[0] != w or sent[1] != path:
-                    frame = {"w": w, "all": entries}
+                    out.append(encode_n("hist", {"w": w, "all": entries}))
+                    client.hist_sent, client.queue_sent = (w, path, ids), []
                 else:
                     had = set(sent[2])
                     new = [e for e in entries if e["id"] not in had]
-                    if not new:
-                        continue
-                    frame = {"w": w, "add": new}
-                client.hist_sent = (w, path, ids if sent is None or sent[0] != w or sent[1] != path else list(sent[2])[-400:] + [e["id"] for e in frame["add"]])
-                self.write(client, [encode_n("hist", frame)])
+                    if new:
+                        out.append(encode_n("hist", {"w": w, "add": new}))
+                        client.hist_sent = (w, path, list(sent[2])[-400:] + [e["id"] for e in new])
+                if queue != client.queue_sent:
+                    out.append(encode_n("queue", {"w": w, "q": queue}))
+                    client.queue_sent = queue
+                if out:
+                    self.write(client, out)
 
     def sweep_text(self, stop):
         """Starts one read per kitty window the subscribers look at (only windows with a socket, only the

@@ -716,6 +716,7 @@ def set_model(target, name):
 # reject a JSON over 131072 units, and HIST_HEAD is what the frame takes around its entries.
 HIST_ITEMS, HIST_CHARS, HIST_TEXT, HIST_TAIL = 80, 48000, 12000, 1_500_000
 HIST_WIRE, HIST_HEAD = 120000, 128
+QUEUE_ITEMS, QUEUE_TEXT = 8, 4000
 SURROGATE = re.compile("[\ud800-\udfff]")  # only a lone one survives json.loads, and it can not be encoded
 SESSION_ID = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$")
 REMINDER = re.compile(r"<system-reminder>.*?</system-reminder>", re.S)
@@ -831,8 +832,39 @@ def transcript_path(pid, home=None):
     return next((p for p in (os.path.join(root, d, sid + ".jsonl") for d in folders) if os.path.isfile(p)), None)
 
 
-def read_history(path):
-    """history() of the last HIST_TAIL bytes of the transcript at PATH; None when it can not be read."""
+def queued(lines):
+    """Pure. The prompts waiting in Claude's queue after transcript LINES, oldest first: its queue operations replayed
+    (enqueue adds, dequeue takes the oldest, remove takes that one, popAll empties it: the person took them back into
+    the prompt). The newest QUEUE_ITEMS, each cut to QUEUE_TEXT."""
+    waiting = []
+    for raw in lines:
+        if "queue-operation" not in raw:
+            continue
+        try:
+            o = json.loads(raw)
+        except ValueError:
+            continue
+        if not isinstance(o, dict) or o.get("type") != "queue-operation":
+            continue
+        op, content = o.get("operation"), o.get("content")
+        if op == "enqueue":
+            waiting.append(content)
+        elif op == "dequeue":
+            del waiting[:1]
+        elif op == "remove" and content in waiting:
+            waiting.remove(content)
+        elif op == "popAll":
+            waiting = []
+    out = []
+    for content in waiting:
+        t = _prompt(content)
+        if t:
+            out.append(t if _units(t) <= QUEUE_TEXT else t.encode("utf-16-le")[:2 * (QUEUE_TEXT - 1)].decode("utf-16-le", "ignore") + "…")
+    return out[-QUEUE_ITEMS:]
+
+
+def read_talk(path):
+    """(history(), queued()) of the last HIST_TAIL bytes of the transcript at PATH; None when it can not be read."""
     try:
         with open(path, "rb") as f:
             f.seek(0, os.SEEK_END)
@@ -842,7 +874,14 @@ def read_history(path):
     except OSError:
         return None
     lines = data.decode("utf-8", "replace").splitlines()
-    return history(lines[1:] if size > HIST_TAIL else lines)
+    lines = lines[1:] if size > HIST_TAIL else lines
+    return history(lines), queued(lines)
+
+
+def read_history(path):
+    """history() of the last HIST_TAIL bytes of the transcript at PATH; None when it can not be read."""
+    talk = read_talk(path)
+    return talk[0] if talk else None
 
 
 def agent_pid(window):

@@ -315,6 +315,24 @@ with open(big, "w") as f:
 check([e["id"] for e in mod.read_history(big)] == [e["id"] for e in mod.history(LOG)], "only the tail of a big file is read")
 check(mod.read_history(os.path.join(home, "missing.jsonl")) is None, "a missing file gives None")
 
+# --- the prompts waiting in Claude's queue, from the queue operations of its transcript ----------------------------
+def qop(op, content=None):
+    return jl(type="queue-operation", operation=op, **({} if content is None else {"content": content}))
+check(mod.queued(LOG) == [], "no queue operations: nothing waits")
+QUEUE = [qop("enqueue", "one"), qop("enqueue", "two\n<system-reminder>x</system-reminder>"), "{not json", qop("enqueue", "three")]
+check(mod.queued(QUEUE) == ["one", "two", "three"], "enqueue: %r" % mod.queued(QUEUE))
+check(mod.queued(QUEUE + [qop("dequeue")]) == ["two", "three"], "dequeue takes the oldest")
+check(mod.queued(QUEUE + [qop("remove", "two\n<system-reminder>x</system-reminder>")]) == ["one", "three"], "remove takes that one")
+check(mod.queued(QUEUE + [qop("remove", "gone")]) == ["one", "two", "three"], "removing what is not there changes nothing")
+check(mod.queued(QUEUE + [qop("popAll", "one\ntwo\nthree"), qop("enqueue", "edited")]) == ["edited"], "popAll empties it (the person took them back to edit)")
+check(mod.queued([qop("dequeue"), qop("enqueue", "late")]) == ["late"], "a dequeue whose enqueue is before the tail is ignored")
+check(mod.queued([qop("enqueue", [{"type": "text", "text": "blocks"}]), qop("enqueue", 7), qop("enqueue", "  ")]) == ["blocks"], "content blocks are read; other content waits unseen")
+many = mod.queued([qop("enqueue", "q%d " % i + "\U0001f600" * 5000) for i in range(20)])
+check(len(many) == mod.QUEUE_ITEMS and many[-1].startswith("q19 ") and all(units(t) <= mod.QUEUE_TEXT for t in many), "the newest few, each cut: %d" % len(many))
+open(log, "a").write(qop("enqueue", "waiting") + "\n")
+check(mod.read_talk(log) == (mod.history(LOG), ["waiting"]), "read_talk reads the conversation and the queue")
+check(mod.read_talk(os.path.join(home, "missing.jsonl")) is None, "a missing file gives None")
+
 PLACEHOLDER = '● done\n─────\n❯ Try "create a util logging.py that…"\n─────\n  Opus 5.6 │ proj\n'
 check(mod.split_term("claude", mod._clean(PLACEHOLDER))[1] == "", "Claude's grey example in an empty box is no typed text: %r" % (mod.split_term("claude", mod._clean(PLACEHOLDER))[1],))
 check(mod.split_term("claude", mod._clean(PLACEHOLDER.replace("Try ", "please Try ")))[1].startswith("please"), "real text that mentions Try stays")

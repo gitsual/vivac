@@ -171,7 +171,7 @@ kinds = [l.split(" ", 2)[1] for l in a.lines]
 if kinds[:3] != ["caps", "snap", "sess"]: fail("order after n on: %r" % kinds)
 caps = jn(a.lines[0])
 power = caps.pop("power", None)
-if caps != {"v": 1, "sess": 1, "send": 1, "dirs": 1, "edit": 1, "launch": ["claude", "codex"], "snaps": 1, "hist": 1, "mode": 1, "model": 1}: fail("caps: %r" % caps)
+if caps != {"v": 1, "sess": 1, "send": 1, "dirs": 1, "edit": 1, "launch": ["claude", "codex"], "snaps": 1, "hist": 1, "mode": 1, "model": 1, "queue": 1}: fail("caps: %r" % caps)
 if not isinstance(power, list) or not set(power) <= {"off", "reboot", "suspend"}: fail("caps power: %r" % power)
 sess = jn(a.kind("sess")[0])["s"]
 by = {x["w"]: x for x in sess}
@@ -239,6 +239,21 @@ h = jn(raw)
 if len(raw[len("n hist "):].encode("utf-16-le")) // 2 > 131072: fail("an installed phone rejects the frame")
 if [(e["id"], e["r"]) for e in h["add"]] != [("aaaa0004", "a")] or not h["add"][0]["t"][:4000].strip(): fail("old phone entry: %r" % h["add"][0]["id"])
 if h["add"][0]["t"] != long_reply + "\ufffd": fail("the long reply was not sent whole: %d" % len(h["add"][0]["t"]))
+# 4b'. n queue: the prompts waiting in Claude's queue, whole each time it changes, and never when it did not
+if a.kind("queue"): fail("an empty queue was announced: %r" % a.kind("queue"))
+def qop(op, content=None):
+    open(log, "a").write(json.dumps(dict({"type": "queue-operation", "operation": op}, **({} if content is None else {"content": content}))) + "\n")
+n0 = len(a.lines)
+qop("enqueue", "luego esto"); qop("enqueue", "y esto")
+q = jn(a.wait_after(n0, lambda l: l.startswith("n queue ")))
+if q != {"w": "0xa1:1", "q": ["luego esto", "y esto"]}: fail("n queue: %r" % q)
+if len(a.kind("hist")) != 3: fail("a queue change resent the conversation: %d" % len(a.kind("hist")))
+n0 = len(a.lines)
+qop("popAll", "luego esto\ny esto")
+q = jn(a.wait_after(n0, lambda l: l.startswith("n queue ")))
+if q != {"w": "0xa1:1", "q": []}: fail("n queue emptied: %r" % q)
+a.pump(1.0)
+if len(a.kind("queue")) != 2: fail("an unchanged queue was sent again: %d" % len(a.kind("queue")))
 # 4c. s m: shift+tab until the footer shows that mode; a mode it does not know presses nothing
 k0 = len(kcalls("send-key"))
 a.send("s m 0xa1:1 nonsense"); a.send("s m 0xdead:1 plan"); a.pump(0.8)
