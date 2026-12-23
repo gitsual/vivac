@@ -40,7 +40,7 @@ class ComposerCardTest {
                 text,
                 Type.body,
                 Modifier.testTag("card"),
-                stop = { Button("stop") },
+                attach = { Button("stop") },
                 field = { m ->
                     BasicTextField(text, { text = it }, m.heightIn(min = 48.dp).testTag("field"), textStyle = Type.body,
                         decorationBox = { inner -> Box(Modifier.heightIn(min = 48.dp).padding(horizontal = 14.dp, vertical = 12.dp), contentAlignment = Alignment.CenterStart) { inner() } })

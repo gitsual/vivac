@@ -495,9 +495,11 @@ private fun AskButton(label: String, enabled: Boolean, description: String, onCl
 }
 
 /**
- * Esc, the message field, the mic and Enviar; all go to window [w] by name, and none exists for Ctrl+C. With [mirror]
- * (`caps.edit`) the field IS the agent's prompt: it shows what is typed there ([remote]) and each change edits it, so
- * Enviar only presses Enter. Without it the field is sent as a line, then Enter.
+ * The message field, the mic and Enviar; all go to window [w] by name, and none exists for Ctrl+C. While the agent
+ * can be halted ([stoppable]) and nothing is typed, Enviar is a stop square that presses Esc; text brings Enviar back,
+ * so a message can still be queued. With [mirror] (`caps.edit`) the field IS the agent's prompt: it shows what is
+ * typed there ([remote]) and each change edits it, so Enviar only presses Enter. Without it the field is sent as a
+ * line, then Enter.
  */
 @Composable
 internal fun Composer(
@@ -590,8 +592,6 @@ internal fun Composer(
         text,
         Type.body,
         modifier.testTag("composer-card"),
-        // A stop square: it presses Esc, which halts the agent; only lit while there is something to halt.
-        stop = if (held) null else ({ IconButton(Glyph.STOP, "Detener (Esc)", enabled && stoppable) { session.key(w, "esc") } }),
         field = if (held) null else { place ->
             BasicTextField(
                 field,
@@ -618,7 +618,11 @@ internal fun Composer(
             else -> null
         },
         mic = { MicButton(voice, w, enabled && voice != null, held) },
-        send = { IconButton(Glyph.SEND, "Enviar", enabled && !held && (mirror || text.isNotEmpty()), primary = true) { send() } },
+        send = {
+            // One button, two faces: with something to halt and nothing to send it presses Esc, which halts the agent.
+            if (stoppable && text.isEmpty()) IconButton(Glyph.STOP, "Detener (Esc)", enabled && !held, primary = true) { session.key(w, "esc") }
+            else IconButton(Glyph.SEND, "Enviar", enabled && !held && (mirror || text.isNotEmpty()), primary = true) { send() }
+        },
     )
 }
 

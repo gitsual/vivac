@@ -46,7 +46,7 @@ internal fun Modifier.leavingRoomForTerminal(gap: Dp) = layout { measurable, con
 }
 
 /**
- * The bordered card of the message field and its buttons. While [text] takes one line beside them, [stop], [field],
+ * The bordered card of the message field and its buttons. While [text] takes one line beside them, [attach], [field],
  * [mic] and [send] share a row; from two lines the field takes the whole width and the buttons sit in a row below it.
  * The card is meant to be anchored at its bottom, so the buttons stay on the same spot of the screen in both forms.
  * The same children are only placed differently, so the field keeps its focus and cursor. Without a [field], [strip]
@@ -57,7 +57,7 @@ internal fun ComposerCard(
     text: String,
     textStyle: TextStyle,
     modifier: Modifier = Modifier,
-    stop: (@Composable () -> Unit)? = null,
+    attach: (@Composable () -> Unit)? = null,
     field: (@Composable (Modifier) -> Unit)? = null,
     strip: (@Composable () -> Unit)? = null,
     mic: @Composable () -> Unit,
@@ -66,7 +66,7 @@ internal fun ComposerCard(
     val measurer = rememberTextMeasurer()
     Layout(
         content = {
-            if (stop != null) Box(Modifier.layoutId("stop")) { stop() }
+            if (attach != null) Box(Modifier.layoutId("attach")) { attach() }
             if (field != null) field(Modifier.layoutId("field"))
             if (strip != null) Box(Modifier.layoutId("strip"), propagateMinConstraints = true) { strip() }
             Box(Modifier.layoutId("mic")) { mic() }
@@ -81,13 +81,13 @@ internal fun ComposerCard(
         val width = constraints.maxWidth
         val inner = width - 2 * edge
         val square = Constraints.fixed(button, button)
-        val stopAt = child("stop")?.measure(square)
+        val attachAt = child("attach")?.measure(square)
         val micAt = child("mic")!!.measure(square)
         val sendAt = child("send")!!.measure(square)
         val sendX = width - edge - button
         val micX = sendX - gap - button
-        val afterStop = edge + if (stopAt != null) button + gap else 0
-        val between = micX - gap - afterStop
+        val afterAttach = edge + if (attachAt != null) button + gap else 0
+        val between = micX - gap - afterAttach
         val input = child("field")
         val stripChild = child("strip")
         val stacked = input != null && (stripChild != null || text.length > SURELY_LONG ||
@@ -100,9 +100,9 @@ internal fun ComposerCard(
         val height = 2 * edge + if (stacked) body + button else maxOf(body, button)
         layout(width, height) {
             val row = height - edge - button
-            typed?.place(if (stacked) edge else afterStop, edge)
-            stripAt?.place(afterStop, row)
-            stopAt?.place(edge, row)
+            typed?.place(if (stacked) edge else afterAttach, edge)
+            stripAt?.place(afterAttach, row)
+            attachAt?.place(edge, row)
             micAt.place(micX, row)
             sendAt.place(sendX, row)
         }

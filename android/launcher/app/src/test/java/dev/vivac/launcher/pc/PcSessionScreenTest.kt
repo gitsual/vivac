@@ -346,17 +346,39 @@ class PcSessionScreenTest {
     }
 
     @Test
-    fun `Detener is a 48 dp stop square that only works while Claude works, and there is no control for Ctrl C`() {
+    fun `while Claude works with nothing typed, Enviar turns into a 48 dp stop square that presses Esc, and there is no control for Ctrl C`() {
         setUp(entry(w, "working", "api"))
+        compose.onAllNodesWithContentDescription("Enviar").assertCountEquals(0)
         compose.onNodeWithContentDescription("Detener (Esc)").assertHeightIsAtLeast(48.dp).performClick()
         assertEquals(listOf("s k $w esc"), sent)
         compose.onAllNodesWithText("Ctrl", substring = true, ignoreCase = true).assertCountEquals(0)
     }
 
     @Test
-    fun `with Claude waiting there is nothing to stop`() {
+    fun `with Claude waiting there is nothing to stop, only Enviar`() {
         setUp(entry(w, "turn", "api"))
-        compose.onNodeWithContentDescription("Detener (Esc)").assertIsNotEnabled()
+        compose.onAllNodesWithContentDescription("Detener (Esc)").assertCountEquals(0)
+        compose.onNodeWithContentDescription("Enviar").assertIsDisplayed()
+    }
+
+    @Test
+    fun `text typed while Claude works brings Enviar back in the same spot, and emptying it brings the stop back`() {
+        setUp(entry(w, "working", "api"))
+        val stop = rootBounds("Detener (Esc)")
+        compose.onNodeWithTag("composer").performTextInput("ls")
+        compose.onAllNodesWithContentDescription("Detener (Esc)").assertCountEquals(0)
+        assertEquals(stop, rootBounds("Enviar"))
+        compose.onNodeWithContentDescription("Enviar").performClick()
+        assertEquals(listOf("s t $w ls", "s k $w enter"), sent)
+        compose.onNodeWithContentDescription("Detener (Esc)").assertIsDisplayed()
+    }
+
+    @Test
+    fun `nothing sits to the left of the message field`() {
+        setUp(entry(w, "working", "api"))
+        val card = compose.onNodeWithTag("composer-card").fetchSemanticsNode().boundsInRoot
+        val field = compose.onNodeWithTag("composer").fetchSemanticsNode().boundsInRoot
+        assertEquals(card.left + 4 * compose.density.density, field.left, 1f)
     }
 
     @Test
@@ -510,7 +532,8 @@ class PcSessionScreenTest {
         setUp(entry("0xabc:8", "turn", "other"))
         compose.onNodeWithText("Sesión cerrada").assertIsDisplayed()
         compose.onNodeWithTag("composer").assertIsNotEnabled()
-        compose.onNodeWithContentDescription("Detener (Esc)").assertIsNotEnabled()
+        compose.onAllNodesWithContentDescription("Detener (Esc)").assertCountEquals(0)
+        compose.onNodeWithContentDescription("Enviar").assertIsNotEnabled()
     }
 
     private val full = """{"v":1,"sess":1,"send":1,"hist":1,"mode":1}"""
@@ -722,9 +745,9 @@ class PcSessionScreenTest {
 
     @Test
     @Config(qualifiers = "w411dp-h915dp")
-    fun `stop, mic and send stay on the same spot from one line to twenty`() {
+    fun `mic and send stay on the same spot from one line to twenty`() {
         setUp(entry(w, "working", "api"))
-        val buttons = listOf("Detener (Esc)", "Dictar", "Enviar")
+        val buttons = listOf("Dictar", "Enviar")
         compose.onNodeWithTag("composer").performTextInput("ls")
         val one = buttons.map(::rootBounds)
         compose.onNodeWithTag("composer").performTextReplacement(long)
