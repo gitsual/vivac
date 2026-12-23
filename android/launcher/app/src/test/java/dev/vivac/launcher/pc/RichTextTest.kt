@@ -5,6 +5,7 @@ import dev.vivac.launcher.pc.MdBlock.Heading
 import dev.vivac.launcher.pc.MdBlock.Items
 import dev.vivac.launcher.pc.MdBlock.Para
 import dev.vivac.launcher.pc.MdBlock.Quote
+import dev.vivac.launcher.pc.MdBlock.Table
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotSame
 import org.junit.Assert.assertSame
@@ -47,10 +48,31 @@ class RichTextTest {
     }
 
     @Test
-    fun `raw html, definitions and tables stay as their source`() {
+    fun `raw html and definitions stay as their source`() {
         assertEquals("<b>x</b>", (one("<b>x</b>") as Para).spans.joinToString("") { it.text })
         assertEquals(p("<div>\nhi\n</div>"), one("<div>\nhi\n</div>"))
-        assertEquals(Code("| h | i |\n|---|---|\n| 1 | 2 |"), one("| h | i |\n|---|---|\n| 1 | 2 |"))
+    }
+
+    @Test
+    fun `a table is its cells, every row as wide as its head`() {
+        assertEquals(
+            Table(listOf(listOf(run("h")), listOf(run("i", bold = true))), listOf(listOf(listOf(run("1")), listOf(run("2", code = true))))),
+            one("| h | **i** |\n|---|:-:|\n| 1 | `2` |"),
+        )
+        val ragged = one("| a | b | c |\n|---|---|---|\n| 1 |\n| 1 | 2 | 3 | 4 |") as Table
+        assertEquals(listOf(listOf("1", "", ""), listOf("1", "2", "3")), ragged.rows.map { row -> row.map { cell -> cell.joinToString("") { it.text } } })
+        val piped = one("| a \\| b | c |\n|---|---|\n| [x](https://e.org) | y z |") as Table
+        assertEquals(listOf("a | b", "c"), piped.head.map { cell -> cell.joinToString("") { it.text } })
+        assertEquals(listOf(listOf(run("x", link = "https://e.org")), listOf(run("y z"))), piped.rows.single())
+    }
+
+    @Test
+    fun `a table needs no blank line before it, and what follows it is not part of it`() {
+        val blocks = md("Resumen:\n| a | b |\n|---|---|\n| 1 | 2 |\n\nfin")
+        assertEquals(listOf(p("Resumen:"), Table(listOf(listOf(run("a")), listOf(run("b"))), listOf(listOf(listOf(run("1")), listOf(run("2"))))), p("fin")), blocks)
+        val listed = md("- uno\n\n| a | b |\n|---|---|\n| 1 | 2 |")
+        assertTrue(listed.last() is Table)
+        assertEquals(Code("| a | b |\n|---|---|"), one("```\n| a | b |\n|---|---|\n```"))
     }
 
     @Test

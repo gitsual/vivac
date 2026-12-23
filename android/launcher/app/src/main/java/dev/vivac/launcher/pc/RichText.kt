@@ -20,6 +20,9 @@ sealed interface MdBlock {
         data class Item(val checked: Boolean?, val blocks: List<MdBlock>)
     }
 
+    /** A table: [head] and every row hold one cell (its runs) per column. */
+    data class Table(val head: List<List<MdSpan.Run>>, val rows: List<List<List<MdSpan.Run>>>) : MdBlock
+
     data object Rule : MdBlock
 }
 
@@ -58,6 +61,7 @@ private fun MdBlock.visible(): Boolean = when (this) {
     is MdBlock.Code -> text.isNotBlank()
     is MdBlock.Quote -> blocks.any { it.visible() }
     is MdBlock.Items -> items.any { item -> item.blocks.any { it.visible() } }
+    is MdBlock.Table -> (rows + listOf(head)).any { row -> row.any { cell -> cell.any { it.text.isNotBlank() } } }
     MdBlock.Rule -> true
 }
 
@@ -100,12 +104,30 @@ private class Walk(private val src: String, private val root: ASTNode) {
                     .joinToString("") { it.text().removePrefix("    ") }.trimEnd(),
             )
             Tok.HORIZONTAL_RULE -> MdBlock.Rule
-            // Tables are drawn as their aligned source for now, which scrolls sideways like any code.
-            GFMElementTypes.TABLE -> MdBlock.Code(node.text().trimEnd())
+            GFMElementTypes.TABLE -> table(node)
             El.BLOCK_QUOTE -> if (depth >= MAX_DEPTH) source(node) else MdBlock.Quote(blocks(node.children, depth + 1))
             El.ORDERED_LIST, El.UNORDERED_LIST -> if (depth >= MAX_DEPTH) source(node) else list(node, depth + 1)
             else -> source(node)
         }
+    }
+
+    /** Every row gets as many cells as the head: missing ones are empty, extra ones go. */
+    private fun table(node: ASTNode): MdBlock {
+        fun cells(row: ASTNode) = row.children.filter { it.type == GFMTokenTypes.CELL }.map { trimmed(spans(it.children, Style())) }
+        val head = node.child(GFMElementTypes.HEADER)?.let(::cells).orEmpty()
+        if (head.isEmpty()) return MdBlock.Code(node.text().trimEnd())
+        val rows = node.children.filter { it.type == GFMElementTypes.ROW }.map { row ->
+            cells(row).let { c -> List(head.size) { c.getOrElse(it) { emptyList() } } }
+        }
+        return MdBlock.Table(head, rows)
+    }
+
+    /** A cell's runs without the spaces that pad it. */
+    private fun trimmed(runs: List<MdSpan.Run>): List<MdSpan.Run> {
+        val out = runs.toMutableList()
+        if (out.isNotEmpty()) out[0] = out[0].copy(text = out[0].text.trimStart())
+        if (out.isNotEmpty()) out[out.lastIndex] = out.last().copy(text = out.last().text.trimEnd())
+        return out.filter { it.text.isNotEmpty() }
     }
 
     private fun source(node: ASTNode) = MdBlock.Para(listOf(plain(node.text().trimEnd())))

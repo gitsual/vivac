@@ -7,6 +7,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -26,6 +27,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.contentDescription
@@ -42,6 +44,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.withLink
 import androidx.compose.ui.text.withStyle
+import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import dev.vivac.launcher.theme.Brand
@@ -108,6 +111,7 @@ private fun Block(block: MdBlock, color: Color, tap: (String) -> Unit) {
                 }
             }
         }
+        is MdBlock.Table -> Table(block, color, tap)
         MdBlock.Rule -> Box(Modifier.fillMaxWidth().height(1.dp).background(Brand.noche850).testTag("md-rule"))
     }
 }
@@ -162,4 +166,97 @@ private fun AnnotatedString.Builder.styled(run: MdSpan.Run) {
     )
     if (run.code) style = style.copy(fontFamily = Faces.mono, fontSize = 14.sp, background = Brand.noche900)
     withStyle(style) { append(run.text) }
+}
+
+/** Narrower than this a column cannot hold a word: the table is then drawn row by row. */
+private val MIN_COLUMN = 64.dp
+private val CELL_PAD = 8.dp
+
+/**
+ * A table that always fits the width it is given, whatever its size: columns share the width by what they hold and
+ * their text wraps; with more columns than fit, every row becomes a card of "head: value" lines.
+ */
+@Composable
+private fun Table(table: MdBlock.Table, color: Color, tap: (String) -> Unit) {
+    BoxWithConstraints(Modifier.fillMaxWidth()) {
+        if (maxWidth / table.head.size < MIN_COLUMN) Records(table, color, tap) else Grid(table, color, tap)
+    }
+}
+
+@Composable
+private fun Grid(table: MdBlock.Table, color: Color, tap: (String) -> Unit) {
+    val columns = table.head.size
+    val cell = Type.small.copy(color = color)
+    Layout(
+        content = {
+            Box(Modifier.background(Brand.noche900))
+            table.head.forEach { Spans(it, cell.copy(fontWeight = FontWeight.Bold), tap, Modifier.padding(CELL_PAD)) }
+            table.rows.forEach { row -> row.forEach { Spans(it, cell, tap, Modifier.padding(CELL_PAD)) } }
+            repeat(table.rows.size) { Box(Modifier.background(Brand.noche850)) }
+        },
+        modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp)).testTag("md-table"),
+    ) { measurables, constraints ->
+        val width = constraints.maxWidth
+        val cells = measurables.subList(1, 1 + columns * (table.rows.size + 1))
+        val wanted = IntArray(columns) { c -> cells.filterIndexed { i, _ -> i % columns == c }.maxOf { it.maxIntrinsicWidth(Constraints.Infinity) } }
+        val widths = shareWidth(wanted, width)
+        val placed = cells.mapIndexed { i, m -> m.measure(Constraints.fixedWidth(widths[i % columns])) }
+        val heights = placed.chunked(columns).map { row -> row.maxOf { it.height } }
+        val line = 1.dp.roundToPx()
+        val head = measurables.first().measure(Constraints.fixed(width, heights.first()))
+        val rules = measurables.drop(1 + cells.size).map { it.measure(Constraints.fixed(width, line)) }
+        layout(width, heights.sum()) {
+            head.place(0, 0)
+            var y = 0
+            placed.chunked(columns).forEachIndexed { r, row ->
+                var x = 0
+                row.forEachIndexed { c, p -> p.place(x, y); x += widths[c] }
+                y += heights[r]
+                rules.getOrNull(r)?.takeIf { r < heights.lastIndex }?.place(0, y - line)
+            }
+        }
+    }
+}
+
+/**
+ * The columns' widths, summing [total]: a column that wants less than an even share keeps what it wants, and the
+ * others split the rest by what they want; when everything fits, the spare width is split the same way.
+ */
+internal fun shareWidth(wanted: IntArray, total: Int): IntArray {
+    val out = IntArray(wanted.size)
+    var open = wanted.indices.toList()
+    var left = total
+    while (open.isNotEmpty()) {
+        val even = left / open.size
+        val small = open.filter { wanted[it] <= even }
+        if (small.isEmpty() || small.size == open.size) break
+        small.forEach { out[it] = wanted[it]; left -= wanted[it] }
+        open = open - small.toSet()
+    }
+    val sum = open.sumOf { wanted[it].toLong() }.coerceAtLeast(1)
+    var given = 0
+    open.forEachIndexed { i, c ->
+        out[c] = if (i == open.lastIndex) left - given else (left * wanted[c].toLong() / sum).toInt()
+        given += out[c]
+    }
+    return out
+}
+
+@Composable
+private fun Records(table: MdBlock.Table, color: Color, tap: (String) -> Unit) {
+    Column(Modifier.fillMaxWidth().testTag("md-table-rows"), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        table.rows.forEach { row ->
+            Column(
+                Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp)).background(Brand.noche900).padding(CELL_PAD),
+                verticalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+                row.forEachIndexed { c, value ->
+                    if (value.isNotEmpty()) Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Spans(table.head[c], Type.small, tap, Modifier.weight(1f))
+                        Spans(value, Type.small.copy(color = color), tap, Modifier.weight(2f))
+                    }
+                }
+            }
+        }
+    }
 }
