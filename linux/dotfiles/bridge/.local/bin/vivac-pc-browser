@@ -277,6 +277,14 @@ def windows(clients, tabs):
     return sorted(out, key=lambda r: (r["ws"], r["a"]))
 
 
+def sessions(clients, tabs):
+    """Those windows as rows of the phone's list of sessions (n sess): agent "web", and a window id no kitty window
+    has (ADDR:0), so nothing meant for an agent's terminal can ever be sent to one."""
+    hosts = {t["id"]: t.get("host", "") for t in tabs or []}
+    return [{"w": r["a"] + ":0", "a": r["a"], "ws": r["ws"], "agent": "web", "state": "", "title": r["title"][:80],
+             "last": hosts.get(r["tab"], ""), "dir": ""} for r in windows(clients, tabs)]
+
+
 # ------------------------------------------------------------------ Chromium
 
 def cdp_get(path, timeout=1.5):

@@ -414,6 +414,13 @@ if rows != [{"a": "0xc", "ws": 2, "title": "Something else", "tab": ""},
     fail("windows: %s" % rows)
 if B.windows(clients, None) != []:
     fail("windows without Chromium's port")
+# ...as rows of the phone's list of sessions: an agent of its own kind, never a kitty window's id
+recs = B.sessions(clients, tabs)
+if recs != [{"w": "0xc:0", "a": "0xc", "ws": 2, "agent": "web", "state": "", "title": "Something else", "last": "", "dir": ""},
+            {"w": "0xa:0", "a": "0xa", "ws": 5, "agent": "web", "state": "", "title": "Celebration - YouTube", "last": "www.youtube.com", "dir": ""}]:
+    fail("sessions: %s" % recs)
+if B.sessions(clients, None) != []:
+    fail("sessions without Chromium's port")
 print("ok")
 CHECK
 python3 "$sandbox/check.py" "$tool" "$web_port" "$dead_web" "$sandbox/calls" "$sandbox/link-off" ||

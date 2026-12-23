@@ -117,6 +117,12 @@ a f|x|m ADDR [N] focuses, closes or moves a window (vivac-pc-windows checks it i
 one of the phone's); no reply, the result arrives as a delta. "i? ADDR" asks for
 a picture: "i ADDR <nbytes>\\n" + a JPEG (at most 2 MiB), or "i ADDR none\\n".
 
+The computer's browser (vivac-pc-browser, whose docstring is the protocol): its windows are rows of n sess with
+agent "web" and w "ADDR:0" (no kitty window has id 0, so every s verb refuses them), and n caps carries "webat",
+"ADDRESS:PORT" of the viewer as that phone reaches this computer (port VIVAC_WEB_PORT, 8225, on the same addresses
+as the pad, 127.0.0.1 through its own adb reverse). The phone opens http://ADDRESS:PORT/#TOKEN in a web view or in
+its browser.
+
 It listens on 127.0.0.1 (the phone reaches it through adb reverse over the USB
 cable), on this computer's Tailscale address and on its LAN addresses, never on
 0.0.0.0. Port 8224 (VIVAC_SCREEN_PORT) is the screen relay: the same addresses
@@ -353,24 +359,30 @@ def clamp(n):
     return max(-CLAMP, min(CLAMP, n))
 
 
-def load_agents():
-    """vivac-pc-agents (the classifier and the targeted send), loaded once from beside this file; None when it
-    cannot be: the pad then never advertises sessions and the phone stays in its fallback."""
+def load_beside(name, lack):
+    """A script from beside this file, loaded once as a module; None when it cannot be."""
     import importlib.machinery
     import importlib.util
     try:
-        path = os.path.join(os.path.dirname(os.path.realpath(__file__)), "vivac-pc-agents")
-        loader = importlib.machinery.SourceFileLoader("vivac_pc_agents", path)
-        spec = importlib.util.spec_from_loader("vivac_pc_agents", loader)
+        path = os.path.join(os.path.dirname(os.path.realpath(__file__)), name)
+        loader = importlib.machinery.SourceFileLoader(name.replace("-", "_"), path)
+        spec = importlib.util.spec_from_loader(name.replace("-", "_"), loader)
         mod = importlib.util.module_from_spec(spec)
         loader.exec_module(mod)
         return mod
     except (OSError, ImportError, SyntaxError) as e:
-        print("vivac-pc-pad: no sessions: %s" % e, file=sys.stderr)
+        print("vivac-pc-pad: no %s: %s" % (lack, e), file=sys.stderr)
         return None
 
 
+def load_agents():
+    """vivac-pc-agents (the classifier and the targeted send); without it the pad never advertises sessions and the
+    phone stays in its fallback."""
+    return load_beside("vivac-pc-agents", "sessions")
+
+
 AGENTS = load_agents()
+WEB = load_beside("vivac-pc-browser", "browser")  # the computer's browser on the phone; None: never offered
 AGENT_BIN = AGENTS.agent_bins() if AGENTS else {}  # the closed map of what "s new" may run
 CAPS = {"v": 1, "sess": 1, "send": 1, "dirs": 1, "edit": 1, "launch": sorted(AGENT_BIN), "snaps": 1, "hist": 1, "mode": 1, "model": 1, "queue": 1, "move": 1, "media": 1, "close": 1, "files": 1, "agents": 1, "agstop": 1}
 SESIONES = os.environ.get("VIVAC_SESIONES") or shutil.which("sesiones") or os.path.expanduser("~/bin/sesiones")
@@ -403,8 +415,18 @@ def power_verbs():
     return out
 
 
-def caps():
-    return dict(CAPS, power=power_verbs())
+def caps(client=None):
+    """What this pad can do. "webat" is where that phone finds the browser viewer: the address it reached this pad
+    on, and the viewer's port."""
+    out = dict(CAPS, power=power_verbs())
+    if WEB and client is not None:
+        try:
+            name = client.conn.getsockname()
+        except OSError:
+            name = None
+        if isinstance(name, tuple) and name and name[0]:  # a TCP socket: the tests' socket pairs have no address
+            out["webat"] = "%s:%d" % (name[0], WEB.PORT)
+    return out
 LAUNCH_EVERY = float(os.environ.get("VIVAC_PAD_LAUNCH_EVERY", "5"))  # at most one launch per client in this time
 PC_DIRS = os.path.expanduser("~/.config/vivac/pc-dirs")
 
@@ -1365,7 +1387,7 @@ class HyprFeed:
             client.feed = self
             client.feed_on = True
             if AGENTS is not None:
-                self.write(client, [encode_n("caps", caps())])  # before the snapshot: the phone must know first
+                self.write(client, [encode_n("caps", caps(client))])  # before the snapshot: the phone must know first
                 self.sess_wake.set()
             if self.model is not None:
                 self.write(client, [encode_n("snap", self.model)])
@@ -1517,6 +1539,9 @@ class HyprFeed:
         for rec in records:
             if rec["w"] in live:
                 rec["state"] = "listen"
+        if WEB:
+            # The browser's windows, after the agents': the phone opens them in the viewer (vivac-pc-browser).
+            records = records + WEB.sessions(clients, WEB.tabs())
         line = encode_n("sess", {"s": records})
         with self.lock:
             if not self.subs or link_is_off():
@@ -2043,6 +2068,8 @@ def on_link_off():
     drop_pad_clients()
     for serial in phones():
         adb("-s", serial, "reverse", "--remove", "tcp:%d" % PORT)
+        if WEB:
+            adb("-s", serial, "reverse", "--remove", "tcp:%d" % WEB.PORT)
     run_phone_screen("off")
 
 
@@ -2069,6 +2096,8 @@ def watch_phones(token):
                 _, listing = adb("-s", serial, "reverse", "--list")
                 if route not in listing:
                     adb("-s", serial, "reverse", "tcp:%d" % PORT, "tcp:%d" % PORT)
+                if WEB and "tcp:%d tcp:%d" % (WEB.PORT, WEB.PORT) not in listing:
+                    adb("-s", serial, "reverse", "tcp:%d" % WEB.PORT, "tcp:%d" % WEB.PORT)
                 if serial not in paired:
                     if pair_phone(serial, token):
                         paired.add(serial)
@@ -2160,6 +2189,11 @@ def bind_one(addr, port, token, sink, handler=None):
     log("listening on %s:%d" % (addr, port))
 
 
+def web_conn(conn, token):
+    """One connection to the browser viewer's port (vivac-pc-browser): same token, same link switch."""
+    WEB.handle(conn, token, link_is_off)
+
+
 def addr_list(text):
     out = [x.strip() for x in text.split(",") if x.strip()]
     if "0.0.0.0" in out:
@@ -2179,6 +2213,8 @@ def serve():
                 bind_one(a, PORT, token, sink)
         else:
             bind_one("127.0.0.1", PORT, token, sink)
+            if WEB:
+                bind_one("127.0.0.1", WEB.PORT, token, sink, web_conn)
         bound.add("127.0.0.1")
         if screen_override:
             for a in addr_list(screen_override):
@@ -2195,6 +2231,11 @@ def serve():
                         except OSError as e:
                             log("cannot listen on %s: %s" % (a, e))
                         else:
+                            if WEB:
+                                try:
+                                    bind_one(a, WEB.PORT, token, sink, web_conn)
+                                except OSError as e:
+                                    log("cannot serve the browser on %s: %s" % (a, e))
                             if not screen_override:
                                 try:
                                     bind_one(a, SCREEN_PORT, token, sink, relay)
