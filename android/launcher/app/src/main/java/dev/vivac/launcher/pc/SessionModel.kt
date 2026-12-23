@@ -29,6 +29,8 @@ data class Caps(
     val move: Boolean = false,
     /** It stores photos, videos and audio (`s u`) and pastes them into an agent's prompt (`s a`). */
     val media: Boolean = false,
+    /** It closes an agent session's terminal (`s x`). */
+    val close: Boolean = false,
 )
 
 /** The computer's word on the attachments last sent to window [w]: whether they went, and [why] not. [n] tells one from the last. */
@@ -134,7 +136,7 @@ object SessionModel {
     fun caps(json: String): Caps? = guarded {
         val o = JSONObject(json)
         val launch = o.optJSONArray("launch")?.let { a -> (0 until a.length()).mapNotNull { (a.opt(it) as? String)?.takeIf { n -> n in LAUNCHABLE } } }.orEmpty()
-        Caps(o.optInt("v", 0), o.optInt("sess", 0) == 1, o.optInt("send", 0) == 1, o.optInt("dirs", 0) == 1, launch, o.optInt("edit", 0) == 1, o.optInt("hist", 0) == 1, o.optInt("mode", 0) == 1, o.optInt("model", 0) == 1, o.optInt("queue", 0) == 1, o.optInt("move", 0) == 1, o.optInt("media", 0) == 1)
+        Caps(o.optInt("v", 0), o.optInt("sess", 0) == 1, o.optInt("send", 0) == 1, o.optInt("dirs", 0) == 1, launch, o.optInt("edit", 0) == 1, o.optInt("hist", 0) == 1, o.optInt("mode", 0) == 1, o.optInt("model", 0) == 1, o.optInt("queue", 0) == 1, o.optInt("move", 0) == 1, o.optInt("media", 0) == 1, o.optInt("close", 0) == 1)
     }
 
     fun sessions(json: String): List<PcSession>? = guarded {
@@ -268,13 +270,13 @@ object SessionModel {
     fun attention(sessions: List<PcSession>): Attention = sessions.maxOfOrNull(::attention) ?: Attention.NONE
 
     /**
-     * The sessions by desktop: the desktop with the most urgent session first (ties by number), and inside it needs, turn,
-     * working or listening, unknown; ties by title.
+     * The sessions by desktop, the desktops in their own order (1 to 20) so each is always found in the same place;
+     * inside one: needs, turn, working or listening, unknown; ties by title.
      */
     fun group(sessions: List<PcSession>): List<Pair<Int, List<PcSession>>> =
         sessions.groupBy { it.ws }
             .map { (ws, list) -> ws to list.sortedWith(compareBy({ urgency(it.state) }, { it.title })) }
-            .sortedWith(compareBy({ g -> urgency(g.second.first().state) }, { it.first }))
+            .sortedBy { it.first }
 
     private inline fun <T> guarded(block: () -> T?): T? = try { block() } catch (_: JSONException) { null }
 }

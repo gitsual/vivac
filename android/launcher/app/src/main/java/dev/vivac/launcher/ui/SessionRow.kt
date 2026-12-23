@@ -1,5 +1,7 @@
 package dev.vivac.launcher.ui
 
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -53,6 +55,8 @@ fun SessionRow(
     modifier: Modifier = Modifier,
     mirror: Boolean = false,
     offline: Boolean = false,
+    /** Closes the session; null, the row has no cross. */
+    onClose: (() -> Unit)? = null,
 ) {
     val word = when {
         offline -> "sin conexión"
@@ -96,6 +100,10 @@ fun SessionRow(
                 )
             }
         }
+        if (onClose != null) Box(
+            Modifier.size(48.dp).clip(RowShape).clickable(role = Role.Button, onClick = onClose).semantics { contentDescription = "Cerrar $title" },
+            contentAlignment = Alignment.Center,
+        ) { LineIcon(Glyph.CLOSE, Ink.textMuted, 18.dp) }
     }
 }
 

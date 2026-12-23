@@ -1,5 +1,7 @@
 package dev.vivac.launcher.pc
 
+import androidx.compose.ui.layout.layout
+import dev.vivac.launcher.ui.HALO_REACH
 import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.height
@@ -99,7 +101,12 @@ fun NativePage(
     zone: java.time.ZoneId = java.time.ZoneId.systemDefault(),
     /** Sends a session to a desktop of the computer (1–20). */
     onMove: (PcSession, Int) -> Unit = { _, _ -> },
+    /** Closes a session's terminal on the computer, once the person confirmed it. */
+    onClose: (PcSession) -> Unit = {},
 ) {
+    val canClose = online && model.caps?.close == true && model.caps.send
+    var closing by remember { mutableStateOf<PcSession?>(null) }
+    closing?.let { s -> ClosePrompt(s.title, onCancel = { closing = null }) { closing = null; onClose(s) } }
     val sessions = if (online) model.shownSessions() else emptyList()
     val groups = SessionModel.group(sessions)
     val others = model.otherWindows()
@@ -123,7 +130,8 @@ fun NativePage(
             HeaderAction(Glyph.SWAP, "Ver $other: cambiar los juegos de escritorios", enabled = online, onClick = onSwap),
         )
         if (canMove) DeskGrid(groups, hover) { id, at -> pills[id] = at }
-      Column(Modifier.weight(1f).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+      // The list is as much wider than the page as the halo of a waiting session reaches, so its sides are not cut.
+      Column(Modifier.weight(1f).widerBy(HALO_REACH).verticalScroll(rememberScrollState()).padding(horizontal = HALO_REACH), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         if (route != null || !link || switches.isNotEmpty()) LinkBar(if (online) Glyph.WIFI else Glyph.NOWIFI, routeText, switches)
         if (onTouchpad != null) TouchpadButton(onTouchpad)
         Column(Modifier.alpha(if (online) 1f else 0.4f), verticalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -161,6 +169,7 @@ fun NativePage(
                                             onDragCancel = { carry = null },
                                         )
                                     },
+                                onClose = if (canClose) ({ closing = s }) else null,
                             )
                         }
                     }
@@ -200,6 +209,26 @@ fun NativePage(
             ) { Text(held.title, style = Type.label, maxLines = 1, overflow = TextOverflow.Ellipsis) }
         }
     }
+}
+
+/** Makes the node [room] wider than its place on each side, centred on it: what it clips reaches that much further. */
+private fun Modifier.widerBy(room: androidx.compose.ui.unit.Dp) = layout { measurable, constraints ->
+    val extra = room.roundToPx()
+    val placed = measurable.measure(constraints.copy(minWidth = constraints.minWidth + 2 * extra, maxWidth = constraints.maxWidth + 2 * extra))
+    layout(placed.width - 2 * extra, placed.height) { placed.place(-extra, 0) }
+}
+
+/** Asked before a session is closed: a slip of the finger must not end an agent's work. */
+@Composable
+private fun ClosePrompt(title: String, onCancel: () -> Unit, onClose: () -> Unit) {
+    androidx.compose.material3.AlertDialog(
+        onDismissRequest = onCancel,
+        containerColor = Ink.raised,
+        title = { Text("¿Cerrar esta sesión?", style = Type.section) },
+        text = { Text("«$title» se cierra en el ordenador, con lo que el agente esté haciendo.", style = Type.body) },
+        confirmButton = { androidx.compose.material3.TextButton(onClose, Modifier.heightIn(min = 48.dp)) { Text("Cerrar sesión", style = Type.body.copy(color = Ink.accentText)) } },
+        dismissButton = { androidx.compose.material3.TextButton(onCancel, Modifier.heightIn(min = 48.dp)) { Text("Cancelar", style = Type.body) } },
+    )
 }
 
 /**

@@ -153,6 +153,7 @@ fun LauncherApp(
             onNewSession = { ordenador = ordenador.newSession() },
             onOthers = { ordenador = ordenador.others() },
             onMove = { s, desk -> nativeSession.sendTo(s.w, desk) },
+            onClose = { nativeSession.close(it.w) },
             onTouchpad = if (pcOnline != null) ({ ordenador = ordenador.touchpad() }) else null,
             modifier = m,
             route = pcOnline?.route?.label,

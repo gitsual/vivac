@@ -30,6 +30,9 @@ private val RINGS = listOf(1.5f to 0.34f, 3.5f to 0.18f, 5.5f to 0.08f)
 fun Modifier.awakeHalo(awake: Boolean, corner: Dp): Modifier =
     semantics { this[AwakeKey] = awake }.then(if (awake) Modifier.drawBehind { halo(corner) } else Modifier)
 
+/** How far the halo reaches outside its shape: what a scrolling list must leave free at its sides not to cut it. */
+val HALO_REACH = (RINGS.maxOf { it.first } + 2.5f).dp
+
 /** The halo's rings around the scope's own rectangle, outside it. */
 internal fun DrawScope.halo(corner: Dp) {
     for ((out, alpha) in RINGS) {

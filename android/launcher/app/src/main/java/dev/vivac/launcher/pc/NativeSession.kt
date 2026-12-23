@@ -125,6 +125,11 @@ class NativeSession(
         if (can { it.send && it.move }) Pad.sendTo(w, desk)?.let(send)
     }
 
+    /** Closes that session's terminal on the computer, if it closes sessions. */
+    @Synchronized fun close(w: String) {
+        if (can { it.send && it.close }) Pad.closeSession(w)?.let(send)
+    }
+
     /** Shows a prompt the person just sent in that window's conversation, before the computer's transcript has it. */
     @Synchronized fun echo(w: String, text: String) {
         live.value = live.value.echoed(w, text)

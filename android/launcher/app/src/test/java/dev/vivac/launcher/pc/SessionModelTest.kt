@@ -148,14 +148,14 @@ class SessionModelTest {
         PcSession(w, w.substringBefore(':'), w.substringAfter(':').toInt(), ws, "claude", state, title, "", "", null)
 
     @Test
-    fun `group puts the desktop with the most urgent session first and orders inside`() {
+    fun `group lists the desktops by their number and orders the sessions inside each`() {
         val groups = SessionModel.group(
             listOf(
                 s("0x1:1", 11, "working"), s("0x2:1", 12, "turn", "b"), s("0x3:1", 12, "needs", "z"), s("0x4:1", 12, "turn", "a"),
                 s("0x5:1", 18, "listen"), s("0x6:1", 18, ""), s("0x7:1", 5, "needs"), s("0x8:1", 3, "needs"),
             ),
         )
-        assertEquals(listOf(3, 5, 12, 11, 18), groups.map { it.first })
+        assertEquals(listOf(3, 5, 11, 12, 18), groups.map { it.first })
         assertEquals(listOf("needs", "turn", "turn"), groups.first { it.first == 12 }.second.map { it.state })
         assertEquals(listOf("a", "b"), groups.first { it.first == 12 }.second.filter { it.state == "turn" }.map { it.title })
         assertEquals(listOf("listen", ""), groups.first { it.first == 18 }.second.map { it.state })
@@ -169,9 +169,9 @@ class SessionModelTest {
     }
 
     @Test
-    fun `S2 a needs on ws 15 is more urgent than a working on ws 11`() {
+    fun `S2 a needs on ws 15 does not move it before ws 11`() {
         val groups = SessionModel.group(listOf(s("0x1:1", 11, "working"), s("0x2:1", 15, "needs")))
-        assertEquals(listOf(15, 11), groups.map { it.first })
+        assertEquals(listOf(11, 15), groups.map { it.first })
     }
 
     private fun read(vararg e: String) = SessionModel.sessions(sess(*e))!!

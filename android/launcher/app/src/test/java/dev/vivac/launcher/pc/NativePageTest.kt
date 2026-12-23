@@ -94,7 +94,7 @@ class NativePageTest {
     private fun top(tag: String, i: Int): Float = compose.onAllNodesWithTag(tag)[i].fetchSemanticsNode().boundsInRoot.top
 
     @Test
-    fun `S1 sessions are grouped by desktop with the most urgent first and each desktop ordered`() {
+    fun `S1 sessions are grouped by desktop, in the desktops' order, and each desktop ordered`() {
         show(
             withSessions(
                 entry("0x1:1", 18, "hermes", "listen", "tele"),
