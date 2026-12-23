@@ -692,6 +692,64 @@ class PcSessionScreenTest {
         compose.onAllNodesWithText("hacé el test").assertCountEquals(1)
     }
 
+    private val queueing = """{"v":1,"sess":1,"send":1,"edit":1,"hist":1,"queue":1}"""
+
+    @Test
+    fun `a prompt sent while Claude works is shown as waiting in the queue, not as sent`() {
+        setUp(entry(w, "working", "api"), caps = queueing, term = """{"w":"$w","l":[],"in":""}""")
+        talk("a" to "listo")
+        compose.onNodeWithTag("composer").performTextInput("y después esto")
+        compose.onNodeWithContentDescription("Enviar").performClick()
+        model = session.model.value
+        compose.onNodeWithTag("hist-u").assertIsDisplayed()
+        session.hear("queue {\"w\":\"$w\",\"q\":[\"y después esto\"]}")
+        model = session.model.value
+        compose.onAllNodesWithTag("hist-u").assertCountEquals(0)
+        compose.onNodeWithContentDescription("En cola: y después esto. Editar").assertIsDisplayed().assertHeightIsAtLeast(48.dp)
+        compose.onNodeWithText("EN COLA · TOCA PARA EDITAR").assertIsDisplayed()
+    }
+
+    @Test
+    fun `a tap on a waiting prompt takes the queue back into the prompt, and what was taken back is not shown as sent`() {
+        setUp(entry(w, "working", "api"), caps = queueing, term = """{"w":"$w","l":[],"in":""}""")
+        talk("a" to "listo")
+        session.hear("queue {\"w\":\"$w\",\"q\":[\"uno\",\"dos\"]}")
+        model = session.model.value
+        sent.clear()
+        compose.onNodeWithContentDescription("En cola: dos. Editar").performClick()
+        assertEquals(listOf("s k $w up"), sent)
+        session.hear("queue {\"w\":\"$w\",\"q\":[]}")
+        model = session.model.value
+        compose.onAllNodesWithTag("hist-queued").assertCountEquals(0)
+        compose.onAllNodesWithText("uno").assertCountEquals(0)
+    }
+
+    @Test
+    fun `the queue of another window, or of a conversation sent again whole, is not shown`() {
+        setUp(entry(w, "working", "api"), caps = queueing)
+        talk("a" to "listo")
+        session.hear("queue {\"w\":\"0xabc:9\",\"q\":[\"ajeno\"]}")
+        session.hear("queue {\"w\":\"$w\",\"q\":[\"propio\"]}")
+        model = session.model.value
+        compose.onAllNodesWithTag("hist-queued").assertCountEquals(1)
+        talk("a" to "de nuevo")
+        compose.onAllNodesWithTag("hist-queued").assertCountEquals(0)
+    }
+
+    @Test
+    fun `offline a waiting prompt can not be taken back`() {
+        setUp(entry(w, "working", "api"), caps = queueing)
+        talk("a" to "listo")
+        session.hear("queue {\"w\":\"$w\",\"q\":[\"uno\"]}")
+        model = session.model.value
+        online = false
+        compose.waitForIdle()
+        sent.clear()
+        compose.onNodeWithContentDescription("En cola: uno. Editar").performClick()
+        compose.onNodeWithText("EN COLA").assertIsDisplayed()
+        assertEquals(emptyList<String>(), sent)
+    }
+
     @Test
     fun `swiping the conversation moves between sessions too`() {
         setUp(entry("0xabc:6", "turn", "first"), entry(w, "turn", "api"), entry("0xabc:8", "turn", "last"), caps = full)

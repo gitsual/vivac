@@ -23,6 +23,8 @@ data class Caps(
     val mode: Boolean = false,
     /** It reads Claude's model and context into `n term`, lists its models (`s models`) and switches them (`s model`). */
     val model: Boolean = false,
+    /** It tells which prompts wait in Claude's queue (`n queue`); `s k W up` takes them back into the prompt. */
+    val queue: Boolean = false,
 )
 
 data class AskOption(val k: String, val label: String)
@@ -60,9 +62,10 @@ data class Term(val w: String, val lines: List<String>, val input: String? = nul
 data class HistEntry(val id: String, val r: String, val t: String, val pending: Boolean = false)
 
 /** The conversation of window [w], oldest first, at most [MAX] entries. */
-data class Hist(val w: String, val entries: List<HistEntry>) {
+data class Hist(val w: String, val entries: List<HistEntry>, /** The prompts waiting in Claude's queue, oldest first. */ val queue: List<String> = emptyList()) {
     companion object {
         const val MAX = 300
+        const val MAX_QUEUE = 8
     }
 }
 
@@ -124,7 +127,7 @@ object SessionModel {
     fun caps(json: String): Caps? = guarded {
         val o = JSONObject(json)
         val launch = o.optJSONArray("launch")?.let { a -> (0 until a.length()).mapNotNull { (a.opt(it) as? String)?.takeIf { n -> n in LAUNCHABLE } } }.orEmpty()
-        Caps(o.optInt("v", 0), o.optInt("sess", 0) == 1, o.optInt("send", 0) == 1, o.optInt("dirs", 0) == 1, launch, o.optInt("edit", 0) == 1, o.optInt("hist", 0) == 1, o.optInt("mode", 0) == 1, o.optInt("model", 0) == 1)
+        Caps(o.optInt("v", 0), o.optInt("sess", 0) == 1, o.optInt("send", 0) == 1, o.optInt("dirs", 0) == 1, launch, o.optInt("edit", 0) == 1, o.optInt("hist", 0) == 1, o.optInt("mode", 0) == 1, o.optInt("model", 0) == 1, o.optInt("queue", 0) == 1)
     }
 
     fun sessions(json: String): List<PcSession>? = guarded {
@@ -197,6 +200,16 @@ object SessionModel {
             if (id.isEmpty() || r !in ROLES || t.isBlank()) null else HistEntry(id, r, t)
         }
         Hist(w, entries) to replace
+    }
+
+    /** `n queue {"w","q":[...]}`: the prompts waiting in the queue of window w's Claude, oldest first. */
+    fun queue(json: String): Pair<String, List<String>>? = guarded {
+        if (json.length > MAX_LINE * 2) return@guarded null
+        val o = JSONObject(json)
+        val w = o.optString("w", "")
+        val list = o.optJSONArray("q")
+        if (!WINDOW.matches(w) || list == null) return@guarded null
+        w to (0 until minOf(list.length(), Hist.MAX_QUEUE)).mapNotNull { i -> (list.opt(i) as? String)?.let { termGlyphs(it.take(MAX_HIST_TEXT)) }?.takeIf { it.isNotBlank() } }
     }
 
     /** `n snaps {"s":[...],"power":[...]}`; power words the phone does not know are dropped. */

@@ -104,4 +104,17 @@ class ConversationModelTest {
         s.requestModels(w); s.setModel(w, "Opus 5.5")
         assertEquals(listOf("s models $w", "s model $w Opus 5.5"), sent)
     }
+
+    @Test
+    fun `the queue line is taken, cut to its limits, and nonsense leaves the model as it was`() {
+        assertEquals(Inbound.Native("queue", """{"w":"0xa:1","q":[]}"""), Pad.inbound("""n queue {"w":"0xa:1","q":[]}"""))
+        assertEquals("0xa:1" to listOf("uno", "dos"), SessionModel.queue("""{"w":"0xa:1","q":["uno",7," ","dos"]}"""))
+        assertEquals(Hist.MAX_QUEUE, SessionModel.queue("""{"w":"0xa:1","q":[${(1..20).joinToString(",") { "\"m$it\"" }}]}""")!!.second.size)
+        assertEquals(null, SessionModel.queue("""{"w":"nope","q":[]}"""))
+        assertEquals(null, SessionModel.queue("""{"w":"0xa:1"}"""))
+        assertEquals(null, SessionModel.queue("{"))
+        val before = Workspaces()
+        assertEquals(before, before.after("queue", """{"w":"0xa:1","q":["uno"]}"""))
+        assertEquals(true, SessionModel.caps("""{"v":1,"queue":1}""")!!.queue)
+    }
 }

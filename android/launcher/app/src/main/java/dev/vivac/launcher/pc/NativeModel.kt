@@ -70,6 +70,7 @@ data class Workspaces(
             "snaps" -> SessionModel.host(json)?.let { copy(host = it) } ?: this
             "models" -> SessionModel.models(json)?.let { copy(models = it) } ?: this
             "hist" -> SessionModel.hist(json)?.let { (got, replace) -> merged(got, replace) } ?: this
+            "queue" -> SessionModel.queue(json)?.let { (w, waiting) -> queued(w, waiting) } ?: this
             else -> this
         }
     } catch (_: JSONException) {
@@ -87,6 +88,16 @@ data class Workspaces(
         val typed = add.filter { it.r == "u" }.mapTo(HashSet()) { it.t.trim() }
         val kept = now.entries.filterNot { it.pending && it.t.trim() in typed }
         return copy(hist = now.copy(entries = (kept + add).takeLast(Hist.MAX)))
+    }
+
+    /**
+     * What waits in Claude's queue, as the computer reads it. A prompt the phone still shows as just sent is one of
+     * them now, so its own copy goes: it waits, it was not taken.
+     */
+    private fun queued(w: String, waiting: List<String>): Workspaces {
+        val now = hist?.takeIf { it.w == w } ?: return this
+        val there = waiting.mapTo(HashSet()) { it.trim() }
+        return copy(hist = now.copy(entries = now.entries.filterNot { it.pending && it.t.trim() in there }, queue = waiting))
     }
 
     /** A prompt just sent from the phone, shown at once until the computer's transcript has it. */

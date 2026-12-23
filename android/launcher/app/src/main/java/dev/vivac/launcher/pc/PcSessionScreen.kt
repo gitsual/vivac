@@ -46,6 +46,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.foundation.gestures.awaitEachGesture
@@ -140,7 +141,7 @@ fun PcSessionScreen(
             val askMax = maxHeight * 0.7f
             Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 val swiped = { step: Int -> tabs.getOrNull(at + step)?.takeIf { at >= 0 }?.let(onSelect); Unit }
-                if (hist != null) Conversation(hist.entries, Modifier.weight(1f), swiped)
+                if (hist != null) Conversation(hist.entries, Modifier.weight(1f), swiped, hist.queue, canSend) { session.key(w, "up") }
                 else Terminal(term?.lines, Modifier.weight(1f), swiped)
                 current?.ask?.let {
                     Box(Modifier.heightIn(max = askMax).verticalScroll(rememberScrollState())) {
@@ -319,12 +320,20 @@ private fun Select(
  * swipe asks for the next or previous session, as on the terminal.
  */
 @Composable
-internal fun Conversation(entries: List<HistEntry>, modifier: Modifier, swiped: (Int) -> Unit) {
+internal fun Conversation(
+    entries: List<HistEntry>,
+    modifier: Modifier,
+    swiped: (Int) -> Unit,
+    /** The prompts waiting in Claude's queue, under the conversation; a tap on one takes them back to be edited. */
+    queue: List<String> = emptyList(),
+    canEdit: Boolean = false,
+    onEditQueue: () -> Unit = {},
+) {
     var drag by remember { mutableStateOf(0f) }
     val reach = with(LocalDensity.current) { 64.dp.toPx() }
     val list = androidx.compose.foundation.lazy.rememberLazyListState()
-    val newest = entries.lastOrNull()?.id
-    LaunchedEffect(newest) { if (newest != null) list.animateScrollToItem(0) }
+    val newest = entries.lastOrNull()?.id to queue.size
+    LaunchedEffect(newest) { if (newest.first != null || newest.second > 0) list.animateScrollToItem(0) }
     // Replies are parsed once, ahead of the scroll and off the main thread; a miss is parsed where it is drawn.
     val replies = remember { RichCache() }
     LaunchedEffect(entries) {
@@ -350,6 +359,7 @@ internal fun Conversation(entries: List<HistEntry>, modifier: Modifier, swiped: 
         contentPadding = androidx.compose.foundation.layout.PaddingValues(10.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp, Alignment.Bottom),
     ) {
+        items(queue.size, key = { "queue-${queue.size - 1 - it}" }) { Waiting(queue[queue.size - 1 - it], canEdit, onEditQueue) }
         items(entries.asReversed(), key = { it.id }) { Turn(it, replies) }
     }
 }
@@ -378,6 +388,35 @@ private val KINDS = mapOf(
     "web" to ("Web" to Brand.cimaSubtle),
     "other" to ("Herramienta" to Brand.noche500),
 )
+
+/**
+ * A prompt that waits in Claude's queue: a dashed bubble on the right that says so. A tap takes what waits back into
+ * the prompt (Claude's Up arrow), where the message field shows it to be changed and sent again.
+ */
+@Composable
+private fun Waiting(text: String, canEdit: Boolean, onEdit: () -> Unit) {
+    val shape = RoundedCornerShape(16.dp, 16.dp, 4.dp, 16.dp)
+    Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.CenterEnd) {
+        Column(
+            Modifier
+                .widthIn(max = 300.dp)
+                .heightIn(min = 48.dp)
+                .testTag("hist-queued")
+                .clip(shape)
+                .drawBehind {
+                    drawRoundRect(Brand.papel500, cornerRadius = androidx.compose.ui.geometry.CornerRadius(16.dp.toPx()),
+                        style = androidx.compose.ui.graphics.drawscope.Stroke(1.dp.toPx(), pathEffect = androidx.compose.ui.graphics.PathEffect.dashPathEffect(floatArrayOf(10f, 8f))))
+                }
+                .clickable(enabled = canEdit, role = Role.Button, onClick = onEdit)
+                .semantics(mergeDescendants = true) { contentDescription = "En cola: $text. Editar" }
+                .padding(horizontal = 12.dp, vertical = 8.dp),
+            verticalArrangement = Arrangement.spacedBy(2.dp),
+        ) {
+            Text(if (canEdit) "EN COLA · TOCA PARA EDITAR" else "EN COLA", style = Type.cota.copy(color = Brand.papel300))
+            Text(text, style = Type.body.copy(color = Ink.textMuted))
+        }
+    }
+}
 
 @Composable
 private fun Turn(e: HistEntry, replies: RichCache) {
