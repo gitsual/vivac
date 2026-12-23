@@ -42,13 +42,15 @@ import dev.vivac.launcher.ui.agentGlyph
 private enum class Choice(val wire: String, val named: String, val launchable: Boolean) {
     CLAUDE("claude", "Claude Code", true),
     CODEX("codex", "Codex", true),
+    WEB("web", "Navegador", true),
     HERMES("hermes", "Hermes", false),
 }
 
 /**
  * Starts an agent on the computer: pick one the computer says it can launch and one of the folders it listed, then open.
  * Opening the screen asks for the folders. The button sends `s new AGENT IDX` for the choice and nothing else; without
- * `caps.launch`, folders or a link it is disabled. What is not built (the phone mode, Hermes with qwen4, the GPU) says «Pendiente».
+ * `caps.launch`, folders or a link it is disabled. A computer with `caps.webnew` also offers its browser, which takes no
+ * folder and opens with `s new web`. What is not built (the phone mode, Hermes with qwen4, the GPU) says «Pendiente».
  */
 @Composable
 fun NewSessionScreen(model: Workspaces, session: NativeSession, online: Boolean, modifier: Modifier = Modifier, onBack: () -> Unit) {
@@ -59,7 +61,9 @@ fun NewSessionScreen(model: Workspaces, session: NativeSession, online: Boolean,
     var folder by remember { mutableStateOf<Int?>(null) }
     val agent = chosen ?: Choice.entries.firstOrNull { it.launchable && it.wire in launch } ?: Choice.CLAUDE
     val dir = folder ?: dirs.firstOrNull()?.i
-    val ready = online && agent.launchable && agent.wire in launch && dir != null && dirs.any { it.i == dir }
+    val web = model.caps?.webnew == true
+    val browser = agent == Choice.WEB
+    val ready = online && if (browser) web else agent.launchable && agent.wire in launch && dir != null && dirs.any { it.i == dir }
     Column(modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         Box(
             Modifier.size(48.dp).clip(Round).clickable(role = Role.Button, onClick = onBack).semantics { contentDescription = "Volver" },
@@ -73,15 +77,17 @@ fun NewSessionScreen(model: Workspaces, session: NativeSession, online: Boolean,
         PendingButton("En el móvil", Glyph.PHONE)
         Option("En el ordenador", Glyph.PC, on = true, enabled = true, pending = false) { }
         Text("Con qué", style = Type.cota)
-        Choice.entries.forEach { c ->
-            Option(c.named, agentGlyph(c.wire), c == agent, enabled = !c.launchable || c.wire in launch, pending = !c.launchable) { chosen = c }
+        Choice.entries.filter { it != Choice.WEB || web }.forEach { c ->
+            Option(c.named, agentGlyph(c.wire), c == agent, enabled = c == Choice.WEB || !c.launchable || c.wire in launch, pending = !c.launchable) { chosen = c }
         }
         PendingButton("Hermes + qwen4-35b-a3b", Glyph.HERMES)
         PendingButton("GPU del ordenador", Glyph.GPU)
-        Text("Carpeta del PC", style = Type.cota)
-        if (dirs.isEmpty()) Text("Esperando las carpetas del ordenador…", style = Type.small)
-        dirs.forEach { d -> Option(d.label, Glyph.FOLDER, d.i == dir, enabled = true, pending = false) { folder = d.i } }
-        val label = "Abrir ${agent.named} en el ordenador"
+        if (!browser) {
+            Text("Carpeta del PC", style = Type.cota)
+            if (dirs.isEmpty()) Text("Esperando las carpetas del ordenador…", style = Type.small)
+            dirs.forEach { d -> Option(d.label, Glyph.FOLDER, d.i == dir, enabled = true, pending = false) { folder = d.i } }
+        }
+        val label = if (browser) "Abrir el navegador en el ordenador" else "Abrir ${agent.named} en el ordenador"
         Row(
             Modifier
                 .fillMaxWidth()
@@ -89,7 +95,7 @@ fun NewSessionScreen(model: Workspaces, session: NativeSession, online: Boolean,
                 .clip(Round)
                 .background(if (ready) Ink.text else Ink.surface)
                 .border(1.dp, Ink.borderControl, Round)
-                .clickable(enabled = ready, role = Role.Button) { session.launch(agent.wire, dir ?: 0); onBack() }
+                .clickable(enabled = ready, role = Role.Button) { if (browser) session.launchWeb() else session.launch(agent.wire, dir ?: 0); onBack() }
                 .semantics { if (!agent.launchable) contentDescription = "$label, pendiente" }
                 .padding(horizontal = 16.dp),
             verticalAlignment = Alignment.CenterVertically,

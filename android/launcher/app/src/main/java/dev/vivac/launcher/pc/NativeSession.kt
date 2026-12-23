@@ -182,6 +182,11 @@ class NativeSession(
         if (can { agent in it.launch }) Pad.launch(agent, index)?.let(send)
     }
 
+    /** Opens a new window of the computer's browser, if the computer offers that. */
+    @Synchronized fun launchWeb() {
+        if (can { it.webnew }) send(Pad.launchWeb())
+    }
+
     /** Asks the computer to swap its sets; [model] changes only when its snapshot of the other set arrives. */
     fun swap() = send(Pad.swap())
 

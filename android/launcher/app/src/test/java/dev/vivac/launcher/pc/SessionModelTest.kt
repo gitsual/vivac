@@ -184,12 +184,17 @@ class SessionModelTest {
         assertEquals(listOf("web", 5, "Celebration - YouTube", "www.youtube.com"), listOf(s.agent, s.ws, s.title, s.last))
         assertEquals("192.0.2.10:8225", SessionModel.caps("""{"v":1,"webat":"192.0.2.10:8225"}""")!!.webat)
         for (bad in listOf("", "evil.example:80", "1.2.3.4", "1.2.3.4:8225/x", "1.2.3.4:8225#a")) assertNull(SessionModel.caps("""{"v":1,"webat":"$bad"}""")!!.webat)
-        assertEquals("http://192.0.2.10:8225/#k3y", BrowserLink.url("192.0.2.10:8225", "k3y"))
+        assertEquals("http://192.0.2.10:8225/#k3y&mob&bare", BrowserLink.url("192.0.2.10:8225", "k3y"))
+        assertEquals("desk", BrowserLink.shown("\"desk\"")); assertEquals("mob", BrowserLink.shown("\"mob\""))
+        for (odd in listOf(null, "null", "\"x\"", "desk")) assertNull(BrowserLink.shown(odd))
         assertNull(BrowserLink.url(null, "k3y")); assertNull(BrowserLink.url("1.2.3.4:8225", null)); assertNull(BrowserLink.url("1.2.3.4:8225", "a b"))
     }
 
     @Test
     fun `stopping one agent is an order of its own, and its answer says whether it went`() {
+        assertTrue(SessionModel.caps("""{"v":1,"webnew":1}""")!!.webnew)
+        assertFalse(SessionModel.caps("""{"v":1,"webat":"192.0.2.10:8225"}""")!!.webnew)
+        assertEquals("s new web", Pad.launchWeb())
         assertTrue(SessionModel.caps("""{"v":1,"agstop":1}""")!!.agstop)
         assertFalse(SessionModel.caps("""{"v":1,"agents":1}""")!!.agstop)
         assertEquals("s ax 0xa1:1 apart-a-01", Pad.stopAgent("0xa1:1", "apart-a-01"))

@@ -189,6 +189,9 @@ object Pad {
     /** Starts an agent in the [index]th folder the computer last listed. */
     fun launch(agent: String, index: Int): String? = if (agent in LAUNCH && index in 0..11) "s new $agent $index" else null
 
+    /** Opens a new window of the computer's browser. */
+    fun launchWeb(): String = "s new web"
+
     /** The biggest picture of a window taken from the computer. */
     const val MAX_IMAGE = 2 * 1024 * 1024
 

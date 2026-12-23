@@ -30,7 +30,7 @@ import org.robolectric.Shadows.shadowOf
 @RunWith(AndroidJUnit4::class)
 class BrowserScreenTest {
     @get:Rule val compose = createAndroidComposeRule<ComponentActivity>()
-    private val url = "http://192.0.2.10:8225/#k3y"
+    private val url = "http://192.0.2.10:8225/#k3y&mob&bare"
 
     private fun webView(v: View = compose.activity.window.decorView): WebView? =
         v as? WebView ?: (v as? ViewGroup)?.let { g -> (0 until g.childCount).firstNotNullOfOrNull { webView(g.getChildAt(it)) } }
@@ -48,19 +48,17 @@ class BrowserScreenTest {
     }
 
     @Test
-    fun `it opens in the phone's own browser on request`() {
+    fun `it opens as a phone, and its top row asks the page for the computer's view`() {
         compose.setContent { BrowserScreen("Toledo", url) {} }
-        compose.onNodeWithText("Abrir fuera").assertHeightIsAtLeast(48.dp).performClick()
-        val intent = shadowOf(ApplicationProvider.getApplicationContext<Application>()).nextStartedActivity
-        assertEquals(Intent.ACTION_VIEW, intent.action)
-        assertEquals(url, intent.dataString)
+        compose.onNodeWithText("Vista ordenador").assertHeightIsAtLeast(48.dp).performClick()
+        assertEquals("window.vivacMode()", shadowOf(webView()!!).lastEvaluatedJavascript)
     }
 
     @Test
     fun `a computer that does not offer its browser says so and loads nothing`() {
         compose.setContent { BrowserScreen("Toledo", null) {} }
         compose.onNodeWithText("El ordenador no ofrece su navegador a este móvil").assertIsDisplayed()
-        compose.onAllNodesWithText("Abrir fuera").assertCountEquals(0)
+        compose.onAllNodesWithText("Vista ordenador").assertCountEquals(0)
         assertNull(webView())
     }
 

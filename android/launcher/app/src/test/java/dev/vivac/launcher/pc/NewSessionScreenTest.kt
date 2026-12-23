@@ -78,6 +78,33 @@ class NewSessionScreenTest {
     }
 
     @Test
+    fun `a computer with a browser offers it, and it opens with one order and no folder`() {
+        show(caps = """{"v":1,"sess":1,"send":1,"dirs":1,"launch":["claude"],"webnew":1}""", dirs = null)
+        sent.clear()
+        compose.onNodeWithText("Navegador").assertHeightIsAtLeast(48.dp).performClick()
+        compose.onAllNodesWithText("Carpeta del PC").assertCountEquals(0)
+        compose.onNodeWithText("Abrir el navegador en el ordenador").assertHeightIsAtLeast(48.dp).performClick()
+        assertEquals(listOf("s new web"), sent)
+        assertEquals(1, backs)
+    }
+
+    @Test
+    fun `a computer that says nothing of a browser does not offer one`() {
+        show()
+        compose.onAllNodesWithText("Navegador").assertCountEquals(0)
+    }
+
+    @Test
+    fun `offline the browser does not open`() {
+        online = false
+        show(caps = """{"v":1,"sess":1,"send":1,"dirs":1,"launch":["claude"],"webnew":1}""")
+        sent.clear()
+        compose.onNodeWithText("Navegador").performClick()
+        compose.onNodeWithText("Abrir el navegador en el ordenador").assertIsNotEnabled()
+        assertEquals(emptyList<String>(), sent)
+    }
+
+    @Test
     fun `S15 choosing Hermes says pending and the button does nothing`() {
         show()
         sent.clear()
