@@ -1,5 +1,26 @@
 package dev.vivac.launcher.pc
 
+import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.size
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.boundsInRoot
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInRoot
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.IntOffset
+import kotlin.math.roundToInt
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -42,7 +63,8 @@ import dev.vivac.launcher.ui.SessionRow
  * (route, then the "Pantalla" and "Ordenador" switches, each only with its callback) and the sessions grouped by desktop,
  * most urgent first. The list holds no terminal: a row opens the session screen ([onOpen]); on a computer without the
  * session feed the rows are its plain kitty windows and a tap only focuses ([onFocus]). Offline the page stays, with
- * its controls disabled but the switches.
+ * its controls disabled but the switches. With a computer that moves sessions (`caps.move`, [onMove]) the twenty
+ * desktops stay in sight under the header, empty ones too: a row held and carried to one sends its session there.
  */
 @Composable
 fun NativePage(
@@ -75,6 +97,8 @@ fun NativePage(
     /** What was seen the last time the computer answered, shown greyed while it does not. */
     lastSeen: LastSeen? = null,
     zone: java.time.ZoneId = java.time.ZoneId.systemDefault(),
+    /** Sends a session to a desktop of the computer (1–20). */
+    onMove: (PcSession, Int) -> Unit = { _, _ -> },
 ) {
     val sessions = if (online) model.shownSessions() else emptyList()
     val groups = SessionModel.group(sessions)
@@ -85,14 +109,21 @@ fun NativePage(
         setScreen?.let { LinkSwitch(Glyph.PHONE, "Pantalla", screenOn, enabled = online, description = "Pantalla del móvil", onChange = it) },
         setLink?.let { LinkSwitch(Glyph.PC, "Ordenador", link, description = "Conexión con el ordenador", onChange = it) },
     )
-    Column(
-        modifier.fillMaxSize().verticalScroll(rememberScrollState()),
-        verticalArrangement = Arrangement.spacedBy(12.dp),
-    ) {
+    val canMove = online && model.caps?.move == true && model.caps.send
+    var origin by remember { mutableStateOf(Offset.Zero) }
+    val pills = remember { mutableMapOf<Int, Rect>() }
+    var carry by remember { mutableStateOf<Pair<PcSession, Offset>?>(null) }
+    /** The desktop whose pill is under that point, if any. */
+    fun deskAt(at: Offset): Int? = pills.entries.firstOrNull { it.value.contains(at) }?.key
+    val hover = carry?.second?.let(::deskAt)
+    Box(modifier.fillMaxSize().onGloballyPositioned { origin = it.positionInRoot() }) {
+    Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         PageHeader(
-            "Ordenador", "escritorios ${model.set}–${model.set + 9}",
+            "Ordenador", if (carry != null) "SUELTA EN UN ESCRITORIO" else "escritorios ${model.set}–${model.set + 9}",
             HeaderAction(Glyph.SWAP, "Ver $other: cambiar los juegos de escritorios", enabled = online, onClick = onSwap),
         )
+        if (canMove) DeskGrid(groups, hover) { id, at -> pills[id] = at }
+      Column(Modifier.weight(1f).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         if (route != null || !link || switches.isNotEmpty()) LinkBar(if (online) Glyph.WIFI else Glyph.NOWIFI, routeText, switches)
         if (onTouchpad != null) TouchpadButton(onTouchpad)
         Column(Modifier.alpha(if (online) 1f else 0.4f), verticalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -114,7 +145,24 @@ fun NativePage(
                 groups.forEach { (ws, list) ->
                     DeskHeader(ws, SessionModel.attention(list))
                     list.forEach { s ->
-                        SessionRow(s.agent, s.title, AgentState.of(s.state), s.last, { if (model.fallback) onFocus(s.addr) else onOpen(s) })
+                        key(s.w) {
+                            var at by remember { mutableStateOf(Offset.Zero) }
+                            SessionRow(
+                                s.agent, s.title, AgentState.of(s.state), s.last, { if (model.fallback) onFocus(s.addr) else onOpen(s) },
+                                Modifier
+                                    .onGloballyPositioned { at = it.positionInRoot() }
+                                    .alpha(if (carry?.first?.w == s.w) 0.3f else 1f)
+                                    .pointerInput(s.w, canMove) {
+                                        if (!canMove) return@pointerInput
+                                        detectDragGesturesAfterLongPress(
+                                            onDragStart = { touch -> carry = s to (at + touch) },
+                                            onDrag = { change, delta -> change.consume(); carry = carry?.let { it.first to (it.second + delta) } },
+                                            onDragEnd = { carry?.let { (held, at) -> deskAt(at)?.takeIf { it != held.ws }?.let { onMove(held, it) } }; carry = null },
+                                            onDragCancel = { carry = null },
+                                        )
+                                    },
+                            )
+                        }
                     }
                 }
                 if (groups.isEmpty()) Text("Sin sesiones de agentes abiertas", style = Type.small)
@@ -135,6 +183,53 @@ fun NativePage(
                 Text("Nueva sesión en el ordenador", style = Type.body.copy(color = Ink.onPrimary))
             }
             PendingButton("Ir a las sesiones del móvil", Glyph.PHONE)
+        }
+      }
+    }
+        carry?.let { (held, at) ->
+            Box(
+                Modifier
+                    .offset { IntOffset((at.x - origin.x - 84.dp.toPx()).roundToInt(), (at.y - origin.y - 28.dp.toPx()).roundToInt()) }
+                    .size(168.dp, 56.dp)
+                    .clip(RoundedCornerShape(16.dp))
+                    .background(Ink.raised)
+                    .border(2.dp, Ink.primary, RoundedCornerShape(16.dp))
+                    .padding(horizontal = 14.dp)
+                    .testTag("session:ghost"),
+                contentAlignment = Alignment.CenterStart,
+            ) { Text(held.title, style = Type.label, maxLines = 1, overflow = TextOverflow.Ellipsis) }
+        }
+    }
+}
+
+/**
+ * The computer's twenty desktops, ten to a row, always in sight: one with sessions is filled (lit when one needs
+ * you), an empty one only outlined, and the one a carried session is held over is marked as where it will land.
+ */
+@Composable
+private fun DeskGrid(groups: List<Pair<Int, List<PcSession>>>, hover: Int?, placed: (Int, Rect) -> Unit) {
+    val byDesk = groups.toMap()
+    Column(Modifier.testTag("desk-grid"), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        for (row in listOf(1..10, 11..20)) {
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                for (id in row) key(id) {
+                    val here = byDesk[id].orEmpty()
+                    val drawn = deskStyle(SessionModel.attention(here), selected = false, target = hover == id)
+                    val style = if (here.isEmpty() && hover != id) drawn.copy(fill = Color.Transparent, content = Ink.textMuted, border = Ink.borderControl, borderWidth = 1.dp) else drawn
+                    Box(
+                        Modifier
+                            .weight(1f)
+                            .height(40.dp)
+                            .onGloballyPositioned { placed(id, it.boundsInRoot()) }
+                            .deskFrame(style, RoundedCornerShape(12.dp))
+                            .semantics {
+                                contentDescription = "Destino: escritorio $id" + (if (here.isEmpty()) ", vacío" else ", ${here.size} " + if (here.size == 1) "sesión" else "sesiones")
+                                this[DeskStyleKey] = style
+                            },
+                        contentAlignment = Alignment.Center,
+                    ) { Text("$id", style = Type.label.copy(color = style.content), maxLines = 1) }
+                }
+            }
         }
     }
 }

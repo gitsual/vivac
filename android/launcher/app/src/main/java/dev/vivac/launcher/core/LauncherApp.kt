@@ -141,6 +141,7 @@ fun LauncherApp(
             onFocus = { pc.send(dev.vivac.launcher.pc.Pad.focus(it)) },
             onNewSession = { ordenador = ordenador.newSession() },
             onOthers = { ordenador = ordenador.others() },
+            onMove = { s, desk -> nativeSession.sendTo(s.w, desk) },
             onTouchpad = if (pcOnline != null) ({ ordenador = ordenador.touchpad() }) else null,
             modifier = m,
             route = pcOnline?.route?.label,

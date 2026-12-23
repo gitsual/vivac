@@ -98,6 +98,9 @@ object Pad {
     /** Puts that window's Claude in [mode]: the computer presses Shift+Tab until its footer shows it. */
     fun mode(w: String, mode: String): String? = if (WINDOW.matches(w) && mode in MODES) "s m $w $mode" else null
 
+    /** Sends the window of that agent session to desktop [desk] (1–20) of the computer, without following it. */
+    fun sendTo(w: String, desk: Int): String? = if (WINDOW.matches(w) && desk in 1..20) "s mv $w $desk" else null
+
     /** A model name as Claude's picker prints it: one short line of letters, digits, spaces, dots and dashes. */
     fun isModelName(name: String): Boolean = name.length in 1..40 && name.all { it.isLetterOrDigit() || it in " .-_()" }
 

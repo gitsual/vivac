@@ -1,5 +1,6 @@
 package dev.vivac.launcher.pc
 
+import androidx.compose.ui.test.performTouchInput
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -77,6 +78,7 @@ class NativePageTest {
             onFocus = { calls += "focus $it" },
             onNewSession = { calls += "new" },
             onOthers = { calls += "others" },
+            onMove = { s, desk -> calls += "move ${s.w} $desk" },
             onTouchpad = if (touchpad) ({ calls += "touchpad" }) else null,
             route = "USB",
             screenOn = screenOn,
@@ -107,6 +109,62 @@ class NativePageTest {
         compose.onNodeWithText("Te necesita").assertIsDisplayed()
         compose.onNodeWithText("Tu turno").assertIsDisplayed()
         compose.onNodeWithText("Escuchando").assertIsDisplayed()
+    }
+
+    private val moving = """{"v":1,"sess":1,"send":1,"move":1}"""
+
+    private fun carry(row: String, toDesk: Int, letGo: Boolean = true) {
+        val from = compose.onNodeWithContentDescription(row, substring = true).fetchSemanticsNode().boundsInRoot.center
+        val to = compose.onNodeWithContentDescription("Destino: escritorio $toDesk,", substring = true).fetchSemanticsNode().boundsInRoot.center
+        compose.onNodeWithContentDescription(row, substring = true).performTouchInput {
+            down(center)
+            advanceEventTime(viewConfiguration.longPressTimeoutMillis + 100)
+            repeat(10) { moveBy(androidx.compose.ui.geometry.Offset((to.x - from.x) / 10, (to.y - from.y) / 10)) }
+            if (letGo) up()
+        }
+        compose.waitForIdle()
+    }
+
+    @Test
+    fun `the twenty desktops are always there, empty ones too, and a row held and carried to one sends its session there`() {
+        show(withSessions(entry("0x2:1", 12, "claude", "turn", "api"), entry("0x3:1", 12, "codex", "working", "web"), caps = moving))
+        (1..20).forEach { compose.onNodeWithContentDescription("Destino: escritorio $it,", substring = true).assertIsDisplayed() }
+        compose.onNodeWithContentDescription("Destino: escritorio 12, 2 sesiones").assertIsDisplayed()
+        compose.onNodeWithContentDescription("Destino: escritorio 3, vacío").assertIsDisplayed()
+        carry("api", 3, letGo = false)
+        compose.onNodeWithText("SUELTA EN UN ESCRITORIO").assertIsDisplayed()
+        compose.onNodeWithTag("session:ghost").assertExists()
+        assertEquals(deskStyle(Attention.NONE, selected = false, target = true), compose.onNodeWithContentDescription("Destino: escritorio 3, vacío").fetchSemanticsNode().config[DeskStyleKey])
+        compose.onNodeWithContentDescription("api", substring = true).performTouchInput { up() }
+        compose.onNodeWithTag("session:ghost").assertDoesNotExist()
+        assertEquals(listOf("move 0x2:1 3"), calls)
+    }
+
+    @Test
+    fun `dropped on its own desktop or on nothing, or cancelled, a session stays, and a tap still opens it`() {
+        show(withSessions(entry("0x2:1", 12, "claude", "turn", "api"), caps = moving))
+        carry("api", 12)
+        compose.onNodeWithContentDescription("api", substring = true).performTouchInput {
+            down(center); advanceEventTime(viewConfiguration.longPressTimeoutMillis + 100); moveBy(androidx.compose.ui.geometry.Offset(0f, 30f)); up()
+        }
+        compose.onNodeWithContentDescription("api", substring = true).performTouchInput {
+            down(center); advanceEventTime(viewConfiguration.longPressTimeoutMillis + 100); moveBy(androidx.compose.ui.geometry.Offset(0f, 30f)); cancel()
+        }
+        compose.onNodeWithTag("session:ghost").assertDoesNotExist()
+        assertEquals(emptyList<String>(), calls)
+        compose.onNodeWithContentDescription("api", substring = true).performClick()
+        assertEquals(listOf("open 0x2:1"), calls)
+    }
+
+    @Test
+    fun `a computer that does not move sessions, or one that is away, shows no desktops to carry to`() {
+        show(withSessions(entry("0x2:1", 12, "claude", "turn", "api")))
+        compose.onAllNodesWithTag("desk-grid").assertCountEquals(0)
+        compose.onNodeWithContentDescription("api", substring = true).performTouchInput {
+            down(center); advanceEventTime(viewConfiguration.longPressTimeoutMillis + 100); moveBy(androidx.compose.ui.geometry.Offset(0f, -200f)); up()
+        }
+        compose.onNodeWithTag("session:ghost").assertDoesNotExist()
+        assertEquals(emptyList<String>(), calls.filter { it.startsWith("move") })
     }
 
     private fun header(ws: Int) = compose.onNodeWithText("Escritorio $ws").fetchSemanticsNode().config

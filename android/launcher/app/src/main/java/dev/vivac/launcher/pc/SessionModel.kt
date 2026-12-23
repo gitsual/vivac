@@ -25,6 +25,8 @@ data class Caps(
     val model: Boolean = false,
     /** It tells which prompts wait in Claude's queue (`n queue`); `s k W up` takes them back into the prompt. */
     val queue: Boolean = false,
+    /** It sends an agent session's window to any desktop (`s mv`). */
+    val move: Boolean = false,
 )
 
 data class AskOption(val k: String, val label: String)
@@ -127,7 +129,7 @@ object SessionModel {
     fun caps(json: String): Caps? = guarded {
         val o = JSONObject(json)
         val launch = o.optJSONArray("launch")?.let { a -> (0 until a.length()).mapNotNull { (a.opt(it) as? String)?.takeIf { n -> n in LAUNCHABLE } } }.orEmpty()
-        Caps(o.optInt("v", 0), o.optInt("sess", 0) == 1, o.optInt("send", 0) == 1, o.optInt("dirs", 0) == 1, launch, o.optInt("edit", 0) == 1, o.optInt("hist", 0) == 1, o.optInt("mode", 0) == 1, o.optInt("model", 0) == 1, o.optInt("queue", 0) == 1)
+        Caps(o.optInt("v", 0), o.optInt("sess", 0) == 1, o.optInt("send", 0) == 1, o.optInt("dirs", 0) == 1, launch, o.optInt("edit", 0) == 1, o.optInt("hist", 0) == 1, o.optInt("mode", 0) == 1, o.optInt("model", 0) == 1, o.optInt("queue", 0) == 1, o.optInt("move", 0) == 1)
     }
 
     fun sessions(json: String): List<PcSession>? = guarded {
