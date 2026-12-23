@@ -453,6 +453,80 @@ win = {"id": 3, "foreground_processes": [{"pid": 10, "cmdline": ["bash"]}, {"pid
 check(mod.agent_pid(win) == 11, "agent_pid: %r" % mod.agent_pid(win))
 check(mod.agent_pid({"id": 3, "foreground_processes": [{"pid": 10, "cmdline": ["bash"]}]}) is None, "no agent, no pid")
 
+# --- Claude's list of agents with the keys (seen on 2.1.357): its hint row takes the mode row's place, and there a
+# typed "x" stops an agent. The hint is no status row, Esc gives the keys back to the prompt, and one agent is stopped
+# by walking the list down to its row.
+HEAD = "● done\n─────\n❯ \n─────\n  Fable 5.2 │ proj ██ 83%\n"
+def panel(foot, sel, names=("alpha", "beta")):
+    rows = ["● main"] + ["◯ %s  Does %s things      20s · ↓ 3k tokens" % (n, n) for n in names]
+    return HEAD + "  " + foot + "\n" + "".join(("❯ " if i == sel else "  ") + r + "\n" for i, r in enumerate(rows))
+ON_MAIN, ON_AGENT, ON_ONE = "↑/↓ to select", "enter to view · x to stop · ctrl+x ctrl+k to stop all agents", "enter to view · x to stop"
+AT_PROMPT, ON_TASKS = MODES["bypass"] + " · ← 2 agents · ↓ to manage", "⏵⏵ bypass permissions on · 2 background tasks · enter to view tasks"
+for foot, sel in ((ON_MAIN, 0), (ON_AGENT, 1), (ON_ONE, 2), (ON_TASKS, None)):
+    check(mod.list_focus(panel(foot, sel)) is True, "the list has the keys: %r" % foot)
+check(mod.list_focus(panel(AT_PROMPT, None)) is False, "the prompt has the keys")
+check(mod.list_focus("● press enter to view · x to stop\n" + panel(AT_PROMPT, None)) is False, "a reply that quotes the hint")
+check(mod.list_focus("") is False and mod.list_focus(None) is False, "nothing on screen")
+for foot, sel in ((ON_MAIN, 0), (ON_AGENT, 1), (ON_ONE, 2)):
+    body, typed, rows = mod.split_term("claude", panel(foot, sel).split("\n"))
+    check(typed == "" and rows == ["Fable 5.2 │ proj ██ 83%"], "the list's hint is no status row: %r" % rows)
+check(mod.list_rows(panel(ON_AGENT, 1)) == [("main", False), ("alpha", True), ("beta", False)], "rows: %r" % mod.list_rows(panel(ON_AGENT, 1)))
+check(mod.list_rows(panel(AT_PROMPT, None)) == [("main", False), ("alpha", False), ("beta", False)], "rows, none chosen")
+check(mod.list_rows(HEAD + "  " + AT_PROMPT + "\n") == [], "no list")
+
+class Tui:
+    """Claude's footer as a state machine: -1 the prompt, 0 the tasks row, 1 main, 2.. the agents."""
+    def __init__(self, names, tasks=True):
+        self.names, self.tasks, self.at, self.keys = list(names), tasks, -1, []
+    def screen(self, t=None):
+        if self.at == -1:
+            return panel(AT_PROMPT, None, self.names)
+        if self.at == 0:
+            return panel(ON_TASKS, None, self.names)
+        return panel(ON_MAIN if self.at == 1 else ON_AGENT, self.at - 1, self.names)
+    def kitty(self, path, args, kitty=None, stdin=None, timeout=0):
+        key = args[-1]
+        self.keys.append(key)
+        if key == "escape":
+            self.at = -1
+        elif key == "down":
+            low = 0 if self.tasks else 1
+            self.at = low if self.at == -1 else min(len(self.names) + 1, self.at + 1)
+        elif key == "x" and self.at >= 2:
+            del self.names[self.at - 2]
+            self.at = 1
+        return b""
+mod.MODE_SETTLE = 0
+def tui(names, at=-1, tasks=True):
+    u = Tui(names, tasks)
+    u.at = at
+    mod._kitty, mod.read_screen = u.kitty, u.screen
+    return u
+u = tui(["alpha", "beta"])
+check(mod.to_prompt(t) is True and u.keys == [], "the prompt already has the keys: nothing pressed: %r" % u.keys)
+for at in (0, 1, 3):
+    u = tui(["alpha", "beta"], at)
+    check(mod.to_prompt(t) is True and u.keys == ["escape"] and u.at == -1, "Esc gives the keys back from %d: %r" % (at, u.keys))
+u = tui(["alpha", "beta"])
+u.kitty = lambda *a, **k: u.keys.append(a[1][-1]) or b""  # a Claude that ignores Esc
+mod._kitty = u.kitty
+u.at = 2
+check(mod.to_prompt(t) is False and u.keys == ["escape", "escape"], "a list that keeps the keys is reported: %r" % u.keys)
+
+u = tui(["alpha", "beta", "gamma"])
+check(mod.stop_agent(t, "beta") is None, "beta is stopped")
+check(u.names == ["alpha", "gamma"] and u.keys == ["down", "down", "down", "down", "x", "escape"] and u.at == -1, "walked to beta, x, back: %r %r" % (u.names, u.keys))
+u = tui(["alpha", "beta"], at=3, tasks=False)  # the list had the keys, on another agent
+check(mod.stop_agent(t, "alpha") is None and u.names == ["beta"] and u.at == -1, "from a list that had the keys: %r %r" % (u.names, u.keys))
+u = tui(["alpha", "beta"])
+check(mod.stop_agent(t, "omega") == "missing" and u.names == ["alpha", "beta"] and "x" not in u.keys and u.at == -1,
+      "an agent that is not listed: nothing stopped, the keys back at the prompt: %r" % u.keys)
+check(len(u.keys) < 12, "the walk ends at the bottom of the list: %r" % u.keys)
+u = tui(["alpha", "beta"])
+check(mod.stop_agent(t, "main") == "missing" and "x" not in u.keys, "main is never stopped")
+mod.read_screen = lambda t: None
+check(mod.stop_agent(t, "alpha") == "screen", "a screen that can not be read: nothing pressed")
+
 if fails:
     print("\n".join(fails), file=sys.stderr)
     sys.exit(1)

@@ -104,7 +104,12 @@ and nothing was pasted; the prompt did not take it, and Enter was not pressed).
 The agents a pinned claude launched (caps.agents): "n ags {"w","a":[{"i","name","desc"}]}" lists them, by name, at
 most 16, whenever they change; "n ag ID" (an "i" of that list) makes n hist carry that agent's conversation, marked
 "ag": ID, in place of the session's own, and "n ag -" (or pinning again) goes back to it. What the phone types still
-goes to the session's prompt.
+goes to the session's prompt. "s ax W ID" (caps.agstop; W the pinned session, ID on that list) stops that one agent:
+Claude's own list is walked down to its row and "x" pressed there; the answer is "n agx {"w","i","ok":1}" or
+{"ok":0,"why":"missing|busy|screen"} (no such row now; the list would not give the keys back; screen not readable).
+While that list has the keys (someone pressed Down at the computer) its hint row takes the mode row's place and a
+typed "x" would stop an agent: the hint is never sent as a status row, "mode" stays the last one seen, and before
+anything is typed or pressed for the phone Esc gives the keys back to the prompt (refused when it does not).
 "s x W" (caps.close) closes that one kitty window, on any desktop, only while it still runs an agent; the phone
 asks the person before it sends it.
 
@@ -367,7 +372,7 @@ def load_agents():
 
 AGENTS = load_agents()
 AGENT_BIN = AGENTS.agent_bins() if AGENTS else {}  # the closed map of what "s new" may run
-CAPS = {"v": 1, "sess": 1, "send": 1, "dirs": 1, "edit": 1, "launch": sorted(AGENT_BIN), "snaps": 1, "hist": 1, "mode": 1, "model": 1, "queue": 1, "move": 1, "media": 1, "close": 1, "files": 1, "agents": 1}
+CAPS = {"v": 1, "sess": 1, "send": 1, "dirs": 1, "edit": 1, "launch": sorted(AGENT_BIN), "snaps": 1, "hist": 1, "mode": 1, "model": 1, "queue": 1, "move": 1, "media": 1, "close": 1, "files": 1, "agents": 1, "agstop": 1}
 SESIONES = os.environ.get("VIVAC_SESIONES") or shutil.which("sesiones") or os.path.expanduser("~/bin/sesiones")
 SYSTEMCTL = os.environ.get("VIVAC_SYSTEMCTL") or "systemctl"
 BUSCTL = os.environ.get("VIVAC_BUSCTL") or "busctl"
@@ -806,7 +811,7 @@ class Client(threading.Thread):
     def screen(self, rest, line):
         if rest in ("on", "off"):
             run_phone_screen(rest)
-        elif rest[:2] in ("k ", "t ", "e ", "m ", "a ", "x ") or rest.split(" ", 1)[0] in ("models", "model", "mv"):
+        elif rest[:2] in ("k ", "t ", "e ", "m ", "a ", "x ") or rest.split(" ", 1)[0] in ("models", "model", "mv", "ax"):
             self.targeted(rest, line)
         elif rest.startswith("new "):
             self.launch_new(rest[4:], line)
@@ -861,6 +866,12 @@ class Client(threading.Thread):
                 self.warn("s", line)
                 return
             job = ("a", w, ids, None)
+        elif verb == "ax":
+            name = next((a["name"] for a in self.ags_sent or [] if a["i"] == tail), None)
+            if name is None or not self.pin or self.pin[0] != w:
+                self.warn("s", line)
+                return
+            job = ("ax", w, (tail, name), None)
         elif verb == "m":
             if tail not in AGENTS.MODES.values():
                 self.warn("s", line)
@@ -898,6 +909,13 @@ class Client(threading.Thread):
                 elif kind == "x":
                     log("s x %s: closed from the phone" % w)
                     AGENTS.close(target)
+                elif kind == "ax":
+                    why = AGENTS.stop_agent(target, arg[1]) if target.agent == "claude" else "missing"
+                    log("s ax %s: agent %s %s" % (w, arg[0], "not stopped (%s)" % why if why else "stopped from the phone"))
+                    self.send(encode_n("agx", {"w": w, "i": arg[0], "ok": 0, "why": why} if why else {"w": w, "i": arg[0], "ok": 1}))
+                elif target.agent == "claude" and askid is None and kind != "mv" and not AGENTS.to_prompt(target):
+                    # Claude's list of agents has the keys and keeps them: there a typed "x" stops an agent.
+                    log("refused %s for %s: Claude's list of agents has the keys" % (kind, w))
                 elif kind == "k":
                     AGENTS.press(target, arg, askid)
                 elif kind == "e":
@@ -929,7 +947,12 @@ class Client(threading.Thread):
             why = "gone"
         else:
             paths = [AGENTS.media_path(MEDIA, i) for i in ids]
-            why = "missing" if None in paths else AGENTS.attach(target, paths, CHIP_WAIT)
+            if None in paths:
+                why = "missing"
+            elif target.agent == "claude" and not AGENTS.to_prompt(target):
+                why = "paste"
+            else:
+                why = AGENTS.attach(target, paths, CHIP_WAIT)
         if why:
             log("s a %s: not sent (%s)" % (w, why))
         self.send(encode_n("att", {"w": w, "ok": 0, "why": why} if why else {"w": w, "ok": 1}))
@@ -1292,6 +1315,8 @@ class HyprFeed:
         self.lock = threading.Lock()
         self.subs = []
         self.hist_cache = {}  # transcript path -> ((size, mtime), entries, queue)
+        self.modes = {}  # W -> the last permission mode read from that Claude's footer
+        self.unlisted = set()  # W whose list of agents was asked once to give the keys back
         self.model = None
         self.trust = None  # (folder, monotonic deadline): a session the phone opened there may stop at Claude's trust dialog
         self.stop = None
@@ -1528,7 +1553,16 @@ class HyprFeed:
                         if ctx is not None:
                             seen[w]["ctx"] = ctx
                     mode = AGENTS.foot_mode(raw) if target.agent == "claude" else None
+                    if target.agent == "claude" and not mode and AGENTS.list_focus(raw):
+                        # Claude's list of agents has the keys and its hint hides the mode: the last one seen holds;
+                        # with none seen, the session the phone opened gets its prompt back, once.
+                        mode = self.modes.get(w)
+                        if not mode and w not in self.unlisted:
+                            self.unlisted.add(w)
+                            AGENTS.to_prompt(target)
                     if mode:
+                        self.modes[w] = mode
+                        self.unlisted.discard(w)
                         seen[w]["mode"] = mode
             frame = seen[w]
             if frame is None:

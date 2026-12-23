@@ -241,7 +241,9 @@ INPUT_LINES = 12  # a taller box is not the input prompt
 INPUT_MAX = 4000
 
 
-AGENT_ROW = re.compile(r"^[●◯○◉]\s+\S")
+AGENT_ROW = re.compile(r"^(?:❯\s*)?[●◯○◉]\s+\S")
+# While that list has the keys its hint takes the mode row's place (seen on 2.1.357): on main, on an agent.
+LIST_HINT = re.compile(r"^(?:↑/↓ to select|enter to view · x to stop\b.*)$")
 FOOT_ROWS = 16  # how far up from the last row a status row can be: the list of agents sits under them
 
 
@@ -270,7 +272,7 @@ def split_term(agent, lines):
     under = lines[end + 1:]
     # Claude lists the agents a session launched under its status rows («● main», «◯ name  what it does»): not status.
     panel = next((i for i, l in enumerate(under) if AGENT_ROW.match(l.strip())), len(under))
-    return body, typed, [l.strip() for l in under[:panel] if l.strip()]
+    return body, typed, [l.strip() for l in under[:panel] if l.strip() and not LIST_HINT.match(l.strip())]
 
 
 EDIT_MAX = 4000  # backspaces in one edit
@@ -777,6 +779,77 @@ def set_mode(target, want):
         if now is None or now == start:
             return False
     return now == want
+
+
+# --- Claude's list of agents, under its footer ------------------------------------------------------------------
+# Down from the prompt walks: the background tasks (the mode row then ends "· enter to view tasks"), main, each agent.
+# There Enter and "x" belong to the list ("x" stops the agent under the cursor, without asking), so nothing is typed
+# for the phone until Esc has given the keys back to the prompt; Esc there interrupts nothing (seen while at work).
+TASKS_HINT = re.compile(r"· enter to view tasks\b")
+STOP_HINT = re.compile(r"^enter to view · x to stop\b")
+LIST_ROW = re.compile(r"^(❯\s*)?[●◯○◉]\s+(.+?)(?:\s{2,}.*)?$")
+LIST_STEPS = 24  # rows walked at most, looking for one agent
+
+
+def _under_box(text):
+    """The rows under Claude's prompt box (its status rows and its list of agents), stripped; none without a box."""
+    lines = _clean(text)
+    end = next((j for j in range(len(lines) - 1, -1, -1) if CLAUDE_BOX.match(lines[j])), None)
+    return [] if end is None else [l.strip() for l in lines[end + 1:] if l.strip()]
+
+
+def list_focus(text):
+    """Pure. True while the list under Claude's footer (its tasks, its agents) has the keys, not the prompt."""
+    return any(LIST_HINT.match(l) or (MODE_ROW.match(l) and TASKS_HINT.search(l)) for l in _under_box(text))
+
+
+def list_rows(text):
+    """Pure. [(name, under the cursor)] of the rows of Claude's list of agents, main first; [] when there is none."""
+    return [(m.group(2), bool(m.group(1))) for m in (LIST_ROW.match(l) for l in _under_box(text)) if m]
+
+
+def _key(target, key):
+    return _kitty(target.path, ["send-key", "--match", "id:%d" % target.kid, key], target.kitty, timeout=SEND_TIMEOUT) is not None
+
+
+def to_prompt(target):
+    """Esc while Claude's list has the keys, so that what comes next goes to the prompt. False when it keeps them."""
+    for _ in range(2):
+        if not list_focus(read_screen(target) or ""):
+            return True
+        if not _key(target, "escape"):
+            return False
+        time.sleep(MODE_SETTLE)
+    return not list_focus(read_screen(target) or "")
+
+
+def stop_agent(target, name):
+    """Stops the agent listed as NAME: down the list until the cursor is on its row and the hint offers "x", then
+    "x", and the keys go back to the prompt. None when done; "screen" (not readable, nothing pressed), "busy" (the
+    list keeps the keys) or "missing" (no such row: it has ended, or Claude folds it among its idle agents)."""
+    if read_screen(target) is None:
+        return "screen"
+    if name == "main":
+        return "missing"
+    if not to_prompt(target):
+        return "busy"
+    before = None
+    for _ in range(LIST_STEPS):
+        if not _key(target, "down"):
+            break
+        time.sleep(MODE_SETTLE)
+        text = read_screen(target) or ""
+        at = next((n for n, on in list_rows(text) if on), None)
+        if at == name and any(STOP_HINT.match(l) for l in _under_box(text)):
+            _key(target, "x")
+            time.sleep(MODE_SETTLE)
+            to_prompt(target)
+            return None
+        if at is not None and at == before:  # the bottom of the list
+            break
+        before = at
+    to_prompt(target)
+    return "missing"
 
 
 # --- Claude's model: read from the footer, changed through its /model picker ---------------------------------
