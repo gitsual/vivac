@@ -1,0 +1,904 @@
+#!/usr/bin/env python3
+"""This computer's browser on the phone (docs/bridge.md).
+
+  vivac-pc-browser serve   the viewer on its own (vivac-pc-pad serves it itself, with handle(); this is for tests
+                           and for trying it by hand)
+  vivac-pc-browser tabs    the open tabs, one per line
+
+Chromium has to run with its DevTools port open on 127.0.0.1 (VIVAC_WEB_CDP, default 127.0.0.1:9222), which since
+Chromium 136 also needs a --user-data-dir of its own. Nothing here opens that port to anyone: the phone only ever
+talks to this server, on VIVAC_WEB_PORT (8225), and this server talks to Chromium.
+
+HTTP: "GET /" is the viewer page, the same for the phone's browser and for vivac's own web view; it holds no secret
+(the phone puts the pairing token after the #, which is never sent, and the page says it in its first message).
+"GET /f/NAME.ttf" is the page's font. "GET /ws" is a WebSocket; everything else is 404.
+
+WebSocket, JSON text messages with a "t"; pictures go to the phone as binary messages, each a whole JPEG.
+The phone opens with {"t":"hello","token","tab","w","h","dpr"} (the tab it wants, or "", and the size of its
+picture area in CSS pixels); a wrong token, a first message that is not hello, or the link switched off gets
+{"t":"no"} and the socket is closed. A Chromium that does not answer gets {"t":"err","why":"nobrowser"}.
+Then the PC sends, whenever they change:
+  {"t":"tabs","tabs":[{"id","title","host"}],"cur":ID}   pages only, at most 40
+  {"t":"view","m":"desk"|"mob","w","h"}                   the page's own size in CSS pixels
+  {"t":"nav","url","title","back","fwd"}
+and a JPEG of the page each time it differs from the last one sent: asked for every VIVAC_WEB_HOT seconds (0.12) in
+the 3 s after the phone did something, else every VIVAC_WEB_IDLE (2). Pictures are single screenshots, not
+Chromium's screencast: a window on a desktop that is not shown gets no frames from the compositor, so a screencast
+freezes there (and touch events hang), while a screenshot and mouse events still work.
+The phone sends:
+  {"t":"tap","x","y"}                 0..1 across and down the picture: move, press and release the left button
+  {"t":"wheel","x","y","dx","dy"}     dx, dy as a share of the picture: the mouse wheel, in the page's pixels
+  {"t":"text","s"}                    typed as it is (2000 characters at most)
+  {"t":"key","k"}                     one of KEYS
+  {"t":"go","url"}                    http(s) as written; a bare host gets https://; anything else is searched
+  {"t":"back"} {"t":"fwd"} {"t":"reload"}
+  {"t":"mode","m":"mob","w","h","dpr"}  the page takes the phone's size and says it is a phone (device metrics,
+                                      user agent, touch); {"t":"mode","m":"desk"} undoes it. Neither reloads the
+                                      page, so what plays keeps playing. Chromium drops the overrides by itself
+                                      when the viewer goes.
+  {"t":"tab","id"}                    another of the listed tabs: it comes to the front on the computer too
+  {"t":"tabs"}                        asks for the list again
+  {"t":"pause","on"}                  no pictures while the phone is not looking
+Anything else is ignored and never closes the socket.
+"""
+import base64
+import hashlib
+import hmac
+import json
+import os
+import re
+import socket
+import struct
+import sys
+import threading
+import time
+import urllib.error
+import urllib.parse
+import urllib.request
+
+PORT = int(os.environ.get("VIVAC_WEB_PORT", "8225"))
+CDP = os.environ.get("VIVAC_WEB_CDP", "127.0.0.1:9222")
+HOT = float(os.environ.get("VIVAC_WEB_HOT", "0.12"))
+IDLE = float(os.environ.get("VIVAC_WEB_IDLE", "2"))
+HOT_FOR = 3.0
+QUALITY = 55
+CALL_WAIT = 4.0  # seconds Chromium may take to answer one call
+TABS_MAX = 40
+TEXT_MAX = 2000
+PHONE_MSG = 64 * 1024
+CDP_MSG = 48 * 1024 * 1024
+SEARCH = "https://www.google.com/search?q="
+BROWSERS = ("chromium", "chromium-browser", "google-chrome", "brave-browser")
+TITLE_TAIL = re.compile(r" [-–] (Chromium|Google Chrome|Brave)$")
+HOST = re.compile(r"^(localhost|[a-z0-9-]+(\.[a-z0-9-]+)+)(:\d{1,5})?(/\S*)?$", re.I)
+# key -> (code, windowsVirtualKeyCode, text)
+KEYS = {
+    "Enter": ("Enter", 13, "\r"), "Backspace": ("Backspace", 8, None), "Tab": ("Tab", 9, None),
+    "Escape": ("Escape", 27, None), "ArrowLeft": ("ArrowLeft", 37, None), "ArrowUp": ("ArrowUp", 38, None),
+    "ArrowRight": ("ArrowRight", 39, None), "ArrowDown": ("ArrowDown", 40, None), " ": ("Space", 32, " "),
+}
+STATE = os.path.join(os.environ.get("XDG_STATE_HOME") or os.path.expanduser("~/.local/state"), "vivac", "pc-pad")
+FONTS = os.path.join(os.path.dirname(os.path.dirname(os.path.realpath(__file__))), "share", "vivac", "web")
+
+
+def log(msg):
+    print("vivac-pc-browser: %s" % msg, file=sys.stderr, flush=True)
+
+
+# ------------------------------------------------------------------ websocket (RFC 6455, no extensions)
+
+class WS:
+    """One end of a WebSocket. mask: this end is the client. recv() gives (1, text bytes), (2, bytes) or (None, b"")
+    when the other end closed; pings are answered here."""
+
+    def __init__(self, sock, mask, buf=b"", cap=PHONE_MSG):
+        self.sock, self.mask, self.buf, self.cap = sock, mask, buf, cap
+        self.wlock = threading.Lock()
+
+    def _send(self, op, data):
+        n = len(data)
+        bit = 0x80 if self.mask else 0
+        if n < 126:
+            head = bytes([0x80 | op, bit | n])
+        elif n < 65536:
+            head = bytes([0x80 | op, bit | 126]) + struct.pack(">H", n)
+        else:
+            head = bytes([0x80 | op, bit | 127]) + struct.pack(">Q", n)
+        if self.mask:
+            key = os.urandom(4)
+            data = key + bytes(b ^ key[i % 4] for i, b in enumerate(data))
+        with self.wlock:
+            self.sock.sendall(head + data)
+
+    def send_text(self, text):
+        self._send(1, text.encode())
+
+    def send_bin(self, data):
+        self._send(2, data)
+
+    def _need(self, n):
+        while len(self.buf) < n:
+            chunk = self.sock.recv(65536)
+            if not chunk:
+                raise EOFError
+            self.buf += chunk
+        out, self.buf = self.buf[:n], self.buf[n:]
+        return out
+
+    def recv(self):
+        whole, kind = b"", None
+        while True:
+            b0, b1 = self._need(2)
+            op, n = b0 & 0x0F, b1 & 0x7F
+            if n == 126:
+                n = struct.unpack(">H", self._need(2))[0]
+            elif n == 127:
+                n = struct.unpack(">Q", self._need(8))[0]
+            if n + len(whole) > self.cap:
+                return None, b""
+            key = self._need(4) if b1 & 0x80 else None
+            data = self._need(n)
+            if key:
+                data = bytes(b ^ key[i % 4] for i, b in enumerate(data))
+            if op == 8:
+                return None, b""
+            if op == 9:
+                self._send(10, data)
+                continue
+            if op == 10:
+                continue
+            kind = kind or op
+            whole += data
+            if b0 & 0x80:
+                return kind, whole
+
+    def close(self):
+        try:
+            self.sock.shutdown(socket.SHUT_RDWR)
+        except OSError:
+            pass
+        try:
+            self.sock.close()
+        except OSError:
+            pass
+
+
+def read_request(conn):
+    """(method, path, {lower-case header: value}) of one HTTP request, or None. What follows the head stays unread."""
+    buf = b""
+    while b"\r\n\r\n" not in buf:
+        if len(buf) > 8192:
+            return None
+        chunk = conn.recv(1)
+        if not chunk:
+            return None
+        buf += chunk
+    lines = buf.decode("latin-1").split("\r\n")
+    parts = lines[0].split(" ")
+    if len(parts) != 3:
+        return None
+    headers = {}
+    for line in lines[1:]:
+        k, sep, v = line.partition(":")
+        if sep:
+            headers[k.strip().lower()] = v.strip()
+    return parts[0], parts[1], headers
+
+
+def ws_accept(conn, headers, cap=PHONE_MSG):
+    key = headers.get("sec-websocket-key", "")
+    answer = base64.b64encode(hashlib.sha1((key + "258EAFA5-E914-47DA-95CA-C5AB0DC85B11").encode()).digest()).decode()
+    conn.sendall(("HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n"
+                  "Sec-WebSocket-Accept: %s\r\n\r\n" % answer).encode())
+    return WS(conn, False, cap=cap)
+
+
+def ws_dial(host, port, path, cap=CDP_MSG, timeout=3):
+    sock = socket.create_connection((host, int(port)), timeout)
+    sock.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
+    key = base64.b64encode(os.urandom(16)).decode()
+    sock.sendall(("GET %s HTTP/1.1\r\nHost: %s:%s\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n"
+                  "Sec-WebSocket-Key: %s\r\nSec-WebSocket-Version: 13\r\n\r\n" % (path, host, port, key)).encode())
+    buf = b""
+    while b"\r\n\r\n" not in buf:
+        chunk = sock.recv(4096)
+        if not chunk or len(buf) > 8192:
+            sock.close()
+            raise OSError("no websocket at %s:%s%s" % (host, port, path))
+        buf += chunk
+    head, _, rest = buf.partition(b"\r\n\r\n")
+    if b" 101 " not in head.split(b"\r\n")[0] + b" ":
+        sock.close()
+        raise OSError("no websocket at %s:%s%s" % (host, port, path))
+    sock.settimeout(None)
+    return WS(sock, True, rest, cap)
+
+
+# ------------------------------------------------------------------ the rules (no I/O)
+
+def where(text):
+    """The address a typed line leads to: only ever http(s)."""
+    text = (text or "").strip()[:TEXT_MAX]
+    if re.match(r"^https?://\S+$", text, re.I):
+        return text
+    if HOST.match(text):
+        return ("http://" if text.lower().startswith("localhost") else "https://") + text
+    return SEARCH + urllib.parse.quote_plus(text)
+
+
+def phone_ua(ua):
+    """Chromium's own user agent, as its Android build would say it."""
+    ua = re.sub(r"\((X11|Windows|Macintosh)[^)]*\)", "(Linux; Android 10; K)", ua, count=1)
+    return ua if "Mobile Safari/" in ua else ua.replace(" Safari/", " Mobile Safari/")
+
+
+def hold(value, low, high, default):
+    try:
+        value = float(value)
+    except (TypeError, ValueError):
+        return default
+    if value != value:
+        return default
+    return max(low, min(high, value))
+
+
+def share(value):
+    """A 0..1 share of the picture, or None when it is not a number."""
+    if isinstance(value, bool) or not isinstance(value, (int, float)) or value != value:
+        return None
+    return max(0.0, min(1.0, float(value)))
+
+
+def pages(listing):
+    """Chromium's /json/list as the phone's tabs: pages a person browses, never DevTools' own or an extension's."""
+    out = []
+    for t in listing or []:
+        url = str(t.get("url", ""))
+        if t.get("type") != "page" or url.startswith(("devtools://", "chrome-extension://")):
+            continue
+        out.append({"id": str(t.get("id", "")), "title": str(t.get("title", ""))[:200],
+                    "host": urllib.parse.urlsplit(url).hostname or url[:60]})
+    return out[:TABS_MAX]
+
+
+def windows(clients, tabs):
+    """The browser windows on the desktops (Hyprland's clients) the phone may open, by desktop, each with the tab it
+    shows when its title says which. Nothing when Chromium's port does not answer (tabs is None)."""
+    if tabs is None:
+        return []
+    out = []
+    for c in clients or []:
+        ws = (c.get("workspace") or {}).get("id")
+        if c.get("class") not in BROWSERS or not isinstance(ws, int) or ws < 1:
+            continue
+        title = TITLE_TAIL.sub("", str(c.get("title", "")))
+        tab = next((t["id"] for t in tabs if t.get("title") == title), "")
+        out.append({"a": str(c.get("address", "")), "ws": ws, "title": title[:200], "tab": tab})
+    return sorted(out, key=lambda r: (r["ws"], r["a"]))
+
+
+# ------------------------------------------------------------------ Chromium
+
+def cdp_get(path, timeout=1.5):
+    """Chromium's /json/PATH, or None when it does not answer."""
+    try:
+        with urllib.request.urlopen("http://%s/json/%s" % (CDP, path), timeout=timeout) as r:
+            return json.loads(r.read().decode("utf-8", "replace"))
+    except (OSError, ValueError, urllib.error.URLError):
+        return None
+
+
+def tabs():
+    """The open tabs, or None when Chromium's port does not answer."""
+    listing = cdp_get("list")
+    return None if listing is None else pages(listing)
+
+
+class Tab:
+    """One tab's DevTools socket. call() waits for the answer (None when late or gone); send() does not."""
+
+    def __init__(self, tid):
+        host, _, port = CDP.rpartition(":")
+        self.id = tid
+        self.ws = ws_dial(host, port, "/devtools/page/" + tid)
+        self.n = 0
+        self.waiting = {}
+        self.lock = threading.Lock()
+        self.dead = False
+        threading.Thread(target=self._read, daemon=True).start()
+
+    def _read(self):
+        try:
+            while True:
+                op, data = self.ws.recv()
+                if op is None:
+                    break
+                m = json.loads(data)
+                with self.lock:
+                    slot = self.waiting.pop(m.get("id"), None)
+                if slot:
+                    slot[1] = m.get("result")
+                    slot[0].set()
+        except (OSError, EOFError, ValueError):
+            pass
+        self.dead = True
+        with self.lock:
+            slots, self.waiting = list(self.waiting.values()), {}
+        for slot in slots:
+            slot[0].set()
+
+    def send(self, method, _slot=None, **params):
+        with self.lock:
+            self.n += 1
+            me = self.n
+            if _slot:
+                self.waiting[me] = _slot
+        try:
+            self.ws.send_text(json.dumps({"id": me, "method": method, "params": params}))
+        except OSError:
+            self.dead = True
+        return me
+
+    def call(self, method, **params):
+        slot = [threading.Event(), None]
+        me = self.send(method, slot, **params)
+        if not slot[0].wait(CALL_WAIT):
+            with self.lock:
+                self.waiting.pop(me, None)
+        return slot[1]
+
+    def close(self):
+        self.dead = True
+        self.ws.close()
+
+
+# ------------------------------------------------------------------ one phone
+
+class Viewer:
+    def __init__(self, ws, hello, off):
+        self.ws, self.off = ws, off
+        self.phone = self.size(hello)
+        self.tab = None
+        self.mode = "desk"
+        self.view = (0, 0)
+        self.hot_until = 0.0
+        self.kick = threading.Event()
+        self.paused = False
+        self.done = False
+        self.ua = ""
+
+    @staticmethod
+    def size(m):
+        return (int(hold(m.get("w"), 240, 2000, 412)), int(hold(m.get("h"), 240, 4000, 800)), hold(m.get("dpr"), 1, 4, 2))
+
+    def say(self, **m):
+        try:
+            self.ws.send_text(json.dumps(m))
+        except OSError:
+            self.done = True
+
+    def attach(self, tid, listing):
+        """Point at tab tid (or the first one). False when there is none to point at."""
+        ids = [t["id"] for t in listing or []]
+        if tid not in ids:
+            tid = ids[0] if ids else ""
+        if not tid:
+            return False
+        try:
+            fresh = Tab(tid)
+        except OSError:
+            return False
+        old, self.tab = self.tab, fresh
+        if old:
+            old.close()
+        if self.mode == "mob":
+            self.emulate()
+        self.measure()
+        self.say(t="tabs", tabs=listing, cur=tid)
+        self.wake()
+        return True
+
+    def wake(self):
+        self.hot_until = time.monotonic() + HOT_FOR
+        self.kick.set()
+
+    def emulate(self):
+        w, h, dpr = self.phone
+        dpr = int(dpr) if dpr == int(dpr) else dpr
+        self.tab.send("Emulation.setDeviceMetricsOverride", width=w, height=h, deviceScaleFactor=dpr, mobile=True)
+        self.tab.send("Emulation.setUserAgentOverride", userAgent=phone_ua(self.ua))
+        self.tab.send("Emulation.setTouchEmulationEnabled", enabled=True)
+
+    def measure(self):
+        """Ask the page its size and tell the phone when it changed."""
+        r = self.tab.call("Page.getLayoutMetrics") or {}
+        v = r.get("cssVisualViewport") or {}
+        size = (int(v.get("clientWidth") or 0), int(v.get("clientHeight") or 0))
+        if size[0] > 0 and size[1] > 0 and (size, self.mode) != getattr(self, "_told", None):
+            self.view, self._told = size, (size, self.mode)
+            self.say(t="view", m=self.mode, w=size[0], h=size[1])
+
+    def point(self, m):
+        x, y = share(m.get("x")), share(m.get("y"))
+        if x is None or y is None or not self.view[0]:
+            return None
+        return min(self.view[0] - 1, round(x * self.view[0])), min(self.view[1] - 1, round(y * self.view[1]))
+
+    def history(self, step):
+        r = self.tab.call("Page.getNavigationHistory") or {}
+        entries, i = r.get("entries") or [], r.get("currentIndex", 0) + step
+        if 0 <= i < len(entries):
+            self.tab.send("Page.navigateToHistoryEntry", entryId=entries[i]["id"])
+
+    def on(self, m):
+        t, tab = m.get("t"), self.tab
+        if t == "tap":
+            at = self.point(m)
+            if at:
+                tab.send("Input.dispatchMouseEvent", type="mouseMoved", x=at[0], y=at[1], button="none", clickCount=0)
+                for kind in ("mousePressed", "mouseReleased"):
+                    tab.send("Input.dispatchMouseEvent", type=kind, x=at[0], y=at[1], button="left", clickCount=1)
+        elif t == "wheel":
+            at = self.point(m)
+            dx, dy = hold(m.get("dx"), -4, 4, 0), hold(m.get("dy"), -4, 4, 0)
+            if at and (dx or dy):
+                tab.send("Input.dispatchMouseEvent", type="mouseWheel", x=at[0], y=at[1],
+                         deltaX=round(dx * self.view[0]), deltaY=round(dy * self.view[1]))
+        elif t == "text":
+            s = m.get("s")
+            if isinstance(s, str) and s:
+                tab.send("Input.insertText", text=s[:TEXT_MAX])
+        elif t == "key":
+            k = m.get("k")
+            if isinstance(k, str) and k in KEYS:
+                code, vk, text = KEYS[k]
+                down = {"type": "keyDown", "key": k, "code": code, "windowsVirtualKeyCode": vk}
+                if text:
+                    down["text"] = text
+                tab.send("Input.dispatchKeyEvent", **down)
+                tab.send("Input.dispatchKeyEvent", type="keyUp", key=k, code=code, windowsVirtualKeyCode=vk)
+        elif t == "go":
+            if isinstance(m.get("url"), str) and m["url"].strip():
+                tab.send("Page.navigate", url=where(m["url"]))
+        elif t == "back":
+            self.history(-1)
+        elif t == "fwd":
+            self.history(1)
+        elif t == "reload":
+            tab.send("Page.reload")
+        elif t == "mode":
+            if m.get("m") == "mob":
+                self.mode, self.phone = "mob", self.size(m)
+                self.emulate()
+            elif m.get("m") == "desk":
+                self.mode = "desk"
+                tab.send("Emulation.clearDeviceMetricsOverride")
+                tab.send("Emulation.setUserAgentOverride", userAgent="")
+                tab.send("Emulation.setTouchEmulationEnabled", enabled=False)
+            else:
+                return
+            self.measure()
+        elif t == "tab":
+            listing = tabs()
+            if listing and m.get("id") in [x["id"] for x in listing]:
+                cdp_get("activate/" + m["id"])
+                self.attach(m["id"], listing)
+        elif t == "tabs":
+            listing = tabs()
+            if listing is not None:
+                self.say(t="tabs", tabs=listing, cur=tab.id)
+        elif t == "pause":
+            self.paused = bool(m.get("on"))
+            self.kick.set()
+            return
+        else:
+            return
+        self.wake()
+
+    def pictures(self):
+        """The picture loop: a screenshot when due, sent when it differs; where the page is, once a second."""
+        last, nav, asked, tab_seen = None, None, 0.0, None
+        while not self.done:
+            if self.off():
+                break
+            tab = self.tab
+            if tab.dead:
+                if not self.attach("", tabs()):
+                    self.say(t="err", why="nobrowser")
+                    break
+                continue
+            if self.paused:
+                self.kick.wait(0.5)
+                self.kick.clear()
+                continue
+            if tab is not tab_seen:
+                last, nav, tab_seen = None, None, tab
+            r = tab.call("Page.captureScreenshot", format="jpeg", quality=QUALITY, optimizeForSpeed=True)
+            if tab is not self.tab:
+                continue
+            if r and r.get("data"):
+                try:
+                    data = base64.b64decode(r["data"])
+                except ValueError:
+                    data = None
+                if data and data != last:
+                    last = data
+                    try:
+                        self.ws.send_bin(data)
+                    except OSError:
+                        break
+            now = time.monotonic()
+            if now - asked >= 1 or now < self.hot_until:
+                asked = now
+                h = tab.call("Page.getNavigationHistory") or {}
+                entries, i = h.get("entries") or [], h.get("currentIndex", 0)
+                if 0 <= i < len(entries):
+                    here = {"url": str(entries[i].get("url", ""))[:2000], "title": str(entries[i].get("title", ""))[:200],
+                            "back": i > 0, "fwd": i < len(entries) - 1}
+                    if here != nav:
+                        nav = here
+                        self.say(t="nav", **here)
+                self.measure()
+            self.kick.wait(HOT if time.monotonic() < self.hot_until else IDLE)
+            self.kick.clear()
+        self.done = True
+        self.ws.close()
+
+    def run(self, want):
+        self.ua = (cdp_get("version") or {}).get("User-Agent", "")
+        if not self.attach(want, tabs()):
+            self.say(t="err", why="nobrowser")
+            return
+        threading.Thread(target=self.pictures, daemon=True).start()
+        try:
+            while not self.done:
+                op, data = self.ws.recv()
+                if op is None:
+                    break
+                if op != 1:
+                    continue
+                try:
+                    m = json.loads(data)
+                except ValueError:
+                    continue
+                if isinstance(m, dict) and not self.tab.dead:
+                    self.on(m)
+        except (OSError, EOFError):
+            pass
+        finally:
+            self.done = True
+            self.kick.set()
+            if self.tab:
+                self.tab.close()
+
+
+# ------------------------------------------------------------------ the server
+
+def reply(conn, status, ctype, body, extra=""):
+    conn.sendall(("HTTP/1.1 %s\r\nContent-Type: %s\r\nContent-Length: %d\r\nCache-Control: no-store\r\n"
+                  "Referrer-Policy: no-referrer\r\nX-Content-Type-Options: nosniff\r\n%sConnection: close\r\n\r\n"
+                  % (status, ctype, len(body), extra)).encode() + body)
+
+
+CSP = ("Content-Security-Policy: default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; "
+       "connect-src 'self' ws: wss:; img-src blob:; font-src 'self'\r\n")
+
+
+def handle(conn, token, off=lambda: False):
+    """One connection to the viewer's port: the page, its font, or a viewer's socket. off() is the link switch."""
+    ws = None
+    try:
+        conn.settimeout(10)
+        req = read_request(conn)
+        if not req:
+            return
+        method, path, headers = req
+        path = path.split("?", 1)[0]
+        if method != "GET":
+            reply(conn, "405 Method Not Allowed", "text/plain", b"")
+        elif path == "/ws" and headers.get("upgrade", "").lower() == "websocket":
+            ws = ws_accept(conn, headers)
+            op, data = ws.recv()
+            try:
+                hello = json.loads(data) if op == 1 else None
+            except ValueError:
+                hello = None
+            if not (isinstance(hello, dict) and hello.get("t") == "hello" and isinstance(hello.get("token"), str)
+                    and hmac.compare_digest(hello["token"].encode(), token.encode())) or off():
+                ws.send_text('{"t":"no"}')
+                return
+            conn.settimeout(None)
+            conn.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
+            Viewer(ws, hello, off).run(hello.get("tab") if isinstance(hello.get("tab"), str) else "")
+        elif path in ("/", "/index.html"):
+            reply(conn, "200 OK", "text/html; charset=utf-8", PAGE.encode(), CSP)
+        elif re.match(r"^/f/[a-z_]{1,40}\.ttf$", path):
+            try:
+                with open(os.path.join(FONTS, path[3:]), "rb") as f:
+                    reply(conn, "200 OK", "font/ttf", f.read())
+            except OSError:
+                reply(conn, "404 Not Found", "text/plain", b"")
+        else:
+            reply(conn, "404 Not Found", "text/plain", b"")
+    except (OSError, EOFError):
+        pass
+    finally:
+        if ws:
+            ws.close()
+        else:
+            try:
+                conn.close()
+            except OSError:
+                pass
+
+
+def serve():
+    token_file = os.environ.get("VIVAC_WEB_TOKEN_FILE") or os.path.join(STATE, "token")
+    off_file = os.environ.get("VIVAC_WEB_OFF") or os.path.join(STATE, "link-off")
+    with open(token_file) as f:
+        token = f.read().strip()
+    addrs = [a.strip() for a in os.environ.get("VIVAC_WEB_BIND", "127.0.0.1").split(",") if a.strip()]
+    if "0.0.0.0" in addrs:
+        raise SystemExit("vivac-pc-browser: refusing to listen on 0.0.0.0")
+    socks = []
+    for a in addrs:
+        s = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+        s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        s.bind((a, PORT))
+        s.listen(8)
+        socks.append(s)
+        log("listening on %s:%d" % (a, PORT))
+
+    def loop(s):
+        while True:
+            conn, _ = s.accept()
+            threading.Thread(target=handle, args=(conn, token, lambda: os.path.exists(off_file)), daemon=True).start()
+    for s in socks[1:]:
+        threading.Thread(target=loop, args=(s,), daemon=True).start()
+    loop(socks[0])
+
+
+PAGE = r"""<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<meta name="theme-color" content="#2D1F2D">
+<title>Navegador del ordenador</title>
+<style>
+@font-face { font-family: "Space Grotesk"; src: url("/f/space_grotesk.ttf"); font-display: swap; }
+:root { --noche950: #18131B; --noche900: #2D1F2D; --noche850: #362836; --noche800: #43363F; --papel50: #F4E9D0;
+  --papel300: #C0AD95; --frontal400: #E1777D; }
+* { box-sizing: border-box; margin: 0; -webkit-tap-highlight-color: transparent; }
+html, body { height: 100%; overflow: hidden; background: var(--noche950); color: var(--papel50);
+  font: 16px/24px "Space Grotesk", system-ui, sans-serif; overscroll-behavior: none; }
+body { display: flex; flex-direction: column; padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left); }
+.bar { display: flex; gap: 8px; padding: 8px; background: var(--noche900); flex: none; }
+.bar[hidden] { display: none; }
+button, input { font: inherit; color: inherit; border: 0; border-radius: 8px; height: 48px; background: var(--noche850); }
+button { flex: none; min-width: 48px; padding: 0 12px; display: flex; align-items: center; justify-content: center; gap: 8px; }
+button:disabled { color: var(--noche800); }
+button:active:not(:disabled) { background: var(--noche800); }
+button svg { width: 24px; height: 24px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+button.icon { width: 48px; padding: 0; }
+input { flex: 1; min-width: 0; padding: 0 16px; outline: 0; border: 1px solid var(--noche800); }
+input:focus { border-color: var(--frontal400); }
+input::placeholder { color: var(--papel300); }
+form { display: flex; flex: 1; min-width: 0; gap: 8px; }
+.seg { display: flex; flex: 1; background: var(--noche850); border-radius: 8px; }
+.seg button { flex: 1; background: none; color: var(--papel300); }
+.seg button[aria-pressed="true"] { background: var(--frontal400); color: var(--noche950); font-weight: 700; }
+#stage { flex: 1; min-height: 0; position: relative; overflow: hidden; touch-action: none; background: var(--noche950); }
+canvas { position: absolute; left: 0; top: 0; transform-origin: 0 0; display: block; }
+#note { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center;
+  gap: 16px; padding: 24px; text-align: center; color: var(--papel300); background: var(--noche950); }
+#note[hidden], #sheet[hidden] { display: none; }
+#note button { background: var(--frontal400); color: var(--noche950); font-weight: 700; padding: 0 24px; }
+#sheet { position: absolute; inset: 0; background: var(--noche950); overflow-y: auto; padding: 8px; display: flex; flex-direction: column; gap: 8px; }
+#sheet button { width: 100%; height: 56px; flex-direction: column; align-items: flex-start; gap: 0; padding: 0 16px; line-height: 20px; }
+#sheet button span { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#sheet button span + span { color: var(--papel300); font-size: 14px; }
+#sheet button[aria-current="true"] { box-shadow: inset 0 0 0 2px var(--frontal400); }
+</style>
+</head>
+<body>
+<div class="bar">
+  <button class="icon" id="back" aria-label="Atrás" disabled><svg viewBox="0 0 24 24"><path d="M15 5l-7 7 7 7"/></svg></button>
+  <button class="icon" id="fwd" aria-label="Adelante" disabled><svg viewBox="0 0 24 24"><path d="M9 5l7 7-7 7"/></svg></button>
+  <button class="icon" id="reload" aria-label="Recargar"><svg viewBox="0 0 24 24"><path d="M19 12a7 7 0 1 1-2.05-4.95"/><path d="M19 4v4h-4"/></svg></button>
+  <form id="goform"><input id="url" type="text" inputmode="url" enterkeyhint="go" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="Dirección o búsqueda" aria-label="Dirección o búsqueda"></form>
+</div>
+<div id="stage">
+  <canvas id="pic" width="1" height="1"></canvas>
+  <div id="sheet" hidden></div>
+  <div id="note"><p id="notetext">Conectando con el ordenador…</p><button id="retry" hidden>Reintentar</button></div>
+</div>
+<div class="bar" id="keys" hidden>
+  <form id="typeform"><input id="type" type="text" enterkeyhint="send" autocomplete="off" autocapitalize="off" placeholder="Texto para la página" aria-label="Texto para la página"></form>
+  <button class="icon" id="bksp" aria-label="Borrar"><svg viewBox="0 0 24 24"><path d="M9 6h11v12H9l-5-6z"/><path d="M12 10l4 4m0-4l-4 4"/></svg></button>
+  <button class="icon" id="enter" aria-label="Intro"><svg viewBox="0 0 24 24"><path d="M19 6v7H6"/><path d="M10 9l-4 4 4 4"/></svg></button>
+</div>
+<div class="bar">
+  <div class="seg" role="group" aria-label="Vista">
+    <button id="desk" aria-pressed="true">Ordenador</button>
+    <button id="mob" aria-pressed="false">Móvil</button>
+  </div>
+  <button id="tabsbtn" aria-label="Pestañas"><svg viewBox="0 0 24 24"><rect x="4" y="8" width="13" height="12" rx="2"/><path d="M8 4h10a2 2 0 0 1 2 2v10"/></svg><span id="tabcount"></span></button>
+  <button class="icon" id="keysbtn" aria-label="Teclado" aria-pressed="false"><svg viewBox="0 0 24 24"><rect x="3" y="6" width="18" height="12" rx="2"/><path d="M7 10h.01M11 10h.01M15 10h.01M8 14h8"/></svg></button>
+</div>
+<script>
+"use strict";
+const $ = id => document.getElementById(id);
+const stage = $("stage"), pic = $("pic"), ctx = pic.getContext("2d");
+let token = location.hash.slice(1) || sessionStorage.getItem("vivac-web") || "";
+if (location.hash) { sessionStorage.setItem("vivac-web", token); history.replaceState(null, "", location.pathname); }
+let ws = null, mode = "desk", tries = 0, final = false, tabs = [], cur = sessionStorage.getItem("vivac-tab") || "";
+let zoom = 1, panX = 0, panY = 0;
+
+function note(text, retry) {
+  $("note").hidden = !text; $("notetext").textContent = text || ""; $("retry").hidden = !retry;
+}
+function say(m) { if (ws && ws.readyState === 1) ws.send(JSON.stringify(m)); }
+function area() { return { w: Math.round(stage.clientWidth), h: Math.round(stage.clientHeight), dpr: Math.min(3, window.devicePixelRatio || 1) }; }
+
+function place() {
+  // The picture fills the width; in the computer's view two fingers zoom and move it.
+  const base = stage.clientWidth / pic.width;
+  const maxX = Math.max(0, pic.width * base * zoom - stage.clientWidth);
+  const maxY = Math.max(0, pic.height * base * zoom - stage.clientHeight);
+  panX = Math.min(maxX, Math.max(0, panX)); panY = Math.min(maxY, Math.max(0, panY));
+  pic.style.transform = "translate(" + (-panX) + "px," + (-panY) + "px) scale(" + (base * zoom) + ")";
+}
+function setMode(m) {
+  mode = m; zoom = 1; panX = panY = 0;
+  $("desk").setAttribute("aria-pressed", m === "desk"); $("mob").setAttribute("aria-pressed", m === "mob");
+  place();
+}
+
+function connect() {
+  if (!token) { final = true; note("Abre esta página desde vivac: falta la clave del ordenador."); return; }
+  note("Conectando con el ordenador…");
+  ws = new WebSocket((location.protocol === "https:" ? "wss://" : "ws://") + location.host + "/ws");
+  ws.binaryType = "blob";
+  ws.onopen = () => { const a = area(); say({ t: "hello", token: token, tab: cur, w: a.w, h: a.h, dpr: a.dpr }); if (mode === "mob") say(Object.assign({ t: "mode", m: "mob" }, a)); };
+  ws.onmessage = async e => {
+    if (typeof e.data !== "string") {
+      const bmp = await createImageBitmap(e.data);
+      if (pic.width !== bmp.width || pic.height !== bmp.height) { pic.width = bmp.width; pic.height = bmp.height; }
+      ctx.drawImage(bmp, 0, 0); bmp.close(); place(); tries = 0; note("");
+      return;
+    }
+    const m = JSON.parse(e.data);
+    if (m.t === "view") { if (m.m !== mode) setMode(m.m); }
+    else if (m.t === "nav") {
+      if (document.activeElement !== $("url")) $("url").value = m.url;
+      $("back").disabled = !m.back; $("fwd").disabled = !m.fwd; document.title = m.title || "Navegador del ordenador";
+    }
+    else if (m.t === "tabs") { tabs = m.tabs; cur = m.cur; sessionStorage.setItem("vivac-tab", cur); $("tabcount").textContent = tabs.length; if (!$("sheet").hidden) sheet(); }
+    else if (m.t === "no") { final = true; note("El ordenador no acepta la clave de este móvil, o su conexión está apagada.", true); }
+    else if (m.t === "err") { final = true; note("Chromium no está abierto en el ordenador con el acceso para vivac.", true); }
+  };
+  ws.onclose = () => {
+    ws = null;
+    if (final || document.hidden) return;
+    tries++;
+    if (tries > 5) { note("Sin conexión con el ordenador.", true); return; }
+    note("Conectando con el ordenador…");
+    setTimeout(connect, Math.min(8000, 500 * 2 ** tries));
+  };
+}
+$("retry").onclick = () => { final = false; tries = 0; if (ws) ws.close(); connect(); };
+document.addEventListener("visibilitychange", () => {
+  if (document.hidden) say({ t: "pause", on: true });
+  else if (ws) say({ t: "pause", on: false });
+  else if (!final) { tries = 0; connect(); }
+});
+
+// Fingers: one taps or scrolls the page; two zoom and move the picture.
+const fingers = new Map();
+let moved = false, downAt = 0, pend = null, pinch = null;
+function at(e) { const r = pic.getBoundingClientRect(); return { x: (e.clientX - r.left) / r.width, y: (e.clientY - r.top) / r.height, r: r }; }
+function flush() { if (pend) { say(pend); pend = null; } }
+stage.addEventListener("pointerdown", e => {
+  if (e.target !== pic && e.target !== stage) return;
+  stage.setPointerCapture(e.pointerId);
+  fingers.set(e.pointerId, { x: e.clientX, y: e.clientY, x0: e.clientX, y0: e.clientY });
+  if (fingers.size === 1) { moved = false; downAt = e.timeStamp; }
+  if (fingers.size === 2) {
+    const [a, b] = [...fingers.values()];
+    pinch = { d: Math.hypot(a.x - b.x, a.y - b.y), cx: (a.x + b.x) / 2, cy: (a.y + b.y) / 2 }; moved = true;
+  }
+});
+stage.addEventListener("pointermove", e => {
+  const f = fingers.get(e.pointerId);
+  if (!f) return;
+  const dx = e.clientX - f.x, dy = e.clientY - f.y;
+  if (fingers.size === 1) {
+    if (!moved && Math.hypot(e.clientX - f.x0, e.clientY - f.y0) < 8) return;
+    moved = true;
+    const p = at(e);
+    if (!pend) { pend = { t: "wheel", x: p.x, y: p.y, dx: 0, dy: 0 }; requestAnimationFrame(flush); }
+    pend.dx -= dx / p.r.width; pend.dy -= dy / p.r.height;
+    f.x = e.clientX; f.y = e.clientY;
+  } else if (fingers.size === 2 && pinch) {
+    f.x = e.clientX; f.y = e.clientY;
+    const [a, b] = [...fingers.values()];
+    const d = Math.hypot(a.x - b.x, a.y - b.y), cx = (a.x + b.x) / 2, cy = (a.y + b.y) / 2;
+    const box = stage.getBoundingClientRect(), z = Math.min(5, Math.max(1, zoom * d / pinch.d));
+    panX = (panX + pinch.cx - box.left) * z / zoom - (cx - box.left);
+    panY = (panY + pinch.cy - box.top) * z / zoom - (cy - box.top);
+    zoom = z; pinch = { d: d, cx: cx, cy: cy }; place();
+  }
+});
+function up(e) {
+  const f = fingers.get(e.pointerId);
+  if (!f) return;
+  fingers.delete(e.pointerId);
+  if (fingers.size < 2) pinch = null;
+  if (e.type === "pointerup" && !moved && fingers.size === 0 && e.timeStamp - downAt < 600) {
+    const p = at(e);
+    if (p.x >= 0 && p.x <= 1 && p.y >= 0 && p.y <= 1) say({ t: "tap", x: p.x, y: p.y });
+  }
+}
+stage.addEventListener("pointerup", up); stage.addEventListener("pointercancel", up);
+
+$("back").onclick = () => say({ t: "back" });
+$("fwd").onclick = () => say({ t: "fwd" });
+$("reload").onclick = () => say({ t: "reload" });
+$("goform").onsubmit = e => { e.preventDefault(); const v = $("url").value.trim(); if (v) say({ t: "go", url: v }); $("url").blur(); };
+$("url").onfocus = () => $("url").select();
+$("desk").onclick = () => { setMode("desk"); say({ t: "mode", m: "desk" }); };
+$("mob").onclick = () => { setMode("mob"); say(Object.assign({ t: "mode", m: "mob" }, area())); };
+$("keysbtn").onclick = () => {
+  const show = $("keys").hidden; $("keys").hidden = !show; $("keysbtn").setAttribute("aria-pressed", show);
+  if (show) $("type").focus(); else $("type").blur();
+};
+$("typeform").onsubmit = e => { e.preventDefault(); const v = $("type").value; if (v) say({ t: "text", s: v }); say({ t: "key", k: "Enter" }); $("type").value = ""; };
+$("bksp").onclick = () => { if ($("type").value) $("type").value = $("type").value.slice(0, -1); else say({ t: "key", k: "Backspace" }); };
+$("enter").onclick = () => { const v = $("type").value; if (v) { say({ t: "text", s: v }); $("type").value = ""; } else say({ t: "key", k: "Enter" }); };
+
+function sheet() {
+  const box = $("sheet"); box.textContent = "";
+  for (const t of tabs) {
+    const b = document.createElement("button"), a = document.createElement("span"), h = document.createElement("span");
+    a.textContent = t.title || t.host; h.textContent = t.host;
+    b.append(a, h); b.setAttribute("aria-current", t.id === cur);
+    b.onclick = () => { say({ t: "tab", id: t.id }); box.hidden = true; };
+    box.append(b);
+  }
+}
+$("tabsbtn").onclick = () => { const box = $("sheet"); if (box.hidden) { say({ t: "tabs" }); sheet(); box.hidden = false; } else box.hidden = true; };
+
+let sized = 0;
+new ResizeObserver(() => {
+  place(); clearTimeout(sized);
+  sized = setTimeout(() => { if (mode === "mob") say(Object.assign({ t: "mode", m: "mob" }, area())); }, 300);
+}).observe(stage);
+connect();
+</script>
+</body>
+</html>
+"""
+
+
+def main(argv):
+    cmd = argv[1] if len(argv) > 1 else ""
+    if cmd == "serve":
+        import signal
+        signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))
+        serve()
+    elif cmd == "tabs":
+        listing = tabs()
+        if listing is None:
+            print("vivac-pc-browser: Chromium does not answer on %s" % CDP, file=sys.stderr)
+            return 1
+        for t in listing:
+            print("%s\t%s\t%s" % (t["id"], t["host"], t["title"]))
+    else:
+        print("usage: vivac-pc-browser serve | tabs", file=sys.stderr)
+        return 2
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv))
