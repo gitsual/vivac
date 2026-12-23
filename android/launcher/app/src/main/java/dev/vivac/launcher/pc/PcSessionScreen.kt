@@ -97,6 +97,8 @@ fun PcSessionScreen(
     keyboard: Boolean = WindowInsets.ime.getBottom(LocalDensity.current) > 0,
     /** The window's unsent text; the caller keeps it to find it again after leaving the screen. */
     draft: Draft = remember(w) { Draft() },
+    /** The phone's status line (the hour, the notices), over the row of desktops; a long text takes its room too. */
+    top: (@Composable () -> Unit)? = null,
 ) {
     val tabs = model.sessions.filter { it.agent != "none" }.sortedWith(compareBy({ it.ws }, { it.w }))
     val current = model.sessions.firstOrNull { it.w == w }
@@ -109,6 +111,7 @@ fun PcSessionScreen(
     var lines by remember(w) { mutableIntStateOf(0) }
     val long = isLong(lines, keyboard, current?.ask != null)
     Column(modifier.fillMaxSize().imePadding().padding(horizontal = 12.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        if (top != null && !long) top()
         Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
             Box(
                 Modifier.size(48.dp).clip(Round).clickable(role = Role.Button, onClick = onBack).semantics { contentDescription = "Volver" },

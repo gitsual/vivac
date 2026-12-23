@@ -386,6 +386,22 @@ class PcSessionScreenTest {
         compose.onNodeWithContentDescription("Detener (Esc)").assertIsDisplayed()
     }
 
+    @Test
+    @Config(qualifiers = "w411dp-h915dp")
+    fun `the status line sits over the row of desktops, and a long text with the keyboard up takes its room`() {
+        session.setOnline(true); session.setVisible(true)
+        session.hear("caps {\"v\":1,\"sess\":1,\"send\":1}")
+        session.hear("sess {\"s\":[${entry(w, "turn", "api")}]}")
+        model = session.model.value
+        compose.setContent {
+            PcSessionScreen(model, w, session, online, onSelect = {}, onBack = {}, voice = null, keyboard = true, top = { androidx.compose.material3.Text("15:48 avisos") })
+        }
+        val line = compose.onNodeWithText("15:48 avisos").assertIsDisplayed().fetchSemanticsNode().boundsInRoot
+        assertTrue("over the desktops", line.bottom <= rootBounds("Escritorio 12: api").top)
+        type(prompt)
+        compose.onAllNodesWithText("15:48 avisos").assertCountEquals(0)
+    }
+
     private fun cardAwake() = compose.onNodeWithTag("composer-card").fetchSemanticsNode().config[dev.vivac.launcher.ui.AwakeKey]
 
     @Test

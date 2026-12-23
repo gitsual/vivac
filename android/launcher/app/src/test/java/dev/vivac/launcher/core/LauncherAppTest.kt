@@ -2188,6 +2188,8 @@ class LauncherAppTest {
         val open = { title: String -> compose.onNodeWithText(title).performClick(); compose.waitForIdle() }
         val back = { compose.runOnUiThread { compose.activity.onBackPressedDispatcher.onBackPressed() }; compose.waitForIdle() }
         open("api")
+        // The session screen keeps the phone's hour in sight, over its row of desktops.
+        compose.onNodeWithTag("status:hour", useUnmergedTree = true).assertTextContains("15:48")
         compose.onNodeWithTag("composer").performTextInput("sin enviar")
         back()
         open("tele")

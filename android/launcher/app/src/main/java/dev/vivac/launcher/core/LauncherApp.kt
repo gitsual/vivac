@@ -184,6 +184,9 @@ fun LauncherApp(
     // The phone's notices, for the shade and for vivac's chats widgets.
     val noNoticesHere = remember { kotlinx.coroutines.flow.MutableStateFlow(emptyList<dev.vivac.launcher.avisos.Aviso>()) }
     val allAvisos by (launcher.notices?.live ?: noNoticesHere).collectAsState()
+    // Every app with notices, the system's own included (named as Android names them).
+    val noticeApps = allAvisos.filter { !it.ongoing && !it.summary }.sortedByDescending { it.postedAt }.distinctBy { it.packageName }
+        .map { a -> launcher.apps.find { it.packageName == a.packageName } ?: dev.vivac.launcher.apps.InstalledApp(a.appLabel.ifBlank { "Sistema" }, a.packageName, isSystem = true) }
     // Notification access is granted in Android's settings: read it again each time vivac comes back to the front.
     // A count, not the lifecycle state: no frame is drawn while vivac is away, so the state would come back unchanged.
     var resumes by remember { androidx.compose.runtime.mutableIntStateOf(0) }
@@ -266,9 +269,7 @@ fun LauncherApp(
             tintWidgets = launcher.tintWidgets,
             onOpenAvisos = launcher::openAvisos,
             status = status,
-            // Every app with notices, the system's own included (named as Android names them).
-            noticeApps = allAvisos.filter { !it.ongoing && !it.summary }.sortedByDescending { it.postedAt }.distinctBy { it.packageName }
-                .map { a -> launcher.apps.find { it.packageName == a.packageName } ?: dev.vivac.launcher.apps.InstalledApp(a.appLabel.ifBlank { "Sistema" }, a.packageName, isSystem = true) },
+            noticeApps = noticeApps,
             vivacWidget = { id, _ ->
                 when (val w = launcher.vivacWidget(id)) {
                     is dev.vivac.launcher.campamento.VivacWidget.Chats -> dev.vivac.launcher.widgets.ChatsWidget(
@@ -332,6 +333,7 @@ fun LauncherApp(
                                 onBack = { ordenador = ordenador.back() },
                                 voice = voicePort,
                                 draft = drafts.of(screen.w),
+                                top = { dev.vivac.launcher.campamento.StatusLine(stamp.substringAfter(" · ", stamp), noticeApps, launcher::openAvisos, status, facts.batteryPercent, facts.charging) },
                             )
                             is dev.vivac.launcher.pc.OrdenadorScreen.Others -> dev.vivac.launcher.pc.OtherWindowsScreen(
                                 model, pcOnline != null,

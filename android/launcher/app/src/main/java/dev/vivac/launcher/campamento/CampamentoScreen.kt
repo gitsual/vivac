@@ -1127,6 +1127,23 @@ internal fun Connections(status: PhoneStatus, modifier: Modifier) {
     }
 }
 
+/**
+ * The status bar's line for a screen pushed over the camp, where neither Android's bar nor the camp's header shows: the
+ * hour leftmost, then the apps with notices (a tap opens the shade), then the connections and the battery.
+ */
+@Composable
+internal fun StatusLine(hour: String, noticeApps: List<InstalledApp>, onNotices: () -> Unit, status: PhoneStatus, battery: Int, charging: Boolean, modifier: Modifier = Modifier) {
+    Row(modifier.fillMaxWidth().heightIn(min = 24.dp).testTag("status-line"), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+        Text(hour, style = Type.figure.copy(fontSize = 16.sp, lineHeight = 20.sp), maxLines = 1, modifier = Modifier.testTag("status:hour"))
+        BoxWithConstraints(Modifier.weight(1f)) {
+            val fit = ((maxWidth - 36.dp) / 30.dp).toInt().coerceIn(1, 6)
+            if (noticeApps.isNotEmpty()) NoticeGlyphs(noticeApps, onNotices, fit)
+        }
+        Connections(status, Modifier)
+        BatteryFigure(battery, charging)
+    }
+}
+
 /** The glyphs of the apps with notices, newest first: [most] of them (six at most), then how many more. A tap opens the shade. */
 @Composable
 private fun NoticeGlyphs(apps: List<InstalledApp>, onClick: () -> Unit, most: Int = 6) {
