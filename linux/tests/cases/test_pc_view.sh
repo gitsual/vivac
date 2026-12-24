@@ -127,6 +127,37 @@ if not mine or "404" not in status or body: fail("with the link off a file still
 for path in ("/", "/ws", "/media", "/f/x.ttf"):
     mine, status, h, body = ask("GET", path)
     if mine or status: fail("%s is not this module's, but it answered: %r %r" % (path, mine, status))
+# 5b. the folder of a file on the shelf: its list (/m/ID/ls) and each of its files by name (/m/ID/f/NAME), so the
+# phone goes through the photos and films beside the one it was handed; never a path, never another kind
+import json
+film = ids[0]
+for name in ("films/Zeta.JPG", "films/song.mp3", "films/notes.txt", "films/b.pdf"):
+    open(os.path.join(home, name), "wb").write(b"abc")
+os.makedirs(home + "/films/dir.png"); os.symlink(home + "/films/nowhere.png", home + "/films/dangling.png")
+mine, status, h, body = ask("GET", "/m/%s/ls" % film)
+if not mine or status != "HTTP/1.1 200 OK" or h.get("content-type") != "application/json" or "no-store" not in h.get("cache-control", ""): fail("ls: %r %r" % (status, h))
+want = {"i": 0, "f": [{"n": "one film.mkv", "k": "video"}, {"n": "pic.png", "k": "image"}, {"n": "pic2.png", "k": "image"}, {"n": "song.mp3", "k": "audio"}, {"n": "Zeta.JPG", "k": "image"}]}
+if json.loads(body) != want or h.get("content-length") != str(len(body)): fail("ls body: %r" % body)
+if home.encode() in body: fail("the list gives the folder away")
+mine, status, h, body = ask("HEAD", "/m/%s/ls" % film)
+if status != "HTTP/1.1 200 OK" or body: fail("HEAD ls: %r %r" % (status, body))
+V.LIST_CAP = 2  # a folder with more than the list holds: the files around the one shown
+mine, status, h, body = ask("GET", "/m/%s/ls" % d)
+if json.loads(body) != {"i": 1, "f": want["f"][1:3]}: fail("ls of a long folder: %r" % body)
+V.LIST_CAP = 2000
+mine, status, h, body = ask("GET", "/m/%s/f/Zeta.JPG" % film)
+if status != "HTTP/1.1 200 OK" or body != b"abc" or h.get("content-type") != "image/jpeg": fail("a file beside: %r %r %r" % (status, h, body))
+mine, status, h, body = ask("GET", "/m/%s/f/one%%20film.mkv" % d, {"range": "bytes=2-5"})
+if status != "HTTP/1.1 206 Partial Content" or body != b"2345" or h.get("content-type") != "video/x-matroska": fail("a film beside, by range: %r %r" % (status, body))
+for path in ("/m/%s/f/notes.txt" % film, "/m/%s/f/b.pdf" % film, "/m/%s/f/nope.png" % film, "/m/%s/f/dir.png" % film, "/m/%s/f/dangling.png" % film,
+             "/m/%s/f/..%%2Fdocs%%2Fpic.png" % film, "/m/%s/f/%%2e%%2e" % film, "/m/%s/f/" % film, "/m/%s/f/a/pic.png" % film, "/m/%s/f/pic.png%%00.txt" % film,
+             "/m/%s/ls/" % film, "/m/%s/ls" % pdf, "/m/%s/f/paper.pdf" % pdf, "/m/%s/ls" % ("A" * 22)):
+    mine, status, h, body = ask("GET", path)
+    if not mine or "404" not in status or body: fail("%s: %r %r" % (path, status, body))
+mine, status, h, body = ask("GET", "/m/%s/ls" % film, off=True)
+if "404" not in status or body: fail("with the link off a list still left: %r" % status)
+mine, status, h, body = ask("POST", "/m/%s/ls" % film)
+if "405" not in status: fail("POST ls: %r" % status)
 # a file that went away after it was shelved
 os.remove(home + "/docs/paper.pdf")
 mine, status, h, body = ask("GET", "/m/" + pdf)

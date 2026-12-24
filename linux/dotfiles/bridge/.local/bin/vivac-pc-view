@@ -8,19 +8,25 @@ the phone (n view). The phone then asks for the file itself over HTTP, on the br
 
   GET|HEAD /m/ID    the file, whole or the byte range asked for (Range: bytes=A-B | A- | -N), so a film plays
                     and seeks without being copied first
+  GET|HEAD /m/ID/ls       the photos, films and sounds in that file's folder, by name, and which of them it is:
+                          {"i": its place, "f": [{"n": name, "k": "image"|"video"|"audio"}]} (LIST_CAP names at
+                          most, the ones around it), so the phone goes on to the next one as the viewer here would
+  GET|HEAD /m/ID/f/NAME   one of those: the file of that name in the same folder, as /m/ID gives its own
 
-Only what is on the shelf leaves, only while its id is fresh (VIVAC_VIEW_TTL seconds, 6 h), only files of the
+Only what is on the shelf leaves, and what lies beside it in its folder, only while its id is fresh (VIVAC_VIEW_TTL seconds, 6 h), only files of the
 kinds in KINDS, and nothing with the link off. An id is 128 random bits and is told only to the phone that has
 that terminal open, over the paired socket.
 
   vivac-pc-view kinds    the endings the phone is handed, one per line with their kind
 """
+import json
 import os
 import re
 import secrets
 import sys
 import threading
 import time
+import urllib.parse
 
 # The windows that show one file: their class, lower case.
 VIEWERS = frozenset((
@@ -44,7 +50,9 @@ TTL = float(os.environ.get("VIVAC_VIEW_TTL", str(6 * 3600)))
 CAP = 32  # files on the shelf at once
 CHUNK = 256 * 1024
 DEPTH = 32  # how far up a process tree is followed
-ID_RE = re.compile(r"^/m/([A-Za-z0-9_-]{16,64})$")
+ID_RE = re.compile(r"^/m/([A-Za-z0-9_-]{16,64})(?:/(ls)|/f/([^/]+))?$")
+NEAR = ("image", "video", "audio")  # what the phone's viewer goes through in a folder; a PDF goes to its own reader
+LIST_CAP = 2000  # names in one list
 RANGE_RE = re.compile(r"^bytes=(\d*)-(\d*)$")
 
 
@@ -182,6 +190,37 @@ def _span(text, size):
     return (first, last) if first <= last and first < size else None
 
 
+def beside(path):
+    """The names in PATH's folder that the phone's viewer shows, in the order a file manager lists them."""
+    folder = os.path.dirname(path)
+    try:
+        names = os.listdir(folder)
+    except OSError:
+        return []
+    return sorted((n for n in names if kind_of(n) in NEAR and os.path.isfile(os.path.join(folder, n))), key=lambda n: (n.casefold(), n))
+
+
+def listing(path):
+    """The body of /m/ID/ls for the file PATH; None when it is not among its folder's files."""
+    names, own = beside(path), os.path.basename(path)
+    if own not in names:
+        return None
+    at = names.index(own)
+    first = max(0, min(at - LIST_CAP // 2, len(names) - LIST_CAP))
+    names = names[first:first + LIST_CAP]
+    return json.dumps({"i": at - first, "f": [{"n": n, "k": kind_of(n)} for n in names]}, separators=(",", ":")).encode()
+
+
+def neighbour(path, quoted):
+    """The file beside PATH whose name is QUOTED (percent-encoded, as it came in the request); None for anything
+    that is not the bare name of a photo, film or sound in that folder."""
+    name = urllib.parse.unquote(quoted)
+    if "/" in name or "\0" in name or name in (".", "..") or kind_of(name) not in NEAR or kind_of(path) not in NEAR:
+        return None
+    found = os.path.join(os.path.dirname(path), name)
+    return found if os.path.isfile(found) else None
+
+
 def serve(conn, method, path, headers, shelf, off=lambda: False):
     """Answers a request for /m/...; False (and nothing sent) when the path is someone else's. The caller closes."""
     if not path.startswith("/m/"):
@@ -192,6 +231,17 @@ def serve(conn, method, path, headers, shelf, off=lambda: False):
             return True
         m = ID_RE.match(path)
         name = shelf.get(m.group(1)) if m and not off() else None
+        if name and m.group(2):
+            body = listing(name) if kind_of(name) in NEAR else None
+            if body is None:
+                _head(conn, "404 Not Found", [("Content-Length", "0")])
+                return True
+            _head(conn, "200 OK", [("Content-Type", "application/json"), ("Content-Length", str(len(body)))])
+            if method != "HEAD":
+                conn.sendall(body)
+            return True
+        if name and m.group(3):
+            name = neighbour(name, m.group(3))
         try:
             f = open(name, "rb") if name else None
         except OSError:
