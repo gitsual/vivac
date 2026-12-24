@@ -426,6 +426,7 @@ MODO_TELE = os.environ.get("VIVAC_MODO_TELE") or shutil.which("modo-tele")
 MODO_TELE_GAMES = os.environ.get("VIVAC_MODO_TELE_GAMES") or shutil.which("modo-tele-games")
 MAGICK = os.environ.get("VIVAC_MAGICK") or "magick"
 GAMES_MAX = 60  # entries in one n games
+SUNSHINE_CONF = os.path.expanduser("~/.config/sunshine/sunshine.conf")  # where Sunshine's name for this computer is
 COVER_MAX = 300 * 1024  # bytes of one cover before base64: well inside a client's longest line
 TELE_LOCK = threading.Lock()  # one modo-tele at a time: two clients asking together must not race it
 # The phone's word -> (logind's Can* method, systemctl verb, whether the session is saved first)
@@ -1136,8 +1137,9 @@ class Client(threading.Thread):
         self.run_host([SYSTEMCTL, verb], 30)
 
     def send_games(self):
-        """h games: n games {"g": [{"t": title, "id": the number Moonlight starts it by}]}. The covers' paths stay
-        here: h cover names a game by that number, and only one of the last list sent."""
+        """h games: n games {"g": [{"t": title, "id": the number Moonlight starts it by}]}, with "host" (the name
+        Sunshine goes by, which is what Moonlight knows this computer as) when its settings say one. The covers'
+        paths stay here: h cover names a game by that number, and only one of the last list sent."""
         try:
             out = subprocess.run([MODO_TELE_GAMES, "--catalogue"], stdin=subprocess.DEVNULL, capture_output=True,
                                  text=True, timeout=30).stdout
@@ -1147,8 +1149,16 @@ class Client(threading.Thread):
             found = []
         found = found[:GAMES_MAX]
         self.games_frozen = {x["id"]: x["image"] for x in found}
+        msg = {"g": [{"t": x["title"][:120], "id": x["id"]} for x in found]}
         try:
-            self.send(encode_n("games", {"g": [{"t": x["title"][:120], "id": x["id"]} for x in found]}))
+            with open(SUNSHINE_CONF, encoding="utf-8") as conf:
+                named = re.search(r"^sunshine_name\s*=\s*(\S.{0,62}?)\s*$", conf.read(), re.M)
+            if named:
+                msg["host"] = named.group(1)
+        except (OSError, ValueError):
+            pass
+        try:
+            self.send(encode_n("games", msg))
         except (OSError, ValueError):
             pass
 

@@ -1236,6 +1236,7 @@ pad.link_is_off = lambda: False
 pad.MODO_TELE_GAMES = None
 if "games" in pad.caps(): fail("no modo-tele-games here: caps must not offer it")
 pad.MODO_TELE_GAMES = games
+pad.SUNSHINE_CONF = os.path.join(sb, "no-sunshine.conf")
 if pad.caps().get("games") != 1: fail("caps must offer games: %r" % pad.caps())
 a, b = socket.socketpair(); b.settimeout(5)
 c = pad.Client(a, ("x", 0), "t", None)
@@ -1256,6 +1257,15 @@ c.handle("h cover 1141555438")
 got = answer(b"cover")
 if got.get("id") != "1141555438" or base64.b64decode(got.get("d", "")) != b"WEBP-of-/covers/steam-1113560.png":
     fail("cover: %r" % got)
+# the name Sunshine goes by, when its settings say one: what Moonlight on the phone knows this computer as
+pad.SUNSHINE_CONF = os.path.join(sb, "sunshine.conf")
+open(pad.SUNSHINE_CONF, "w").write("# mine\nport = 47989\nsunshine_name = Arch Box \nencoder = nvenc\n")
+c.handle("h games")
+got = answer(b"games")
+if got.get("host") != "Arch Box" or len(got["g"]) != 2: fail("games with the host's name: %r" % got)
+open(pad.SUNSHINE_CONF, "w").write("sunshine_name = " + "x" * 200 + "\n")
+c.handle("h games")
+if "host" in answer(b"games"): fail("a name that long is no name")
 open(log, "w").close()
 for bad in ("h cover 5", "h cover ../x", "h cover", "h cover 1141555438 x", "h games all"):
     c.handle(bad)
