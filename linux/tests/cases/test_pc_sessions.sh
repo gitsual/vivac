@@ -54,7 +54,7 @@ get-text)
 	cat "$FK/$name.$id.txt"
 	;;
 send-text) printf 'stdin %s\n' "$(base64 -w0)" >>"$CALLS" ;;
-send-key) ;;
+send-key | close-window) ;;
 *) exit 2 ;;
 esac
 FAKE
@@ -177,11 +177,14 @@ caps = jn(a.lines[0])
 power = caps.pop("power", None)
 webat = caps.pop("webat", None)
 if not (isinstance(webat, str) and re.fullmatch(r"127\.0\.0\.1:\d{2,5}", webat)): fail("caps webat: %r" % webat)
-if caps != {"v": 1, "sess": 1, "send": 1, "dirs": 1, "edit": 1, "launch": ["claude", "codex"], "snaps": 1, "hist": 1, "mode": 1, "model": 1, "queue": 1, "move": 1, "media": 1, "close": 1, "files": 1, "agents": 1, "agstop": 1, "rest": 1, "webnew": 1, "newws": 1}: fail("caps: %r" % caps)
+if caps != {"v": 1, "sess": 1, "send": 1, "dirs": 1, "edit": 1, "launch": ["claude", "codex"], "term": 1, "snaps": 1, "hist": 1, "mode": 1, "model": 1, "queue": 1, "move": 1, "media": 1, "close": 1, "files": 1, "agents": 1, "agstop": 1, "rest": 1, "webnew": 1, "newws": 1}: fail("caps: %r" % caps)
 if not isinstance(power, list) or not set(power) <= {"off", "reboot", "suspend"}: fail("caps power: %r" % power)
 sess = jn(a.kind("sess")[0])["s"]
 by = {x["w"]: x for x in sess}
-if sorted(by) != ["0xa1:1", "0xa1:2", "0xa3:1"]: fail("sessions (shell and non-kitty must be absent): %r" % sorted(by))
+# a kitty window that runs no agent is a terminal: a session too, at rest while its shell waits
+if sorted(by) != ["0xa1:1", "0xa1:2", "0xa3:1", "0xa4:1"]: fail("sessions (non-kitty must be absent): %r" % sorted(by))
+t4 = by["0xa4:1"]
+if (t4["agent"], t4["state"], t4["ws"], t4["dir"], t4["last"]) != ("term", "", 1, "~/proj", "$"): fail("a terminal's session: %r" % t4)
 if by["0xa1:1"]["state"] != "turn" or by["0xa1:2"]["state"] != "needs" or by["0xa3:1"]["state"] != "working": fail("states: %r" % {k: v["state"] for k, v in by.items()})
 if (by["0xa3:1"]["ws"], by["0xa3:1"]["a"], by["0xa3:1"]["agent"]) != (3, "0xa3", "claude"): fail("a session outside the phone's set: %r" % by["0xa3:1"])
 if by["0xa3:1"]["dir"] != "~/other" or by["0xa1:1"]["dir"] != "~/proj": fail("dir labels: %r %r" % (by["0xa1:1"]["dir"], by["0xa3:1"]["dir"]))
@@ -381,10 +384,26 @@ screen(7001, 2, fixture("claude-idle")); time.sleep(0.3)
 p.send("s k 0xa1:2 1 %s" % askid); drain()
 if keys(): fail("a stale prompt was answered: %r" % keys())
 screen(7001, 2, fixture("claude-bash-permission"))
-# the agent exited: the window is now a shell
+# a terminal takes keys and text from a phone that was told it is one (a, not p), Ctrl+C among them
+a.send("s k 0xa4:1 enter"); a.send("s k 0xa4:1 ctrl+c"); a.send("s k 0xa4:1 ctrl+q"); a.send("s k 0xa1:1 ctrl+c"); a.send("s t 0xa4:1 ls -la"); drain()
+if keys() != ["kitty @ --to unix:%s/run/kitty-7004 send-key --match id:1 enter" % sb,
+              "kitty @ --to unix:%s/run/kitty-7004 send-key --match id:1 ctrl+c" % sb]: fail("keys to a terminal: %r" % keys())
+if [base64.b64decode(l.split(" ", 1)[1]).decode() for l in calls() if l.startswith("stdin ")] != ["ls -la"]: fail("text to a terminal: %r" % calls())
+# what only an agent takes, a terminal does not: a pasted file would be run by Enter
+open(sb + "/calls", "w").close()
+a.send("s models 0xa4:1"); a.send("s m 0xa4:1 plan"); drain()
+if keys() or kcalls("send-text"): fail("an agent's verb reached a terminal: %r" % calls())
+# a command runs in it: working, until the shell waits again
+ls(7004, win(1, ["sleep", "9"]))
+a.wait(lambda l: l.startswith("n sess ") and {x["w"]: x["state"] for x in jn(l)["s"]}.get("0xa4:1") == "working", 8)  # the window list is read every 5 s
+ls(7004, win(1, ["-bash"]))
+a.wait(lambda l: l == a.kind("sess")[-1] and {x["w"]: x["state"] for x in jn(l)["s"]}.get("0xa4:1") == "", 8)
+# the agent exited: the window is now a shell, and what was meant for the agent is not typed into it
 ls(7001, win(1, CLAUDE), win(2, ["/bin/bash"])); open(sb + "/calls", "w").close()
 p.send("s k 0xa1:2 enter"); p.send("s t 0xa1:2 hi"); drain()
 if keys() or kcalls("send-text"): fail("sent to a window that no longer runs an agent")
+a.send("s k 0xa1:2 enter"); a.send("s t 0xa1:2 hi"); drain()
+if keys() or kcalls("send-text"): fail("the phone was told of an agent there, and its line went to the shell: %r" % calls())
 ls(7001, win(1, CLAUDE), win(2, CLAUDE))
 
 # 6. s t: bytes on stdin, never in argv, C0 stripped, at most 4000 bytes
@@ -516,6 +535,20 @@ d = jn(a.wait_after(n2, lambda l: l.startswith("n dirs ")))["d"]
 if d != [{"i": 0, "label": "~/other"}, {"i": 1, "label": "~/proj"}, {"i": 2, "label": "~/zzz"}]: fail("dirs after the change: %r" % d)
 if len(a.kind("dirs")) != 2: fail("one n dirs per request: %d" % len(a.kind("dirs")))
 put(cfg, "")
+
+# 6d. s new term: a terminal in that folder (kitty with its own shell, nothing else in the argv)
+time.sleep(1.6); open(sb + "/calls", "w").close()
+a.send("n dirs"); a.pump(0.5)
+a.send("s new term 0"); time.sleep(0.6)
+if launches() != ["kitty --detach --directory %s/other" % home]: fail("s new term: %r" % launches())
+
+# 6e. s x: a terminal closes like an agent's window; the browser's window (W = ADDR:0) through vivac-pc-windows
+open(sb + "/calls", "w").close(); shut0 = len(pcw())
+clients(("0xa1", 11, "kitty", 7001), ("0xa3", 3, "kitty", 7003), ("0xa4", 1, "kitty", 7004), ("0xa5", 12, "firefox", 7005), ("0xa6", 14, "chromium", 7006))
+a.send("s x 0xa4:1"); a.send("s x 0xa6:0"); a.send("s x 0xa5:0"); a.send("s x 0xa1:0"); a.send("s x 0xdead:0"); time.sleep(0.8)
+shut = [c for c in calls() if " close-window " in c]
+if len(shut) != 1 or "kitty-7004" not in shut[0] or not shut[0].endswith("--match id:1"): fail("closing a terminal: %r" % shut)
+if pcw()[shut0:] != ["close 0xa6"]: fail("closing the browser's window: %r" % pcw()[shut0:])
 
 # 7. n off: no more reads; the same for a pad that never said n on
 a.send("n off"); a.pump(0.6); open(sb + "/calls", "w").close()

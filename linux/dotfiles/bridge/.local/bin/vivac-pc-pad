@@ -67,9 +67,13 @@ snapshot rate limit does not apply), and sent only when changed as a line:
 lines of at most 120 characters (the phone wraps them; the last line is the prompt and what is typed), no ANSI, about 2 KiB. Windows without a socket send nothing (the phone
 shows app and title). Nothing while the link is off.
 Agent sessions (the phone's page -3; docs/bridge.md; the rules live in vivac-pc-agents). After n on the PC
-sends "n caps {...}" FIRST, then "n snap", then "n sess {"s":[...]}": every kitty window that runs claude, codex or
-hermes, on every desktop >= 1 (w = "ADDR:KID", a, ws, agent, state needs|turn|working|listen|"", title, last, dir,
-ask), at most 24 and 16 KB, sent only when it changed. Polling runs only while someone is subscribed: 1 s while hot
+sends "n caps {...}" FIRST, then "n snap", then "n sess {"s":[...]}": every kitty window on every desktop >= 1, as
+the agent it runs (claude, codex or hermes) or, when it runs none, as a terminal (agent "term", caps.term: "working"
+while a command is in its foreground, "" while its shell waits, last = the last line it shows) (w = "ADDR:KID", a,
+ws, agent, state needs|turn|working|listen|"", title, last, dir, ask), at most 24 (the agents' first) and 16 KB,
+sent only when it changed. A terminal takes "s t", "s e", "s k" (also ctrl+c, ctrl+d and ctrl+l), "s mv" and
+"s x", and only from a phone whose n sess said it is one: a line meant for an agent that has just exited is never
+typed into the shell it left. "s new term IDX [WS]" opens one (kitty with the person's own shell) in that folder. Polling runs only while someone is subscribed: 1 s while hot
 (10 s after a change, an s verb or a pin), else 5 s. "n pin W" / "n pin -" makes the PC send "n term {"w","l"}" (the
 screen of that one window, any desktop, at most 40 lines of 320 columns and 16 KiB) until unpinned; for an agent with a
 boxed prompt (claude) "l" is its output only, "in" what is typed in the prompt and "foot" the status rows under it;
@@ -117,8 +121,9 @@ Claude's own list is walked down to its row and "x" pressed there; the answer is
 While that list has the keys (someone pressed Down at the computer) its hint row takes the mode row's place and a
 typed "x" would stop an agent: the hint is never sent as a status row, "mode" stays the last one seen, and before
 anything is typed or pressed for the phone Esc gives the keys back to the prompt (refused when it does not).
-"s x W" (caps.close) closes that one kitty window, on any desktop, only while it still runs an agent; the phone
-asks the person before it sends it.
+"s x W" (caps.close) closes that one kitty window, on any desktop, only while it still runs an agent (or is the
+terminal the phone was told of); with W = ADDR:0, a row of the browser's, vivac-pc-windows closes that window of
+the browser. The phone asks the person before it sends it.
 
 a f|x|m ADDR [N] focuses, closes or moves a window (vivac-pc-windows checks it is
 on one of the twenty workspaces, and N one of them); no reply, the result arrives as a delta
@@ -126,7 +131,7 @@ on one of the twenty workspaces, and N one of them); no reply, the result arrive
 a picture: "i ADDR <nbytes>\\n" + a JPEG (at most 2 MiB), or "i ADDR none\\n".
 
 The computer's browser (vivac-pc-browser, whose docstring is the protocol): its windows are rows of n sess with
-agent "web" and w "ADDR:0" (no kitty window has id 0, so every s verb refuses them), and n caps carries "webat",
+agent "web" and w "ADDR:0" (no kitty window has id 0, so every s verb but "s x" refuses them), and n caps carries "webat",
 "ADDRESS:PORT" of the viewer as that phone reaches this computer (port VIVAC_WEB_PORT, 8225, on the same addresses
 as the pad, 127.0.0.1 through its own adb reverse). The phone opens http://ADDRESS:PORT/#TOKEN in a web view or in
 its browser.
@@ -393,7 +398,7 @@ def load_agents():
 AGENTS = load_agents()
 WEB = load_beside("vivac-pc-browser", "browser")  # the computer's browser on the phone; None: never offered
 AGENT_BIN = AGENTS.agent_bins() if AGENTS else {}  # the closed map of what "s new" may run
-CAPS = {"v": 1, "sess": 1, "send": 1, "dirs": 1, "edit": 1, "launch": sorted(AGENT_BIN), "snaps": 1, "hist": 1, "mode": 1, "model": 1, "queue": 1, "move": 1, "media": 1, "close": 1, "files": 1, "agents": 1, "agstop": 1, "rest": 1}
+CAPS = {"v": 1, "sess": 1, "send": 1, "dirs": 1, "edit": 1, "launch": sorted(AGENT_BIN), "term": 1, "snaps": 1, "hist": 1, "mode": 1, "model": 1, "queue": 1, "move": 1, "media": 1, "close": 1, "files": 1, "agents": 1, "agstop": 1, "rest": 1}
 SESIONES = os.environ.get("VIVAC_SESIONES") or shutil.which("sesiones") or os.path.expanduser("~/bin/sesiones")
 SYSTEMCTL = os.environ.get("VIVAC_SYSTEMCTL") or "systemctl"
 BUSCTL = os.environ.get("VIVAC_BUSCTL") or "busctl"
@@ -482,6 +487,7 @@ class Client(threading.Thread):
         self.sess_sent = None  # the n sess text last queued for this client
         self.rest_sent = None  # likewise for n rest
         self.rest_at = 0.0  # monotonic: when that one left
+        self.kinds = {}  # W -> the agent that n sess said it runs ("term" for a terminal)
         self.pin = None  # (W, Target) the phone pinned, or None
         self.term_sent = None  # the lines last sent as n term
         self.hist_sent = None  # (W, transcript path, ids) of the conversation last sent as n hist
@@ -868,7 +874,7 @@ class Client(threading.Thread):
             return
         if verb == "k":
             f = tail.split(" ")
-            if len(f) not in (1, 2) or f[0] not in AGENTS.COMBOS or (len(f) == 2 and not AGENTS.ASKID_RE.match(f[1])):
+            if len(f) not in (1, 2) or f[0] not in AGENTS.COMBOS and f[0] not in AGENTS.TERM_COMBOS or (len(f) == 2 and not AGENTS.ASKID_RE.match(f[1])):
                 self.warn("s", line)
                 return
             job = ("k", w, f[0], f[1] if len(f) == 2 else None)
@@ -939,14 +945,23 @@ class Client(threading.Thread):
             if link_is_off():
                 continue
             try:
-                target = AGENTS.resolve(w, hypr_json("clients"), kitty_socket, KITTY)
-                if kind == "a":
-                    self.attach(w, target, arg)
+                clients = hypr_json("clients")
+                if kind == "x" and w.endswith(":0"):
+                    self.close_browser(w.partition(":")[0], clients)
+                    continue
+                # a terminal only for a phone that was told it is one
+                target = AGENTS.resolve(w, clients, kitty_socket, KITTY, term=self.kinds.get(w) == AGENTS.TERM)
+                if target is not None and self.kinds.get(w, target.agent) != target.agent and AGENTS.TERM in (self.kinds.get(w), target.agent):
+                    log("refused %s for %s: it is not what the phone was told" % (kind, w))
+                elif kind == "a":
+                    self.attach(w, None if target is not None and target.agent == AGENTS.TERM else target, arg)
                 elif target is None:
                     log("refused %s for %s: not a kitty window running an agent" % (kind, w))
                 elif kind == "x":
                     log("s x %s: closed from the phone" % w)
                     AGENTS.close(target)
+                elif target.agent == AGENTS.TERM and kind not in ("k", "e", "mv", "t"):
+                    log("refused %s for %s: a terminal, not an agent" % (kind, w))
                 elif kind == "ax":
                     why = AGENTS.stop_agent(target, arg[1]) if target.agent == "claude" else "missing"
                     log("s ax %s: agent %s %s" % (w, arg[0], "not stopped (%s)" % why if why else "stopped from the phone"))
@@ -977,6 +992,17 @@ class Client(threading.Thread):
             except Exception as e:  # one bad job never stops the worker
                 log("send failed: %s" % e)
             FEED.touch()
+
+    def close_browser(self, addr, clients):
+        """s x ADDR:0: the browser's window at ADDR closes, through vivac-pc-windows and its own checks."""
+        client = next((c for c in clients or [] if c.get("address") == addr), None)
+        if WEB is None or client is None or not WEB.is_browser(client.get("class")):
+            log("refused x for %s:0: not a window of the browser" % addr)
+            return
+        log("s x %s:0: the browser's window closed from the phone" % addr)
+        subprocess.run([PC_WINDOWS, "close", addr], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                       stderr=subprocess.DEVNULL, timeout=ACTION_TIMEOUT, check=False, env=hypr_env())
+        FEED.touch()
 
     def attach(self, w, target, ids):
         """s a W IDS: the stored files' paths pasted into W's prompt and Enter pressed; `n att` says whether it went,
@@ -1067,7 +1093,7 @@ class Client(threading.Thread):
                 self.warn("s", line)
                 return
             ws, f = int(f[-1]), f[:-1]
-        if not web and (len(f) != 2 or f[0] not in AGENT_BIN or not re.fullmatch(r"0|[1-9][0-9]?", f[1])) or web and len(f) != 1:
+        if not web and (len(f) != 2 or f[0] not in AGENT_BIN and f[0] != AGENTS.TERM or not re.fullmatch(r"0|[1-9][0-9]?", f[1])) or web and len(f) != 1:
             self.warn("s", line)
             return
         if link_is_off() or not web and (not self.dirs_frozen or int(f[1]) >= len(self.dirs_frozen)):
@@ -1079,8 +1105,8 @@ class Client(threading.Thread):
         if web:
             started = WEB.launch(AGENTS.wayland_env() if AGENTS else None)
         else:
-            started = AGENTS.launch(KITTY, AGENT_BIN[f[0]], self.dirs_frozen[int(f[1])])
-            if started:
+            started = AGENTS.launch(KITTY, AGENT_BIN.get(f[0]), self.dirs_frozen[int(f[1])])
+            if started and f[0] != AGENTS.TERM:
                 FEED.expect_trust(os.path.realpath(self.dirs_frozen[int(f[1])]))
         if not started:
             log("s new %s: launch refused or failed" % f[0])
@@ -1625,7 +1651,7 @@ class HyprFeed:
                 self.sess_hot_until = time.monotonic() + SESS_HOT
             for client in list(self.subs):
                 if client.sess_sent != line:
-                    client.sess_sent = line
+                    client.sess_sent, client.kinds = line, {r["w"]: r["agent"] for r in records}
                     self.write(client, [line])
                 if client.rest_sent != rest:
                     due = client.rest_at + REST_GAP

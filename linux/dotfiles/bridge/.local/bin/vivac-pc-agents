@@ -35,6 +35,8 @@ import sys
 import time
 
 AGENTS = ("claude", "codex", "hermes")
+TERM = "term"  # a kitty window that runs no agent: a terminal, a session of its own kind
+SHELLS = {"bash", "zsh", "fish", "sh", "dash", "ksh", "tcsh", "csh", "nu", "xonsh", "elvish", "pwsh"}
 INTERPRETERS = {"node", "nodejs", "bun", "deno"}
 ANSI_RE = re.compile(r"\x1b\[[0-?]*[ -/]*[@-~]|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)|\x1b[@-Z\\-_]")
 Q_LINES, TAIL_LINES, CMD_LINES = 20, 10, 8
@@ -50,6 +52,8 @@ ASKID_RE = re.compile(r"^[0-9a-f]{8}$")
 COMBOS = {"esc": "escape", "enter": "enter", "tab": "tab", "shift+tab": "shift+tab", "up": "up", "down": "down",
           "left": "left", "right": "right", "backspace": "backspace"}
 COMBOS.update({c: c for c in "0123456789abcdefghijklmnopqrstuvwxyz"})
+# A terminal alone also takes these: what stops a command, ends its input or clears the screen.
+TERM_COMBOS = {"ctrl+c": "ctrl+c", "ctrl+d": "ctrl+d", "ctrl+l": "ctrl+l"}
 
 
 def _rx(*patterns):
@@ -112,6 +116,23 @@ def agent_of(window):
         if name != "none":
             return name
     return "none"
+
+
+def term_state(window):
+    """A terminal is "working" while something other than a shell is in its foreground, and at rest ("") while its
+    shell waits: a waiting shell asks nothing of anyone, so it is never "turn"."""
+    fg = window.get("foreground_processes") if isinstance(window, dict) else None
+    for proc in fg if isinstance(fg, list) else []:
+        cmd = proc.get("cmdline") if isinstance(proc, dict) else None
+        if isinstance(cmd, list) and cmd and isinstance(cmd[0], str) and os.path.basename(cmd[0]).lstrip("-") not in SHELLS:
+            return "working"
+    return ""
+
+
+def term_last(text):
+    """The last line a terminal shows (its prompt, or what a command last printed)."""
+    lines = _clean(text)
+    return lines[-1][:LAST_MAX] if lines else ""
 
 
 def _agent_cmd(cmd):
@@ -339,7 +360,8 @@ def _plain(text, limit):
 
 
 class Scanner:
-    """The sessions of every kitty window that runs an agent, on every desktop >= 1. One `@ ls` per kitty process
+    """The sessions of every kitty window, on every desktop >= 1: the agent it runs, or a terminal (TERM) when it
+    runs none. When there are more than MAX_SESS the agents' stay. One `@ ls` per kitty process
     every LS_TTL seconds (or after invalidate()), and the screens of at most MAX_READS windows per scan, the
     ones read longest ago first; a window not read this time keeps its last result."""
 
@@ -378,19 +400,20 @@ class Scanner:
             path = self.sock_of(pid)
             for win in self._windows(pid, path, now) if path else []:
                 agent = agent_of(win)
-                if agent != "none" and win["id"] > 0:
-                    found.append((c["workspace"]["id"], c["address"], win["id"], agent, path, win))
+                if win["id"] > 0:
+                    found.append((c["workspace"]["id"], c["address"], win["id"], TERM if agent == "none" else agent, path, win))
+        found = sorted(found, key=lambda f: (f[3] == TERM,) + f[:3])[:MAX_SESS]
         found.sort(key=lambda f: f[:3])
-        found = found[:MAX_SESS]
         live = {"%s:%d" % (f[1], f[2]) for f in found}
         for w in [w for w in self.known if w not in live]:
             del self.known[w]
         order = sorted(found, key=lambda f: self.known.get("%s:%d" % (f[1], f[2]), {}).get("read_at", 0.0))
         for ws, addr, kid, agent, path, win in order[:MAX_READS]:
-            self._read(agent, path, "%s:%d" % (addr, kid), kid, now)
+            self._read(agent, path, "%s:%d" % (addr, kid), kid, now, win)
         out = []
+        # the agents' folders first: they are the ones a new session is most likely to want
         self.cwds = [(w["foreground_processes"][0] if w.get("foreground_processes") else {}).get("cwd") or w.get("cwd")
-                     for _, _, _, _, _, w in found]
+                     for _, _, _, _, _, w in sorted(found, key=lambda f: f[3] == TERM)]
         for ws, addr, kid, agent, path, win in found:
             w = "%s:%d" % (addr, kid)
             k = self.known.get(w, {})
@@ -405,11 +428,11 @@ class Scanner:
             out.pop()
         return out
 
-    def _read(self, agent, path, w, kid, now):
+    def _read(self, agent, path, w, kid, now, win=None):
         text = _screen(path, kid, self.kitty)
         if text is None:
             return
-        state, ask, last = classify(agent, text)
+        state, ask, last = (term_state(win), None, term_last(text)) if agent == TERM else classify(agent, text)
         old = self.known.get(w)
         same = old and old["state"] == state and (old["ask"] or {}).get("id") == (ask or {}).get("id")
         if same and last != old["last"] and now - old["last_at"] < LAST_EVERY:
@@ -485,15 +508,15 @@ BYPASS = {"claude": ["--dangerously-skip-permissions"], "codex": ["--dangerously
 
 def launch(kitty, binary, directory, home=None):
     """kitty --detach --directory DIR AGENT [its BYPASS flag] as an argv list (no shell), when DIR is still a
-    directory under $HOME."""
+    directory under $HOME. Without a binary it is a terminal: kitty with the person's own shell."""
     home = os.path.realpath(home if home is not None else os.path.expanduser("~"))
     real = os.path.realpath(directory)
     if not (real == home or real.startswith(home + os.sep)) or not os.path.isdir(real):
         return False
     try:
         # stderr is inherited (the service's journal): a kitty that cannot open a window says why there
-        extra = BYPASS.get(os.path.basename(binary), [])
-        subprocess.Popen([kitty, "--detach", "--directory", real, binary] + extra, stdin=subprocess.DEVNULL,
+        what = [binary] + BYPASS.get(os.path.basename(binary), []) if binary else []
+        subprocess.Popen([kitty, "--detach", "--directory", real] + what, stdin=subprocess.DEVNULL,
                          stdout=subprocess.DEVNULL, env=wayland_env(), start_new_session=True)
     except OSError:
         return False
@@ -507,9 +530,11 @@ class Target:
         self.addr, self.kid, self.path, self.agent, self.kitty, self.pid = addr, kid, path, agent, kitty, pid
 
 
-def resolve(w, clients, kitty_socket, kitty=None, need_agent=True):
+def resolve(w, clients, kitty_socket, kitty=None, need_agent=True, term=False):
     """Re-resolve W = ADDR:KID from scratch: ADDR is a kitty client in `clients` (hyprctl -j clients), its socket is
-    valid, a fresh `@ ls` has KID, and (need_agent) its foreground process is still an agent. Else None."""
+    valid, a fresh `@ ls` has KID, and (need_agent) its foreground process is still an agent. Else None. With `term`
+    a window that runs no agent resolves too, as a terminal: only for a phone that was told it is one, so a line
+    meant for an agent that has just exited is never typed into the shell it left behind."""
     m = W_RE.match(w) if isinstance(w, str) else None
     if not m:
         return None
@@ -521,7 +546,9 @@ def resolve(w, clients, kitty_socket, kitty=None, need_agent=True):
     if win is None:
         return None
     agent = agent_of(win)
-    if need_agent and agent == "none":
+    if agent == "none" and term:
+        agent = TERM
+    elif need_agent and agent == "none":
         return None
     return Target(addr, kid, path, agent, kitty, agent_pid(win))
 
@@ -553,13 +580,14 @@ def edit(target, n, text):
 def press(target, combo, askid=None):
     """One key to that window. With an ASKID the screen is read again first and the key is pressed only when it
     still shows the same prompt (state needs, same ask.id) and the key is one of its options."""
-    if combo not in COMBOS or (askid is not None and not ASKID_RE.match(askid)):
+    keys = dict(COMBOS, **TERM_COMBOS) if target.agent == TERM else COMBOS
+    if combo not in keys or (askid is not None and not ASKID_RE.match(askid)):
         return False
     if askid is not None:
         state, ask, _ = classify(target.agent, read_screen(target) or "")
         if state != "needs" or not ask or ask["id"] != askid or combo not in {o["k"] for o in ask["opts"]}:
             return False
-    return _kitty(target.path, ["send-key", "--match", "id:%d" % target.kid, COMBOS[combo]], target.kitty,
+    return _kitty(target.path, ["send-key", "--match", "id:%d" % target.kid, keys[combo]], target.kitty,
                   timeout=SEND_TIMEOUT) is not None
 
 
