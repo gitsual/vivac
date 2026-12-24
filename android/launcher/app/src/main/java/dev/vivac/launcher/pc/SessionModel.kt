@@ -41,6 +41,8 @@ data class Caps(
     val webat: String? = null,
     /** It can open a new window of its browser when asked. */
     val webnew: Boolean = false,
+    /** A launch may name the desktop its window goes to, and every launch is answered (`n new`). */
+    val newws: Boolean = false,
 )
 
 /** An agent a Claude session launched: [id] is what an order names, [name] and [desc] what the person reads. */
@@ -56,6 +58,9 @@ sealed interface DeskSpan {
 data class Att(val w: String, val ok: Boolean, val why: String, val n: Int)
 
 /** The computer's answer to stopping agent [id] of window [w]; [n] counts the answers, so a repeated one is seen. */
+/** How a launch went: a window of [agent] showed up or not, on desktop [ws] when one was named; [n] counts the answers. */
+data class Launched(val agent: String, val ok: Boolean, val ws: Int?, val n: Int)
+
 data class AgStop(val w: String, val id: String, val ok: Boolean, val why: String, val n: Int)
 
 data class AskOption(val k: String, val label: String)
@@ -166,7 +171,7 @@ object SessionModel {
     fun caps(json: String): Caps? = guarded {
         val o = JSONObject(json)
         val launch = o.optJSONArray("launch")?.let { a -> (0 until a.length()).mapNotNull { (a.opt(it) as? String)?.takeIf { n -> n in LAUNCHABLE } } }.orEmpty()
-        Caps(o.optInt("v", 0), o.optInt("sess", 0) == 1, o.optInt("send", 0) == 1, o.optInt("dirs", 0) == 1, launch, o.optInt("edit", 0) == 1, o.optInt("hist", 0) == 1, o.optInt("mode", 0) == 1, o.optInt("model", 0) == 1, o.optInt("queue", 0) == 1, o.optInt("move", 0) == 1, o.optInt("media", 0) == 1, o.optInt("close", 0) == 1, o.optInt("files", 0) == 1, o.optInt("agents", 0) == 1, o.optInt("agstop", 0) == 1, o.optString("webat", "").takeIf { WEBAT.matches(it) }, o.optInt("webnew", 0) == 1)
+        Caps(o.optInt("v", 0), o.optInt("sess", 0) == 1, o.optInt("send", 0) == 1, o.optInt("dirs", 0) == 1, launch, o.optInt("edit", 0) == 1, o.optInt("hist", 0) == 1, o.optInt("mode", 0) == 1, o.optInt("model", 0) == 1, o.optInt("queue", 0) == 1, o.optInt("move", 0) == 1, o.optInt("media", 0) == 1, o.optInt("close", 0) == 1, o.optInt("files", 0) == 1, o.optInt("agents", 0) == 1, o.optInt("agstop", 0) == 1, o.optString("webat", "").takeIf { WEBAT.matches(it) }, o.optInt("webnew", 0) == 1, o.optInt("newws", 0) == 1)
     }
 
     fun sessions(json: String): List<PcSession>? = guarded {
@@ -216,6 +221,14 @@ object SessionModel {
 
     /** `n models {"w","m":[names]}`: the models Claude's picker offers for window w; odd names are dropped. */
     /** `n att {"w","ok","why"}`: the window and whether its attachments were sent. */
+    /** `n new {"agent","ok"[,"ws"]}`: whether the window of a launch showed up. */
+    fun launched(json: String): Launched? = guarded {
+        val o = JSONObject(json)
+        val agent = o.optString("agent", "")
+        val ws = if (o.has("ws")) o.optInt("ws", 0) else null
+        if (agent !in AGENTS || (ws != null && ws !in 1..20)) null else Launched(agent, o.optInt("ok", 0) == 1, ws, 0)
+    }
+
     /** `n agx {"w","i","ok"[,"why"]}`: whether that agent was stopped. */
     fun agx(json: String): AgStop? = guarded {
         val o = JSONObject(json)

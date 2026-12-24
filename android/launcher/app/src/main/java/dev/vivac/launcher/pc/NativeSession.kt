@@ -178,13 +178,13 @@ class NativeSession(
     }
 
     /** Starts an agent in the [index]th folder of the last list, if the computer offers that agent. */
-    @Synchronized fun launch(agent: String, index: Int) {
-        if (can { agent in it.launch }) Pad.launch(agent, index)?.let(send)
+    @Synchronized fun launch(agent: String, index: Int, ws: Int? = null) {
+        if (can { agent in it.launch }) Pad.launch(agent, index, ws?.takeIf { can { c -> c.newws } })?.let(send)
     }
 
     /** Opens a new window of the computer's browser, if the computer offers that. */
-    @Synchronized fun launchWeb() {
-        if (can { it.webnew }) send(Pad.launchWeb())
+    @Synchronized fun launchWeb(ws: Int? = null) {
+        if (can { it.webnew }) Pad.launchWeb(ws?.takeIf { can { c -> c.newws } })?.let(send)
     }
 
     /** Asks the computer to swap its sets; [model] changes only when its snapshot of the other set arrives. */

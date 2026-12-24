@@ -1,5 +1,6 @@
 package dev.vivac.launcher.pc
 
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -14,6 +15,7 @@ import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.unit.dp
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import org.junit.Assert.assertEquals
@@ -35,7 +37,7 @@ class NewSessionScreenTest {
         session.hear("caps $caps")
         if (dirs != null) session.hear("dirs $dirs")
         sent.clear()
-        compose.setContent { NewSessionScreen(session.model.value, session, online) { backs++ } }
+        compose.setContent { val model by session.model.collectAsState(); NewSessionScreen(model, session, online) { backs++ } }
         compose.waitForIdle()
     }
 
@@ -102,6 +104,46 @@ class NewSessionScreenTest {
         compose.onNodeWithText("Navegador").performClick()
         compose.onNodeWithText("Abrir el navegador en el ordenador").assertIsNotEnabled()
         assertEquals(emptyList<String>(), sent)
+    }
+
+    private val placed = """{"v":1,"sess":1,"send":1,"dirs":1,"launch":["claude","codex"],"webnew":1,"newws":1}"""
+
+    @Test
+    fun `the desktop is chosen before opening, and the screen waits until the computer says a window showed up`() {
+        show(caps = placed)
+        sent.clear()
+        compose.onNodeWithText("El que esté a la vista").assertIsSelected()
+        compose.onNodeWithContentDescription("Escritorio 20").assertHeightIsAtLeast(48.dp)
+        compose.onNodeWithText("Codex").performClick()
+        compose.onNodeWithContentDescription("Escritorio 7").performScrollTo().assertHeightIsAtLeast(48.dp).performClick()
+        compose.onNodeWithText("Abrir Codex en el ordenador").performScrollTo().performClick()
+        assertEquals(listOf("s new codex 0 7"), sent)
+        compose.onNodeWithText("Abriendo en el escritorio 7…").assertIsNotEnabled()
+        assertEquals(0, backs)
+        session.hear("""new {"agent":"codex","ok":1,"ws":7}""")
+        compose.waitForIdle()
+        assertEquals(1, backs)
+    }
+
+    @Test
+    fun `a launch that shows no window says so and can be tried again, without leaving`() {
+        show(caps = placed)
+        sent.clear()
+        compose.onNodeWithText("Navegador").performClick()
+        compose.onNodeWithText("Abrir el navegador en el ordenador").performScrollTo().performClick()
+        assertEquals(listOf("s new web"), sent)
+        compose.onNodeWithText("Abriendo…").assertIsNotEnabled()
+        session.hear("""new {"agent":"web","ok":0}""")
+        compose.waitForIdle()
+        compose.onNodeWithText("No se abrió ninguna ventana en el ordenador").assertIsDisplayed()
+        compose.onNodeWithText("Abrir el navegador en el ordenador").assertIsEnabled()
+        assertEquals(0, backs)
+    }
+
+    @Test
+    fun `a computer that does not place windows offers no desktops`() {
+        show()
+        compose.onAllNodesWithText("El que esté a la vista").assertCountEquals(0)
     }
 
     @Test

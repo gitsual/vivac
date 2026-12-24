@@ -50,7 +50,8 @@ private enum class Choice(val wire: String, val named: String, val launchable: B
  * Starts an agent on the computer: pick one the computer says it can launch and one of the folders it listed, then open.
  * Opening the screen asks for the folders. The button sends `s new AGENT IDX` for the choice and nothing else; without
  * `caps.launch`, folders or a link it is disabled. A computer with `caps.webnew` also offers its browser, which takes no
- * folder and opens with `s new web`. What is not built (the phone mode, Hermes with qwen4, the GPU) says «Pendiente».
+ * folder and opens with `s new web`. A computer with `caps.newws` is also told the desktop the window goes to, and
+ * answers whether a window showed up: the screen waits for that, goes back when one did and says so when none did. What is not built (the phone mode, Hermes with qwen4, the GPU) says «Pendiente».
  */
 @Composable
 fun NewSessionScreen(model: Workspaces, session: NativeSession, online: Boolean, modifier: Modifier = Modifier, onBack: () -> Unit) {
@@ -63,7 +64,13 @@ fun NewSessionScreen(model: Workspaces, session: NativeSession, online: Boolean,
     val dir = folder ?: dirs.firstOrNull()?.i
     val web = model.caps?.webnew == true
     val browser = agent == Choice.WEB
-    val ready = online && if (browser) web else agent.launchable && agent.wire in launch && dir != null && dirs.any { it.i == dir }
+    val places = model.caps?.newws == true
+    var desk by remember { mutableStateOf<Int?>(null) }
+    var asked by remember { mutableStateOf<Int?>(null) }  // how many answers there were when this launch was sent
+    val answer = model.launched?.takeIf { a -> asked?.let { a.n > it } == true }
+    val waiting = asked != null && answer == null
+    LaunchedEffect(answer) { if (answer?.ok == true) onBack() }
+    val ready = online && !waiting && if (browser) web else agent.launchable && agent.wire in launch && dir != null && dirs.any { it.i == dir }
     Column(modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         Box(
             Modifier.size(48.dp).clip(Round).clickable(role = Role.Button, onClick = onBack).semantics { contentDescription = "Volver" },
@@ -87,7 +94,21 @@ fun NewSessionScreen(model: Workspaces, session: NativeSession, online: Boolean,
             if (dirs.isEmpty()) Text("Esperando las carpetas del ordenador…", style = Type.small)
             dirs.forEach { d -> Option(d.label, Glyph.FOLDER, d.i == dir, enabled = true, pending = false) { folder = d.i } }
         }
-        val label = if (browser) "Abrir el navegador en el ordenador" else "Abrir ${agent.named} en el ordenador"
+        if (places) {
+            Text("Escritorio", style = Type.cota)
+            Option("El que esté a la vista", Glyph.PC, desk == null, enabled = true, pending = false) { desk = null }
+            (1..20).chunked(5).forEach { row ->
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    row.forEach { n -> Desk(n, desk == n, Modifier.weight(1f)) { desk = n } }
+                }
+            }
+        }
+        if (answer?.ok == false) Text("No se abrió ninguna ventana en el ordenador", style = Type.small)
+        val label = when {
+            waiting -> desk?.let { "Abriendo en el escritorio $it…" } ?: "Abriendo…"
+            browser -> "Abrir el navegador en el ordenador"
+            else -> "Abrir ${agent.named} en el ordenador"
+        }
         Row(
             Modifier
                 .fillMaxWidth()
@@ -95,12 +116,31 @@ fun NewSessionScreen(model: Workspaces, session: NativeSession, online: Boolean,
                 .clip(Round)
                 .background(if (ready) Ink.text else Ink.surface)
                 .border(1.dp, Ink.borderControl, Round)
-                .clickable(enabled = ready, role = Role.Button) { if (browser) session.launchWeb() else session.launch(agent.wire, dir ?: 0); onBack() }
+                .clickable(enabled = ready, role = Role.Button) {
+                    if (places) asked = model.launched?.n ?: 0
+                    if (browser) session.launchWeb(desk) else session.launch(agent.wire, dir ?: 0, desk)
+                    if (!places) onBack()
+                }
                 .semantics { if (!agent.launchable) contentDescription = "$label, pendiente" }
                 .padding(horizontal = 16.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) { Text(label, style = Type.body.copy(color = if (ready) Ink.onPrimary else Ink.textMuted)) }
     }
+}
+
+/** One desktop of the computer's twenty, by its number: the chosen one is the inverted block. */
+@Composable
+private fun Desk(n: Int, on: Boolean, modifier: Modifier, onClick: () -> Unit) {
+    Box(
+        modifier
+            .heightIn(min = 48.dp)
+            .clip(Round)
+            .background(if (on) Brand.papel100 else Ink.surface)
+            .border(1.dp, if (on) Brand.papel100 else Ink.borderControl, Round)
+            .selectable(selected = on, role = Role.RadioButton, onClick = onClick)
+            .semantics { contentDescription = "Escritorio $n" },
+        contentAlignment = Alignment.Center,
+    ) { Text("$n", style = Type.body.copy(color = if (on) Brand.noche900 else Ink.text)) }
 }
 
 /** A choice in a group: the chosen one is the inverted block. A pending choice can be looked at but its button stays off. */

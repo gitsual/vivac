@@ -187,10 +187,11 @@ object Pad {
         if (WINDOW.matches(w) && ids.size in 1..MEDIA_MAX && ids.all(MEDIA_ID::matches)) "s a $w ${ids.joinToString(",")}" else null
 
     /** Starts an agent in the [index]th folder the computer last listed. */
-    fun launch(agent: String, index: Int): String? = if (agent in LAUNCH && index in 0..11) "s new $agent $index" else null
+    fun launch(agent: String, index: Int, ws: Int? = null): String? =
+        if (agent in LAUNCH && index in 0..11 && (ws == null || ws in 1..20)) "s new $agent $index" + (ws?.let { " $it" } ?: "") else null
 
-    /** Opens a new window of the computer's browser. */
-    fun launchWeb(): String = "s new web"
+    /** Opens a new window of the computer's browser, on desktop [ws] when one is named. */
+    fun launchWeb(ws: Int? = null): String? = if (ws == null || ws in 1..20) "s new web" + (ws?.let { " $it" } ?: "") else null
 
     /** The biggest picture of a window taken from the computer. */
     const val MAX_IMAGE = 2 * 1024 * 1024
