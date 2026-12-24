@@ -58,6 +58,15 @@ object Pad {
     /** This phone now shows file [id] of the computer's viewers: the computer closes its own window. */
     fun viewTaken(id: String) = "n vt $id"
 
+    /** Asks for the games the computer publishes for streaming. */
+    fun gamesRequest() = "h games"
+
+    /** Asks for the cover of game [id], one of that list; null for anything that is not a game's number. */
+    fun cover(id: String): String? = if (GamesLink.known(id)) "h cover $id" else null
+
+    /** Turns the computer's TV mode [on] or off, or (null) only asks whether it is on. */
+    fun tele(on: Boolean?) = when (on) { null -> "h tele"; true -> "h tele on"; false -> "h tele off" }
+
     /** Does something to a window of the computer, by address; no answer comes, only the news that follows. */
     fun focus(addr: String) = "a f $addr"
     fun close(addr: String) = "a x $addr"
@@ -215,7 +224,7 @@ object Pad {
     fun imageRequest(addr: String) = "i? $addr"
 
     private val ADDRESS = Regex("0x[0-9a-f]{1,16}")
-    private val NATIVE_KINDS = setOf("snap", "ws", "meta", "text", "caps", "sess", "term", "dirs", "snaps", "hist", "models", "queue", "att", "new", "agx", "ags", "rest", "tty", "comp", "view")
+    private val NATIVE_KINDS = setOf("snap", "ws", "meta", "text", "caps", "sess", "term", "dirs", "snaps", "hist", "models", "queue", "att", "new", "agx", "ags", "rest", "tty", "comp", "view", "games", "cover", "tele")
 
     /** Tells a line from the computer apart. Anything it does not know is [Inbound.Unknown], never an error. */
     fun inbound(line: String): Inbound = when {

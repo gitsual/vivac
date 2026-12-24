@@ -129,6 +129,7 @@ fun LauncherApp(
         androidx.compose.runtime.LaunchedEffect(nativeSession, voice) { voice?.sendTo = nativeSession::voice }
     }
     // The screens pushed above page -3 (a session, the new-session form): held here so Back pops them before the page.
+    val gameStart = remember(appContext) { dev.vivac.launcher.pc.GameStart(appContext.applicationContext) }
     val viewFiles = remember(appContext) { dev.vivac.launcher.pc.ViewFiles(appContext.applicationContext) }
     var ordenador by remember { androidx.compose.runtime.mutableStateOf(dev.vivac.launcher.pc.OrdenadorNav()) }
     androidx.compose.runtime.LaunchedEffect(launcher.page) { if (launcher.page != Launcher.NATIVE_PAGE) ordenador = ordenador.reset() }
@@ -156,6 +157,7 @@ fun LauncherApp(
             onMove = { s, desk -> nativeSession.sendTo(s.w, desk) },
             onClose = { nativeSession.close(it.w) },
             onTouchpad = if (pcOnline != null) ({ ordenador = ordenador.touchpad() }) else null,
+            onGames = if (model.caps?.games == true) ({ ordenador = ordenador.games() }) else null,
             modifier = m,
             route = pcOnline?.route?.label,
             screenOn = screenAsked,
@@ -367,6 +369,7 @@ fun LauncherApp(
                                 model.sessions.firstOrNull { it.w == screen.w }?.title ?: "Navegador",
                                 dev.vivac.launcher.pc.BrowserLink.url(model.caps?.webat, pc?.pairing()?.token),
                             ) { ordenador = ordenador.back() }
+                            is dev.vivac.launcher.pc.OrdenadorScreen.Games -> dev.vivac.launcher.pc.GamesScreen(model, pcOnline != null, { pc?.send(it) }, gameStart::start) { ordenador = ordenador.back() }
                             is dev.vivac.launcher.pc.OrdenadorScreen.View -> dev.vivac.launcher.pc.ViewerScreen(screen.name, screen.url) { ordenador = ordenador.back() }
                             is dev.vivac.launcher.pc.OrdenadorScreen.Hermes -> dev.vivac.launcher.pc.HermesScreen(model, screen.w, nativeSession, pcOnline != null, voicePort, draft = drafts.of(screen.w), onCopy = actions::copy) { ordenador = ordenador.back() }
                             else -> dev.vivac.launcher.pc.NewSessionScreen(model, nativeSession, pcOnline != null) { ordenador = ordenador.back() }

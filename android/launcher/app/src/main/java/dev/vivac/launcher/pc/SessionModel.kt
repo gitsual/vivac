@@ -49,6 +49,10 @@ data class Caps(
     val tty: Boolean = false,
     /** It tells which files the viewers started from the pinned terminal show (`n view`) and hands them out at [webat]. */
     val view: Boolean = false,
+    /** It lists the games it publishes for streaming (`h games`) and sends their covers (`h cover`). */
+    val games: Boolean = false,
+    /** It turns its TV mode, which a stream needs, on and off when asked (`h tele`). */
+    val tele: Boolean = false,
 )
 
 /** An agent a Claude session launched: [id] is what an order names, [name] and [desc] what the person reads. */
@@ -188,7 +192,7 @@ object SessionModel {
         val launch = o.optJSONArray("launch")?.let { a -> (0 until a.length()).mapNotNull { (a.opt(it) as? String)?.takeIf { n -> n in LAUNCHABLE } } }.orEmpty() +
             // a computer that opens terminals says so apart (`caps.term`): one more thing it can launch
             if (o.optInt("term", 0) == 1) listOf("term") else emptyList()
-        Caps(o.optInt("v", 0), o.optInt("sess", 0) == 1, o.optInt("send", 0) == 1, o.optInt("dirs", 0) == 1, launch, o.optInt("edit", 0) == 1, o.optInt("hist", 0) == 1, o.optInt("mode", 0) == 1, o.optInt("model", 0) == 1, o.optInt("queue", 0) == 1, o.optInt("move", 0) == 1, o.optInt("media", 0) == 1, o.optInt("close", 0) == 1, o.optInt("files", 0) == 1, o.optInt("agents", 0) == 1, o.optInt("agstop", 0) == 1, o.optString("webat", "").takeIf { WEBAT.matches(it) }, o.optInt("webnew", 0) == 1, o.optInt("newws", 0) == 1, o.optInt("rest", 0) == 1, o.optInt("tty", 0) == 1, o.optInt("view", 0) == 1)
+        Caps(o.optInt("v", 0), o.optInt("sess", 0) == 1, o.optInt("send", 0) == 1, o.optInt("dirs", 0) == 1, launch, o.optInt("edit", 0) == 1, o.optInt("hist", 0) == 1, o.optInt("mode", 0) == 1, o.optInt("model", 0) == 1, o.optInt("queue", 0) == 1, o.optInt("move", 0) == 1, o.optInt("media", 0) == 1, o.optInt("close", 0) == 1, o.optInt("files", 0) == 1, o.optInt("agents", 0) == 1, o.optInt("agstop", 0) == 1, o.optString("webat", "").takeIf { WEBAT.matches(it) }, o.optInt("webnew", 0) == 1, o.optInt("newws", 0) == 1, o.optInt("rest", 0) == 1, o.optInt("tty", 0) == 1, o.optInt("view", 0) == 1, o.optInt("games", 0) == 1, o.optInt("tele", 0) == 1)
     }
 
     fun sessions(json: String): List<PcSession>? = guarded {

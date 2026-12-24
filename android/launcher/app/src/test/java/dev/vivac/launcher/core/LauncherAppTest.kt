@@ -2055,6 +2055,35 @@ class LauncherAppTest {
     }
 
     @Test
+    fun `a computer that publishes games has an entry on the page, which opens them and asks for the list`() {
+        val caps = """n caps {"v":1,"sess":1,"games":1}"""
+        val snap = """n snap {"set":11,"shown":11,"focus":"","ws":[""" + (11..20).joinToString(",") { """{"id":$it,"windows":[]}""" } + "]}"
+        val conn = dev.vivac.launcher.pc.FakeConn("OK arch").apply { onNativeOn = listOf(caps, snap) }
+        val link = dev.vivac.launcher.pc.PcLink(
+            object : dev.vivac.launcher.pc.PairingStore {
+                override fun load() = dev.vivac.launcher.pc.Pairing("t0k", "arch", null, 8223)
+                override fun save(p: dev.vivac.launcher.pc.Pairing) = Unit
+            },
+            { _, _, _ -> conn },
+            backoff = dev.vivac.launcher.pc.Backoff(unitMs = 1), keepAliveMs = 50,
+        )
+        launcher = Launcher(FakeSource(listOf(termux, maps, settings)), store, actions, widgets).also { it.refresh() }
+        compose.setContent { LauncherApp(launcher, "mar 17 nov · 15:48", facts, actions, views, pc = link) }
+        compose.waitUntil(5000) { launcher.pcPage }
+        compose.runOnUiThread { launcher.showPage(Launcher.NATIVE_PAGE) }
+        compose.mainClock.advanceTimeBy(2_000)
+        compose.waitForIdle()
+        compose.waitUntil(5000) { compose.onAllNodesWithContentDescription("Juegos del ordenador").fetchSemanticsNodes().isNotEmpty() }
+        compose.onNodeWithContentDescription("Juegos del ordenador").performClick()
+        compose.waitUntil(5000) { "h games" in conn.written }
+        compose.onNodeWithTag("pushed-screen").assertIsDisplayed()
+        compose.onNodeWithText("Preguntando al ordenador…").assertIsDisplayed()
+        compose.onNodeWithContentDescription("Volver").performClick()
+        compose.waitForIdle()
+        compose.onNodeWithTag("pushed-screen").assertDoesNotExist()
+    }
+
+    @Test
     fun `a file a viewer shows on the computer opens above the page by itself, the computer is told, and Back closes it`() {
         val id = "Zm9vYmFyYmF6cXV4MTIzNA"
         val caps = """n caps {"v":1,"sess":1,"view":1,"webat":"192.0.2.10:8225"}"""

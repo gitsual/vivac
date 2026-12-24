@@ -14,6 +14,8 @@ sealed interface OrdenadorScreen {
     data object Touchpad : OrdenadorScreen
     /** A file of the computer ([name], fetched from [url]) shown on the phone, above whatever asked for it. */
     data class View(val name: String, val url: String) : OrdenadorScreen
+    /** The games the computer publishes, to play on the phone. */
+    data object Games : OrdenadorScreen
 }
 
 /**
@@ -52,6 +54,9 @@ data class OrdenadorNav(val stack: List<OrdenadorScreen> = listOf(OrdenadorScree
 
     /** A file to look at, above the screen it came from; another file takes the place of the one shown. */
     fun view(name: String, url: String): OrdenadorNav = OrdenadorNav(stack.filter { it !is OrdenadorScreen.View } + OrdenadorScreen.View(name, url))
+
+    /** The games, from the list only. */
+    fun games(): OrdenadorNav = if (isHome) OrdenadorNav(stack + OrdenadorScreen.Games) else this
 
     fun back(): OrdenadorNav = if (isHome) this else OrdenadorNav(stack.dropLast(1))
 

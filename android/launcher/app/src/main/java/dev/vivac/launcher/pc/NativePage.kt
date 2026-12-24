@@ -89,6 +89,7 @@ fun NativePage(
     onOthers: () -> Unit,
     /** Opens the computer's touchpad and keyboard; null (no touchpad), no button. */
     onTouchpad: (() -> Unit)? = null,
+    onGames: (() -> Unit)? = null,
     modifier: Modifier = Modifier,
     /** The way to the computer ("USB", "Wi‑Fi", "Tailscale"); null, no route. */
     route: String? = null,
@@ -158,6 +159,7 @@ fun NativePage(
       Column(Modifier.weight(1f).onGloballyPositioned { view = it.boundsInRoot() }.widerBy(HALO_REACH).verticalScroll(scroll).padding(horizontal = HALO_REACH), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         if (route != null || !link || switches.isNotEmpty()) LinkBar(if (online) Glyph.WIFI else Glyph.NOWIFI, routeText, switches)
         if (onTouchpad != null) TouchpadButton(onTouchpad)
+        if (onGames != null) GamesButton(onGames)
         Column(Modifier.alpha(if (online) 1f else 0.4f), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             if (!online) {
                 Column(Modifier.fillMaxWidth().padding(24.dp), verticalArrangement = Arrangement.spacedBy(6.dp), horizontalAlignment = Alignment.CenterHorizontally) {

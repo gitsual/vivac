@@ -23,6 +23,13 @@ data class Workspaces(
     val rest: List<NativeWorkspace> = emptyList(),
     /** The files that viewers started from the pinned terminal show on the computer (`caps.view`). */
     val views: List<PcView> = emptyList(),
+    /** The games the computer publishes for streaming (`caps.games`); null until it says. */
+    val games: PcGames? = null,
+    /** Their covers as they came, small pictures in base64, by the game's number. */
+    val covers: Map<String, String> = emptyMap(),
+    /** Whether the computer's TV mode is on; null until it says. [teleN] counts its answers, so one is told from the last. */
+    val tele: Boolean? = null,
+    val teleN: Int = 0,
     /** What each terminal window shows, its last lines by address; a window the computer sent none for is not here. */
     val text: Map<String, List<String>> = emptyMap(),
     /** What the computer says it can do on this connection; null until it says (an old computer never does). */
@@ -101,6 +108,9 @@ data class Workspaces(
             "ags" -> SessionModel.agents(json)?.let { copy(agents = it) } ?: this
             "rest" -> others(JSONObject(json)) ?: this
             "view" -> ViewerLink.parse(json)?.let { copy(views = it) } ?: this
+            "games" -> GamesLink.parse(json)?.let { copy(games = it) } ?: this
+            "cover" -> GamesLink.cover(json)?.let { copy(covers = covers + it) } ?: this
+            "tele" -> GamesLink.tele(json)?.let { copy(tele = it, teleN = teleN + 1) } ?: this
             "queue" -> SessionModel.queue(json)?.let { (w, waiting) -> queued(w, waiting) } ?: this
             else -> this
         }
