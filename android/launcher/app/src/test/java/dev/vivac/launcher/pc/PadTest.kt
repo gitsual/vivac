@@ -60,6 +60,9 @@ class PadTest {
         assertEquals(Inbound.Native("meta", "{}"), Pad.inbound("n meta {}"))
         assertEquals(Inbound.Native("ws", "{}"), Pad.inbound("n ws {}"))
         assertEquals(Inbound.Native("text", "{}"), Pad.inbound("n text {}"))
+        // every kind the model takes gets through: a kind left out here is an answer the phone never hears
+        for (kind in listOf("caps", "sess", "term", "dirs", "snaps", "hist", "models", "queue", "att", "new", "agx", "ags"))
+            assertEquals(Inbound.Native(kind, "{}"), Pad.inbound("n $kind {}"))
     }
 
     @Test
