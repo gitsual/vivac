@@ -122,7 +122,7 @@ class ViewerTest {
     @Test
     fun `the viewer shows the file in a web view under its name, plays without a tap, turns on its side and goes back`() {
         var backs = 0
-        compose.setContent { ViewerScreen("one film.mkv", "http://100.64.0.7:8225/m/$id") { backs++ } }
+        compose.setContent { ViewerScreen("one film.mkv", "http://100.64.0.7:8225/m/$id", { null }) { backs++ } }
         compose.waitForIdle()
         compose.onNodeWithText("one film.mkv").assertIsDisplayed()
         val web = webView()!!
@@ -139,6 +139,59 @@ class ViewerTest {
         assertEquals(before, compose.activity.requestedOrientation)
         compose.onNodeWithContentDescription("Volver").assertHeightIsAtLeast(48.dp).performClick()
         assertEquals(1, backs)
+        compose.onNodeWithContentDescription("Siguiente").assertDoesNotExist()
+    }
+
+    @Test
+    fun `the list of a folder is read, and anything odd in it is left out`() {
+        assertEquals(ViewFolder(1, listOf("a.png", "b c.mp4")), ViewerLink.folder("""{"i":1,"f":[{"n":"a.png","k":"image"},{"n":"b c.mp4","k":"video"}]}"""))
+        assertEquals(ViewFolder(0, listOf("a.png")), ViewerLink.folder("""{"i":0,"f":[{"n":"a.png","k":"image"},{"n":"../x.png","k":"image"},{"n":"","k":"image"},{"n":"p.pdf","k":"pdf"},7]}"""))
+        for (bad in listOf("not json", "[]", """{"i":0}""", """{"i":2,"f":[{"n":"a.png","k":"image"}]}""", """{"i":-1,"f":[{"n":"a.png","k":"image"}]}""", """{"f":[{"n":"a.png","k":"image"}]}"""))
+            assertNull(bad, ViewerLink.folder(bad))
+        assertEquals("http://100.64.0.7:8225/m/$id/f/b%20c%2B%C3%B1.mp4", ViewerLink.beside("http://100.64.0.7:8225/m/$id", "b c+ñ.mp4"))
+    }
+
+    @Test
+    fun `the list is asked for beside the file, and a computer that gives none gives nothing`() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val dir = File(context.cacheDir, "shelf/$id").apply { mkdirs() }
+        File(dir, "ls").writeText("""{"i":0,"f":[{"n":"a.png","k":"image"},{"n":"b.png","k":"image"}]}""")
+        val at = dir.toURI().toString().trimEnd('/')
+        assertEquals(ViewFolder(0, listOf("a.png", "b.png")), kotlinx.coroutines.runBlocking { ViewerLink.fetch(at) })
+        assertNull(kotlinx.coroutines.runBlocking { ViewerLink.fetch("$at/nowhere") })
+    }
+
+    @Test
+    fun `with other photos and films in the folder the viewer goes to the next and the previous one, round and round`() {
+        val url = "http://100.64.0.7:8225/m/$id"
+        compose.setContent { ViewerScreen("b.png", url, { ViewFolder(1, listOf("a.png", "b.png", "c d.mp4")) }) {} }
+        compose.waitForIdle()
+        val web = webView()!!
+        assertEquals(url, shadowOf(web).lastLoadedUrl)
+        compose.onNodeWithText("b.png").assertIsDisplayed()
+        compose.onNodeWithContentDescription("Siguiente").assertHeightIsAtLeast(48.dp).performClick()
+        compose.waitForIdle()
+        assertEquals("$url/f/c%20d.mp4", shadowOf(web).lastLoadedUrl)
+        compose.onNodeWithText("c d.mp4").assertIsDisplayed()
+        compose.onNodeWithContentDescription("Siguiente").performClick()
+        compose.waitForIdle()
+        assertEquals("$url/f/a.png", shadowOf(web).lastLoadedUrl)
+        compose.onNodeWithContentDescription("Anterior").assertHeightIsAtLeast(48.dp).performClick()
+        compose.waitForIdle()
+        assertEquals("$url/f/c%20d.mp4", shadowOf(web).lastLoadedUrl)
+        compose.onNodeWithText("c d.mp4").assertIsDisplayed()
+    }
+
+    @Test
+    fun `a folder with nothing else shows no way on, and another file handed over takes the place of the one shown`() {
+        var url by mutableStateOf("http://100.64.0.7:8225/m/$id")
+        compose.setContent { ViewerScreen("a.png", url, { ViewFolder(0, listOf("a.png")) }) {} }
+        compose.waitForIdle()
+        compose.onNodeWithContentDescription("Siguiente").assertDoesNotExist()
+        compose.onNodeWithContentDescription("Anterior").assertDoesNotExist()
+        url = "http://100.64.0.7:8225/m/${id.reversed()}"
+        compose.waitForIdle()
+        assertEquals(url, shadowOf(webView()!!).lastLoadedUrl)
     }
 
     @Test

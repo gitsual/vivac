@@ -82,6 +82,7 @@ object Glyph {
     const val NOWIFI = "M2 9a15 15 0 0 1 6-3.4 M13.5 5.1A15 15 0 0 1 22 9 M8.5 16a5 5 0 0 1 7 0 M12 19.5h.01 M3 3l18 18"
     const val FOLDER = "M3 6h6l2 2h10v11H3z"
     const val BACK = "M15 5l-7 7 7 7"
+    const val FORWARD = "M9 5l7 7-7 7"
     const val CHEV = "M9 5l7 7-7 7"
     const val MORE = "M5 12h.01 M12 12h.01 M19 12h.01"
     const val PAUSE = "M9 6v12 M15 6v12"
