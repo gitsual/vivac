@@ -166,6 +166,49 @@ class GamesTest {
         compose.onNodeWithText("El ordenador no publica ningún juego").assertIsDisplayed()
     }
 
+    private val blocked = """{"host":"Arch","g":[{"t":"Pantalla TELE","id":"1863710297"},""" +
+        """{"t":"NieR Replicant","id":"1141555438","b":"Falta aceptar la licencia","w":"Steam enseña el acuerdo al abrirlo."}]}"""
+
+    @Test
+    fun `a game that can not be played now is read with what blocks it and why`() {
+        val nier = PcGame("1141555438", "NieR Replicant", "Falta aceptar la licencia", "Steam enseña el acuerdo al abrirlo.")
+        assertEquals(PcGames("Arch", listOf(PcGame("1863710297", "Pantalla TELE"), nier)), GamesLink.parse(blocked))
+        val odd = """{"g":[{"t":"a","id":"1","w":"a detail alone blocks nothing"},{"t":"b","id":"2","b":""},{"t":"c","id":"3","b":"El disco no está enchufado"}]}"""
+        assertEquals(listOf(PcGame("1", "a"), PcGame("2", "b"), PcGame("3", "c", "El disco no está enchufado", null)), GamesLink.parse(odd)!!.list)
+    }
+
+    @Test
+    fun `a blocked game says so, unfolds why instead of starting, and starts only when asked to anyway`() {
+        live = Workspaces().after("caps", caps).after("games", blocked).after("tele", """{"on":false}""")
+        show()
+        compose.waitForIdle()
+        sent.clear()
+        compose.onNodeWithText("Bloqueado · Falta aceptar la licencia").assertIsDisplayed()
+        compose.onNodeWithText("Steam enseña el acuerdo al abrirlo.").assertDoesNotExist()
+        compose.onNodeWithContentDescription("NieR Replicant, bloqueado: ver por qué").assertHeightIsAtLeast(48.dp).performClick()
+        compose.waitForIdle()
+        compose.onNodeWithText("Steam enseña el acuerdo al abrirlo.").assertIsDisplayed()
+        assertEquals("unfolding asks the computer for nothing", emptyList<String>(), sent + started)
+        // folding it again
+        compose.onNodeWithContentDescription("NieR Replicant, bloqueado: ocultar el motivo").performClick()
+        compose.waitForIdle()
+        compose.onNodeWithText("Steam enseña el acuerdo al abrirlo.").assertDoesNotExist()
+        compose.onNodeWithText("Abrir igualmente").assertDoesNotExist()
+        // with the reason read, the game can be tried anyway: that is how a licence agreement gets accepted
+        compose.onNodeWithContentDescription("NieR Replicant, bloqueado: ver por qué").performClick()
+        compose.waitForIdle()
+        compose.onNodeWithText("Abrir igualmente").assertHeightIsAtLeast(48.dp).performClick()
+        compose.waitForIdle()
+        assertEquals(listOf("h tele on"), sent)
+        live = live.after("tele", """{"on":true}""")
+        compose.waitForIdle()
+        assertEquals(listOf("Arch 1141555438"), started)
+        // a free game next to it starts as ever
+        compose.onNodeWithText("Pantalla TELE").performClick()
+        compose.waitForIdle()
+        assertEquals(listOf("Arch 1141555438", "Arch 1863710297"), started)
+    }
+
     @Test
     fun `offline nothing is asked and a game does nothing`() {
         live = Workspaces().after("caps", caps).after("games", list).after("tele", """{"on":true}""")

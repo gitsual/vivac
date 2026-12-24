@@ -31,7 +31,9 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.semantics.Role
@@ -47,8 +49,11 @@ import dev.vivac.launcher.theme.Type
 import org.json.JSONException
 import org.json.JSONObject
 
-/** A game the computer publishes for streaming: [id] is the number Moonlight starts it by. */
-data class PcGame(val id: String, val title: String)
+/**
+ * A game the computer publishes for streaming: [id] is the number Moonlight starts it by. [blocked] is what keeps it
+ * from being played now, as the computer says it (null when nothing does), and [why] the detail behind it.
+ */
+data class PcGame(val id: String, val title: String, val blocked: String? = null, val why: String? = null)
 
 /** The games the computer publishes, and the name ([host]) Moonlight knows that computer by; null when it says none. */
 data class PcGames(val host: String?, val list: List<PcGame>)
@@ -65,7 +70,10 @@ object GamesLink {
         o.optJSONArray("g")?.let { all ->
             val list = (0 until all.length()).mapNotNull { all.optJSONObject(it) }
                 .filter { known(it.optString("id")) && it.optString("t").isNotEmpty() }
-                .map { PcGame(it.optString("id"), it.optString("t")) }
+                .map {
+                    val blocked = it.optString("b").ifEmpty { null }
+                    PcGame(it.optString("id"), it.optString("t"), blocked, blocked?.let { _ -> it.optString("w").ifEmpty { null } })
+                }
             PcGames(o.optString("host").ifEmpty { null }, list)
         }
     } catch (_: JSONException) {
@@ -131,6 +139,8 @@ fun GamesScreen(model: Workspaces, online: Boolean, send: (String) -> Unit, star
     val asked = remember { mutableSetOf<String>() }
     var waiting by remember { mutableStateOf<PcGame?>(null) }
     var note by remember { mutableStateOf<String?>(null) }
+    // The blocked game whose reason is unfolded, by its number.
+    var unfolded by remember { mutableStateOf<String?>(null) }
     val play = { game: PcGame ->
         val host = model.games?.host
         note = when {
@@ -174,17 +184,37 @@ fun GamesScreen(model: Workspaces, online: Boolean, send: (String) -> Unit, star
         if (status != null) Text(status, Modifier.padding(horizontal = 16.dp), style = Type.small)
         Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             games?.list?.forEach { game ->
-                Row(
-                    Modifier.fillMaxWidth().heightIn(min = 72.dp).clip(Card).border(1.dp, Ink.borderControl, Card)
-                        .clickable(enabled = online && waiting == null && (!hasTele || model.tele != null), role = Role.Button) {
-                            if (!hasTele || model.tele == true) play(game) else { note = null; waiting = game; send(Pad.tele(true)) }
+                val ready = online && waiting == null && (!hasTele || model.tele != null)
+                val launch = { if (!hasTele || model.tele == true) play(game) else { note = null; waiting = game; send(Pad.tele(true)) } }
+                val open = game.blocked != null && unfolded == game.id
+                Column(Modifier.fillMaxWidth().clip(Card).border(1.dp, Ink.borderControl, Card)) {
+                    Row(
+                        Modifier.fillMaxWidth().heightIn(min = 72.dp)
+                            .then(
+                                // A blocked game unfolds what blocks it instead of starting; that needs no computer.
+                                if (game.blocked != null) Modifier.clickable(role = Role.Button) { unfolded = if (open) null else game.id }
+                                    .semantics { contentDescription = "${game.title}, bloqueado: ${if (open) "ocultar el motivo" else "ver por qué"}" }
+                                else Modifier.clickable(enabled = ready, role = Role.Button, onClick = launch),
+                            )
+                            .padding(8.dp),
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Box(Modifier.alpha(if (game.blocked != null) 0.4f else 1f)) { Cover(model.covers[game.id]) }
+                        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                            Text(game.title, style = Type.body, color = if (game.blocked != null) Ink.textMuted else Ink.text, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                            if (game.blocked != null) Text("Bloqueado · ${game.blocked}", style = Type.small, color = Ink.textMuted)
                         }
-                        .padding(8.dp),
-                    horizontalArrangement = Arrangement.spacedBy(12.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Cover(model.covers[game.id])
-                    Text(game.title, Modifier.weight(1f), style = Type.body, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                        if (game.blocked != null) LineIcon(Glyph.CHEV, Ink.textMuted, 20.dp, Modifier.rotate(if (open) -90f else 90f))
+                    }
+                    if (open) Column(Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, bottom = 12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        game.why?.let { Text(it, style = Type.small) }
+                        Box(
+                            Modifier.heightIn(min = 48.dp).clip(Field).background(Brand.noche800).border(1.dp, Ink.borderControl, Field)
+                                .clickable(enabled = ready, role = Role.Button, onClick = launch).padding(horizontal = 12.dp),
+                            contentAlignment = Alignment.Center,
+                        ) { Text("Abrir igualmente", style = Type.label) }
+                    }
                 }
             }
         }
