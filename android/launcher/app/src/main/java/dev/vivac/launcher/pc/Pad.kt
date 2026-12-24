@@ -133,6 +133,18 @@ object Pad {
         return "s t $w $out"
     }
 
+    /**
+     * Asks the shell of terminal [w] to complete [text], the line the phone holds (`tab`), or for the earlier or later
+     * command of its history (`up`, `down`, which take no text). The line goes as it is, so one that is empty, too long
+     * or not a single line of plain characters is refused: cleaned up, the shell would complete something else.
+     */
+    fun complete(w: String, key: String, text: String? = null): String? {
+        if (!WINDOW.matches(w)) return null
+        if (key == "up" || key == "down") return "s c $w $key"
+        if (key != "tab" || text.isNullOrEmpty() || text.any { it < ' ' || it == '\u007f' } || text.toByteArray().size > MAX_TEXT_BYTES) return null
+        return "s c $w tab $text"
+    }
+
     /** An edit of that window's prompt: erase [erase] characters, then type [text] as typed (one line); null for nothing. */
     fun edit(w: String, erase: Int, text: String): String? {
         if (!WINDOW.matches(w) || erase !in 0..MAX_ERASE) return null
@@ -200,7 +212,7 @@ object Pad {
     fun imageRequest(addr: String) = "i? $addr"
 
     private val ADDRESS = Regex("0x[0-9a-f]{1,16}")
-    private val NATIVE_KINDS = setOf("snap", "ws", "meta", "text", "caps", "sess", "term", "dirs", "snaps", "hist", "models", "queue", "att", "new", "agx", "ags", "rest")
+    private val NATIVE_KINDS = setOf("snap", "ws", "meta", "text", "caps", "sess", "term", "dirs", "snaps", "hist", "models", "queue", "att", "new", "agx", "ags", "rest", "tty", "comp")
 
     /** Tells a line from the computer apart. Anything it does not know is [Inbound.Unknown], never an error. */
     fun inbound(line: String): Inbound = when {

@@ -54,7 +54,7 @@ class NativeSession(
     /** What the computer said on a line that is gone (its capabilities, its pinned text, its folders) is no longer true; the sessions stay as the last list. */
     private fun forgetComputer() {
         toldPin = null
-        live.value = live.value.copy(caps = null, term = null, dirs = null, host = null, hist = null, models = null)
+        live.value = live.value.copy(caps = null, term = null, dirs = null, host = null, hist = null, models = null, tty = null, comp = null)
     }
 
     private fun tell() {
@@ -114,6 +114,13 @@ class NativeSession(
         can { it.send } && Pad.key(w, combo, askId)?.let { post(it, lost) } == true
 
     private fun post(line: String, lost: (() -> Unit)?): Boolean = if (lost != null && sure != null) sure.invoke(line, lost) else send(line)
+
+    /**
+     * Asks the shell of terminal [w] for a completion of [text] (`tab`), or for its earlier or later command (`up`,
+     * `down`); the answer is an `n comp`. False when it was not asked: a computer that does not complete, or nothing to complete.
+     */
+    @Synchronized fun complete(w: String, key: String, text: String? = null): Boolean =
+        can { it.send && it.tty } && Pad.complete(w, key, text)?.let(send) == true
 
     /** Asks the computer to put that window's Claude in [mode], if it reads modes. */
     @Synchronized fun mode(w: String, mode: String) {

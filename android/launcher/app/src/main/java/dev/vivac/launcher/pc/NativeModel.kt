@@ -44,6 +44,10 @@ data class Workspaces(
     /** The last answer to stopping an agent. */
     val agx: AgStop? = null,
     val launched: Launched? = null,
+    /** The pinned terminal in colour, with its scrollback, when the computer sends it (`caps.tty`). */
+    val tty: Tty? = null,
+    /** The last line the computer wanted in a window's field. */
+    val comp: Comp? = null,
 ) {
     /** Whether the phone runs without the computer's session feed: no `caps`, or caps that do not say `sess`. */
     val fallback: Boolean get() = caps?.sess != true
@@ -83,6 +87,8 @@ data class Workspaces(
             "caps" -> SessionModel.caps(json)?.let { copy(caps = it) } ?: this
             "sess" -> SessionModel.sessions(json)?.let { copy(sessions = it) } ?: this
             "term" -> SessionModel.term(json)?.let { copy(term = it) } ?: this
+            "tty" -> SessionModel.tty(json)?.let { copy(tty = it) } ?: this
+            "comp" -> SessionModel.comp(json)?.let { copy(comp = it.copy(n = (comp?.n ?: 0) + 1)) } ?: this
             "dirs" -> SessionModel.dirs(json)?.let { copy(dirs = it) } ?: this
             "snaps" -> SessionModel.host(json)?.let { copy(host = it) } ?: this
             "models" -> SessionModel.models(json)?.let { copy(models = it) } ?: this

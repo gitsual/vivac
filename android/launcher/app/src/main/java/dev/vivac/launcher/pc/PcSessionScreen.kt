@@ -114,6 +114,10 @@ fun PcSessionScreen(
     val mode = term?.mode?.takeIf { model.caps?.mode == true && current?.agent == "claude" }
     var lines by remember(w) { mutableIntStateOf(0) }
     val long = isLong(lines, keyboard, current?.ask != null)
+    // A plain terminal: no agent's prompt to mirror, its own keys, and on a computer that says so its colours and completion.
+    val shell = current?.agent == "term"
+    val completes = shell && model.caps?.tty == true
+    val tty = model.tty?.takeIf { shell && it.w == w }
     Column(modifier.fillMaxSize().imePadding().padding(horizontal = 12.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         if (top != null && !long) top()
         Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -154,8 +158,16 @@ fun PcSessionScreen(
             Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 val swiped = { step: Int -> tabs.getOrNull(at + step)?.takeIf { at >= 0 }?.let(onSelect); Unit }
                 if (hist != null) Conversation(hist.entries, Modifier.weight(1f), swiped, hist.queue, canSend, onCopy) { session.key(w, "up") }
+                else if (tty != null) TtyView(tty, Modifier.weight(1f), swiped, onCopy)
                 else Terminal(term?.lines, Modifier.weight(1f), swiped, onCopy)
-                if (current?.agent == "term") TermKeys(canSend) { session.key(w, it) }
+                if (shell) TermKeys(canSend) { key ->
+                    // A computer that completes takes the line from the field and answers with the one to put there (`n comp`).
+                    when {
+                        !completes || key !in COMPLETING -> session.key(w, key)
+                        key != "tab" -> session.complete(w, key)
+                        draft.field.text.isNotEmpty() -> session.complete(w, key, draft.field.text)
+                    }
+                }
                 current?.ask?.let {
                     Box(Modifier.heightIn(max = askMax).verticalScroll(rememberScrollState())) {
                         AskCard(it, canSend, model.caps?.send == true) { k -> session.key(w, k, it.id) }
@@ -163,10 +175,11 @@ fun PcSessionScreen(
                 }
             }
         }
-        Composer(canSend && current != null, w, session, voice, mirror = model.caps?.edit == true, remote = term?.input, stoppable = current?.state == "working" || current?.state == "needs",
+        Composer(canSend && current != null, w, session, voice, mirror = model.caps?.edit == true && !shell, remote = term?.input, stoppable = !shell && (current?.state == "working" || current?.state == "needs"),
             modifier = Modifier.leavingRoomForTerminal(8.dp), onLines = { lines = it }, asking = current?.ask != null, draft = draft, awake = current?.state == "turn",
             // Only where it can arrive: a computer that stores media, and an agent whose prompt takes a pasted file.
-            attach = attach?.takeIf { model.caps?.media == true && current?.agent in MEDIA_AGENTS }, att = model.att?.takeIf { it.w == w }, files = model.caps?.files == true)
+            attach = attach?.takeIf { model.caps?.media == true && current?.agent in MEDIA_AGENTS }, att = model.att?.takeIf { it.w == w }, files = model.caps?.files == true,
+            enter = shell, completed = model.comp?.takeIf { completes && it.w == w })
     }
 }
 
@@ -188,6 +201,9 @@ private fun TermKeys(enabled: Boolean, press: (String) -> Unit) {
 }
 
 /** What each terminal key shows, how it is read aloud, and the key it presses. */
+/** The keys that, on a computer that completes, act on the line the field holds and not on the shell's. */
+private val COMPLETING = setOf("tab", "up", "down")
+
 private val TERM_KEYS = listOf(Triple("Ctrl+C", "Ctrl+C", "ctrl+c"), Triple("Tab", "Tab", "tab"), Triple("↑", "Subir", "up"), Triple("↓", "Bajar", "down"), Triple("Esc", "Esc", "esc"))
 
 /** The agents whose prompt takes a pasted file. */
@@ -622,7 +638,8 @@ private fun AskButton(label: String, enabled: Boolean, description: String, onCl
  * can be halted ([stoppable]) and nothing is typed, Enviar is a stop square that presses Esc; text brings Enviar back,
  * so a message can still be queued. With [mirror] (`caps.edit`) the field IS the agent's prompt: it shows what is
  * typed there ([remote]) and each change edits it, so Enviar only presses Enter. Without it the field is sent as a
- * line, then Enter.
+ * line, then Enter. A terminal's field ([enter]) is never the shell's line: it goes whole when sent, and sent empty
+ * it presses Enter alone, which answers a «Press Enter to continue»; [completed] is a line the computer puts in it.
  */
 @Composable
 internal fun Composer(
@@ -647,6 +664,10 @@ internal fun Composer(
     att: Att? = null,
     /** The computer stores any file, not only media: the attach button offers «Archivos» too. */
     files: Boolean = false,
+    /** Sending an empty field presses Enter: a terminal's, where a bare Enter is an answer. */
+    enter: Boolean = false,
+    /** The line the computer last wanted in this field: a completion, or a command of the shell's history. */
+    completed: Comp? = null,
 ) {
     val sync = draft.sync
     val box = draft.attachments
@@ -660,6 +681,9 @@ internal fun Composer(
     val text = field.text
     // Text that comes from the computer puts the cursor at its end, where the person goes on typing.
     fun show(now: String) { field = TextFieldValue(now, TextRange(now.length)) }
+    // Each answer fills the field once, the same text twice too; one that was already there when the field came is old.
+    val filled = remember(draft) { intArrayOf(completed?.n ?: 0) }
+    LaunchedEffect(draft, completed) { completed?.takeIf { it.n != filled[0] }?.let { filled[0] = it.n; show(it.t) } }
     val voiceState = voice?.note?.state?.collectAsState()?.value ?: VoiceState.Idle
     // Held: the finger is still on the microphone. Hands-free: locked or paused, with its own buttons.
     val held = voiceState is VoiceState.Recording && !voiceState.locked
@@ -689,7 +713,7 @@ internal fun Composer(
         if (mirror) {
             deliver(text)
             if (sync.pending || !accept()) return
-        } else if (text.isEmpty() && files.isEmpty()) return
+        } else if (text.isEmpty() && files.isEmpty()) { if (enter) session.key(w, "enter"); return }
         else if (text.isNotEmpty() && !session.text(w, text)) return
         if (files.isEmpty()) {
             if (!session.key(w, "enter") { draft.lose(text) }) return
@@ -771,7 +795,7 @@ internal fun Composer(
         send = {
             // One button, two faces: with something to halt and nothing to send it presses Esc, which halts the agent.
             if (stoppable && text.isEmpty() && !carries) IconButton(Glyph.STOP, "Detener (Esc)", enabled && !held, primary = true) { session.key(w, "esc") }
-            else IconButton(Glyph.SEND, "Enviar", enabled && !held && !uploading && (mirror || text.isNotEmpty() || carries), primary = true) { send() }
+            else IconButton(Glyph.SEND, "Enviar", enabled && !held && !uploading && (mirror || enter || text.isNotEmpty() || carries), primary = true) { send() }
         },
         awake = awake && enabled,
     )

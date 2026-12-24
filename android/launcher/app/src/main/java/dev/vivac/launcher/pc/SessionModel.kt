@@ -45,6 +45,8 @@ data class Caps(
     val newws: Boolean = false,
     /** It tells of the ten desktops that are not the phone's too (`n rest`), and its window orders reach them. */
     val rest: Boolean = false,
+    /** It sends a pinned terminal's scrollback in colour (`n tty`) and completes the line the phone holds (`s c`, `n comp`). */
+    val tty: Boolean = false,
 )
 
 /** An agent a Claude session launched: [id] is what an order names, [name] and [desc] what the person reads. */
@@ -95,6 +97,15 @@ data class PcSession(
  * in it ([input], as typed) and the status rows under it ([foot]); [input] is null when there is no such prompt.
  */
 data class Term(val w: String, val lines: List<String>, val input: String? = null, val foot: List<String> = emptyList(), val mode: String? = null, val model: String? = null, val ctx: Int? = null)
+
+/**
+ * A pinned terminal as the computer shows it (`n tty`): its scrollback and then its screen, oldest first, each line with
+ * its colour escapes, and the terminal's own colours ([pal]; null, the phone's).
+ */
+data class Tty(val w: String, val lines: List<String>, val pal: TtyPalette? = null)
+
+/** The line the computer wants in the field of window [w] (`n comp`): a completion, or a command of the shell's history. [n] tells one from the last. */
+data class Comp(val w: String, val t: String, val n: Int)
 
 /** One turn of a Claude conversation: [r] is u (what the person typed), a (the reply) or t (a tool call). */
 data class HistEntry(val id: String, val r: String, val t: String, val pending: Boolean = false)
@@ -175,7 +186,7 @@ object SessionModel {
         val launch = o.optJSONArray("launch")?.let { a -> (0 until a.length()).mapNotNull { (a.opt(it) as? String)?.takeIf { n -> n in LAUNCHABLE } } }.orEmpty() +
             // a computer that opens terminals says so apart (`caps.term`): one more thing it can launch
             if (o.optInt("term", 0) == 1) listOf("term") else emptyList()
-        Caps(o.optInt("v", 0), o.optInt("sess", 0) == 1, o.optInt("send", 0) == 1, o.optInt("dirs", 0) == 1, launch, o.optInt("edit", 0) == 1, o.optInt("hist", 0) == 1, o.optInt("mode", 0) == 1, o.optInt("model", 0) == 1, o.optInt("queue", 0) == 1, o.optInt("move", 0) == 1, o.optInt("media", 0) == 1, o.optInt("close", 0) == 1, o.optInt("files", 0) == 1, o.optInt("agents", 0) == 1, o.optInt("agstop", 0) == 1, o.optString("webat", "").takeIf { WEBAT.matches(it) }, o.optInt("webnew", 0) == 1, o.optInt("newws", 0) == 1, o.optInt("rest", 0) == 1)
+        Caps(o.optInt("v", 0), o.optInt("sess", 0) == 1, o.optInt("send", 0) == 1, o.optInt("dirs", 0) == 1, launch, o.optInt("edit", 0) == 1, o.optInt("hist", 0) == 1, o.optInt("mode", 0) == 1, o.optInt("model", 0) == 1, o.optInt("queue", 0) == 1, o.optInt("move", 0) == 1, o.optInt("media", 0) == 1, o.optInt("close", 0) == 1, o.optInt("files", 0) == 1, o.optInt("agents", 0) == 1, o.optInt("agstop", 0) == 1, o.optString("webat", "").takeIf { WEBAT.matches(it) }, o.optInt("webnew", 0) == 1, o.optInt("newws", 0) == 1, o.optInt("rest", 0) == 1, o.optInt("tty", 0) == 1)
     }
 
     fun sessions(json: String): List<PcSession>? = guarded {
@@ -221,6 +232,44 @@ object SessionModel {
             w, all.drop(from), input, foot, o.optString("mode", "").takeIf { it in Pad.MODES },
             o.optString("model", "").takeIf { Pad.isModelName(it) }, o.optInt("ctx", -1).takeIf { it in 0..100 },
         )
+    }
+
+    private val COLOUR = Regex("^#[0-9a-fA-F]{6}$")
+    private const val MAX_TTY_LINES = 300
+    private const val MAX_TTY_COLS = 400
+    private const val MAX_TTY_CHARS = 48 * 1024
+
+    /** `n tty {"w","l":[lines],"pal":{"fg","bg","c":[16]}}`: the terminal of window w in colour; the oldest lines go first when it is too much. */
+    fun tty(json: String): Tty? = guarded {
+        if (json.length > MAX_LINE * 2) return@guarded null
+        val o = JSONObject(json)
+        val w = o.optString("w", "")
+        val list = o.optJSONArray("l")
+        if (!WINDOW.matches(w) || list == null) return@guarded null
+        val all = (maxOf(0, list.length() - MAX_TTY_LINES) until list.length()).map { termGlyphs(list.optString(it, "").take(MAX_TTY_COLS)) }
+        var size = all.sumOf { it.length }
+        var from = 0
+        while (size > MAX_TTY_CHARS) size -= all[from++].length
+        Tty(w, all.drop(from), palette(o.optJSONObject("pal")))
+    }
+
+    /** The computer's colours, all of them or none: a table with a hole would paint some text in the wrong one. */
+    private fun palette(o: JSONObject?): TtyPalette? {
+        fun colour(s: String): Int? = s.takeIf { COLOUR.matches(it) }?.let { 0xFF000000.toInt() or it.substring(1).toInt(16) }
+        val list = o?.optJSONArray("c")?.takeIf { it.length() == 16 } ?: return null
+        val c = (0 until 16).mapNotNull { colour(list.optString(it, "")) }
+        val fg = colour(o.optString("fg", ""))
+        val bg = colour(o.optString("bg", ""))
+        return if (fg == null || bg == null || c.size != 16) null else TtyPalette(fg, bg, c)
+    }
+
+    /** `n comp {"w","t"}`: the line the field of window w must hold now, as one line. */
+    fun comp(json: String): Comp? = guarded {
+        val o = JSONObject(json)
+        val w = o.optString("w", "")
+        val t = o.opt("t") as? String
+        if (!WINDOW.matches(w) || t == null) null
+        else Comp(w, t.take(MAX_INPUT).map { if (it == '\n' || it == '\r' || it == '\t') ' ' else it }.filter { it >= ' ' && it != '\u007f' }.joinToString(""), 0)
     }
 
     /** `n models {"w","m":[names]}`: the models Claude's picker offers for window w; odd names are dropped. */
