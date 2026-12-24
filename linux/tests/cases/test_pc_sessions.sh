@@ -643,6 +643,11 @@ if pcw()[shut0:] != ["close 0xb9"]: fail("n vt: %r" % pcw()[shut0:])
 # the window gone, the list is empty again (the file stays on the shelf: the phone is playing it; test_pc_view.sh)
 clients(*base)
 a.wait(lambda l: l == 'n view {"v":[]}')
+# the same file started again is another showing, under an id of its own: the phone opens each id once
+task(7302, 7004, home + "/films", "mpv", "film.mp4"); clients(*base, ("0xbb", 1, "mpv", 7302))
+again = jn(a.wait(lambda l: l.startswith("n view ") and "film" in l and vid not in l))["v"]
+if len(again) != 1 or not re.fullmatch(r"[A-Za-z0-9_-]{22,}", again[0]["id"]): fail("the same file again: %r" % again)
+clients(*base); a.wait(lambda l: l == 'n view {"v":[]}')
 a.send("n pin -"); other.send("n off"); a.pump(0.5); n = len(a.kind("term"))
 
 # 7. n off: no more reads; the same for a pad that never said n on

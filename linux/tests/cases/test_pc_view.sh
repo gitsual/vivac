@@ -74,6 +74,10 @@ if a == b or shelf.put(home + "/films/pic.png") != a: fail("ids: %r %r" % (a, b)
 import re
 if not re.fullmatch(r"[A-Za-z0-9_-]{22,}", a): fail("id shape: %r" % a)
 if shelf.get(a) != home + "/films/pic.png" or shelf.get("nope") is not None or shelf.get("") is not None: fail("get")
+# once its showing is over (retire), the file gets another id the next time, and the old one still answers
+r = shelf.put(home + "/docs/paper.pdf"); shelf.retire(r); shelf.retire("nope"); r2 = shelf.put(home + "/docs/paper.pdf")
+if r2 == r or shelf.get(r) != home + "/docs/paper.pdf" or shelf.get(r2) != home + "/docs/paper.pdf" or shelf.put(home + "/docs/paper.pdf") != r2: fail("retire")
+shelf = V.Shelf(ttl=60, cap=3, clock=lambda: now[0]); a = shelf.put(home + "/films/pic.png"); b = shelf.put(home + "/films/one film.mkv")
 if shelf.put(home + "/docs/notes.txt") is not None or shelf.put(home + "/films/gone.mkv") is not None: fail("the shelf took what the phone can not show")
 now[0] += 61
 if shelf.get(a) is not None: fail("an old id still answers")

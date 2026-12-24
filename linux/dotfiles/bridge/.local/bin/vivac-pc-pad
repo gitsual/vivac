@@ -413,6 +413,7 @@ AGENTS = load_agents()
 WEB = load_beside("vivac-pc-browser", "browser")  # the computer's browser on the phone; None: never offered
 VIEW = load_beside("vivac-pc-view", "file viewer")  # what eog, mpv or xpdf show here, on the phone; None: never offered
 SHELF = VIEW.Shelf() if VIEW else None
+TAKEN = {}  # id of a file a phone said it shows (n vt) -> the window that showed it here, until that window is gone
 VIEW_PROC = os.environ.get("VIVAC_VIEW_PROC") or "/proc"
 AGENT_BIN = AGENTS.agent_bins() if AGENTS else {}  # the closed map of what "s new" may run
 CAPS = {"v": 1, "sess": 1, "send": 1, "dirs": 1, "edit": 1, "launch": sorted(AGENT_BIN), "term": 1, "tty": 1, "snaps": 1, "hist": 1, "mode": 1, "model": 1, "queue": 1, "move": 1, "media": 1, "close": 1, "files": 1, "agents": 1, "agstop": 1, "rest": 1}
@@ -1264,6 +1265,7 @@ class Client(threading.Thread):
         if addr is None:
             self.warn("n", line)
             return
+        TAKEN[ident] = addr
         self.action("x " + addr, line)
 
     def pick_agent(self, aid, line):
@@ -1761,6 +1763,11 @@ class HyprFeed:
         rest = encode_rest(clients, phone_set_first())
         with self.lock:
             pins = {c.pin[0] for c in self.subs if c.pin}
+        # a file the phone took, once its window here has closed: started again, it is another showing
+        there = {c.get("address") for c in clients if isinstance(c, dict)}
+        for ident, addr in list(TAKEN.items()):
+            if addr not in there and TAKEN.pop(ident, None):
+                SHELF.retire(ident)
         shown = {w: self.viewers(w, clients) for w in pins} if VIEW else {}
         with self.lock:
             if not self.subs or link_is_off():

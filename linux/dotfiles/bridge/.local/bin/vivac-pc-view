@@ -121,11 +121,16 @@ class Shelf:
         self.ttl, self.cap, self.clock = ttl, cap, clock
         self.lock = threading.Lock()
         self.by_id = {}  # id -> (path, when it was put)
-        self.by_path = {}  # path -> id
+        self.by_path = {}  # path -> the id its next showing leaves under
+
+    def _drop(self, ident):
+        path = self.by_id.pop(ident)[0]
+        if self.by_path.get(path) == ident:
+            del self.by_path[path]
 
     def _sweep(self, now):
         for i in [i for i, (_, at) in self.by_id.items() if now - at > self.ttl]:
-            self.by_path.pop(self.by_id.pop(i)[0], None)
+            self._drop(i)
 
     def put(self, path):
         """The id PATH leaves under: the one it has while that is fresh, else a new one. None for a path that is
@@ -139,11 +144,18 @@ class Shelf:
             if had:
                 return had
             while len(self.by_id) >= self.cap:
-                oldest = min(self.by_id, key=lambda i: self.by_id[i][1])
-                self.by_path.pop(self.by_id.pop(oldest)[0], None)
+                self._drop(min(self.by_id, key=lambda i: self.by_id[i][1]))
             new = secrets.token_urlsafe(16)
             self.by_id[new], self.by_path[path] = (path, now), new
             return new
+
+    def retire(self, ident):
+        """The showing under IDENT is over: the id still answers (the phone may be playing the file), but the same
+        file shown again gets an id of its own, so the phone takes it for the new showing it is."""
+        with self.lock:
+            entry = self.by_id.get(ident) if isinstance(ident, str) else None
+            if entry and self.by_path.get(entry[0]) == ident:
+                del self.by_path[entry[0]]
 
     def get(self, ident):
         with self.lock:
