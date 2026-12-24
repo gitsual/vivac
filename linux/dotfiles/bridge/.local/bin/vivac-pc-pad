@@ -85,7 +85,9 @@ the cwd of the live agent windows, then ~/.config/vivac/pc-dirs, each under $HOM
 next request, and "s new AGENT IDX" (AGENT claude or codex, IDX in that list, one per 5 s) runs kitty --detach
 --directory <that folder> <the agent> <its bypass flag> as an argv list (it starts with its permission prompts off).
 "s new web" (caps.webnew, when a browser is installed) opens a new window of the computer's browser instead, the same
-closed way and at the same pace; it shows up in n sess like any other. "s k W COMBO [ASKID]" presses one key (esc enter tab shift+tab up down left right backspace 0-9 a-z; never ctrl or
+closed way and at the same pace; it shows up in n sess like any other. Both take a last WS (1-20, caps.newws): the
+window that shows up is sent to that desktop. Every launch that starts is answered "n new {"agent","ok"[,"ws"]}":
+ok 1 once a window of that kind that was not there shows up, ok 0 if none does in time. "s k W COMBO [ASKID]" presses one key (esc enter tab shift+tab up down left right backspace 0-9 a-z; never ctrl or
 super), "s t W TEXT" types one line (4000 bytes, via stdin) and "s e W N TEXT" (caps.edit) erases N characters then
 types TEXT, one write, so the phone's message field and the prompt stay the same, into exactly that kitty window, after the PC has
 checked again that W is still a kitty window running an agent; with an ASKID the screen is read again and the key is
@@ -430,7 +432,10 @@ def caps(client=None):
             out["webat"] = "%s:%d" % (name[0], WEB.PORT)
     if WEB and WEB.browser():
         out["webnew"] = 1
+    if AGENTS:
+        out["newws"] = 1
     return out
+NEW_WAIT = float(os.environ.get("VIVAC_PAD_NEW_WAIT", "12"))  # how long a launch may take to show its window
 LAUNCH_EVERY = float(os.environ.get("VIVAC_PAD_LAUNCH_EVERY", "5"))  # at most one launch per client in this time
 PC_DIRS = os.path.expanduser("~/.config/vivac/pc-dirs")
 
@@ -1044,31 +1049,60 @@ class Client(threading.Thread):
         self.run_host([SYSTEMCTL, verb], 30)
 
     def launch_new(self, rest, line):
-        """s new AGENT IDX: kitty --detach --directory <frozen dirs[IDX]> <agent binary>, once per LAUNCH_EVERY.
-        s new web: a new window of the computer's browser, at the same pace."""
-        if rest == "web" and WEB:
-            now = time.monotonic()
-            if link_is_off() or (self.launched_at is not None and now - self.launched_at < LAUNCH_EVERY):
-                return
-            if WEB.launch(AGENTS.wayland_env() if AGENTS else None):
-                self.launched_at = now
-            else:
-                log("s new web: no browser, or it did not start")
-            return
+        """s new AGENT IDX [WS]: kitty --detach --directory <frozen dirs[IDX]> <agent binary>, once per LAUNCH_EVERY.
+        s new web [WS]: a new window of the computer's browser, at the same pace. With WS (1-20, caps.newws) the
+        window that shows up is sent to that desktop. Either way "n new" says whether one showed up."""
         f = rest.split(" ")
-        if len(f) != 2 or f[0] not in AGENT_BIN or not re.fullmatch(r"0|[1-9][0-9]?", f[1]):
+        web = f[0] == "web" and WEB is not None
+        ws = None
+        if len(f) == (2 if web else 3):
+            if not re.fullmatch(r"[1-9]|1[0-9]|20", f[-1]):
+                self.warn("s", line)
+                return
+            ws, f = int(f[-1]), f[:-1]
+        if not web and (len(f) != 2 or f[0] not in AGENT_BIN or not re.fullmatch(r"0|[1-9][0-9]?", f[1])) or web and len(f) != 1:
             self.warn("s", line)
             return
-        if link_is_off() or not self.dirs_frozen or int(f[1]) >= len(self.dirs_frozen):
+        if link_is_off() or not web and (not self.dirs_frozen or int(f[1]) >= len(self.dirs_frozen)):
             return
         now = time.monotonic()
         if self.launched_at is not None and now - self.launched_at < LAUNCH_EVERY:
             return
-        if AGENTS.launch(KITTY, AGENT_BIN[f[0]], self.dirs_frozen[int(f[1])]):
-            self.launched_at = now
-            FEED.expect_trust(os.path.realpath(self.dirs_frozen[int(f[1])]))
+        before = {c.get("address") for c in hypr_json("clients") or []}
+        if web:
+            started = WEB.launch(AGENTS.wayland_env() if AGENTS else None)
         else:
+            started = AGENTS.launch(KITTY, AGENT_BIN[f[0]], self.dirs_frozen[int(f[1])])
+            if started:
+                FEED.expect_trust(os.path.realpath(self.dirs_frozen[int(f[1])]))
+        if not started:
             log("s new %s: launch refused or failed" % f[0])
+            return
+        self.launched_at = now
+        threading.Thread(target=self.settle, args=(f[0], before, ws), daemon=True).start()
+
+    def settle(self, agent, before, ws):
+        """Waits for the window a launch opens (one that was not there, of that kind), sends it to desktop WS when
+        one was named, and tells the phone: n new {"agent","ok"[,"ws"]}."""
+        mine = WEB.is_browser if agent == "web" else (lambda cls: cls == "kitty")
+        end, found = time.monotonic() + NEW_WAIT, None
+        while found is None and time.monotonic() < end:
+            time.sleep(0.25)
+            found = next((c for c in hypr_json("clients") or [] if c.get("address") not in before and mine(c.get("class"))), None)
+        out = {"agent": agent, "ok": 1 if found else 0}
+        if ws is not None:
+            out["ws"] = ws
+        if found and ws is not None:
+            try:
+                subprocess.run([PC_WINDOWS, "send", str(found.get("address")), str(ws)], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                               stderr=subprocess.DEVNULL, timeout=ACTION_TIMEOUT, check=False, env=hypr_env())
+            except (OSError, subprocess.SubprocessError) as e:
+                log("s new %s: not sent to desktop %d: %s" % (agent, ws, e))
+        elif not found:
+            log("s new %s: no window showed up" % agent)
+        FEED.touch()
+        FEED.wake.set()
+        self.send(encode_n("new", out))
 
     def pin_window(self, w, line):
         """n pin W | n pin -: the window whose screen is sent as n term (any desktop; it need not run an agent)."""

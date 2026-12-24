@@ -561,13 +561,24 @@ path = os.environ["PATH"]
 os.environ["PATH"] = d
 if B.browser() != d + "/chromium":
     fail("browser: %r" % B.browser())
-if not B.launch():
+if not B.launch({"PATH": d}):
     fail("launch refused")
 for _ in range(50):
     if os.path.exists(d + "/log"): break
     time.sleep(0.05)
 if open(d + "/log").read() != d + "/chromium --new-window\n":
     fail("launch argv: %r" % open(d + "/log").read())
+# from a service the browser would fall back to X11, and its window would not be the same kind: Wayland is named
+os.remove(d + "/log")
+B.launch({"PATH": d, "WAYLAND_DISPLAY": "wayland-1"})
+for _ in range(50):
+    if os.path.exists(d + "/log"): break
+    time.sleep(0.05)
+if open(d + "/log").read() != d + "/chromium --ozone-platform=wayland --new-window\n":
+    fail("launch argv under Wayland: %r" % open(d + "/log").read())
+# a browser's window is one whatever the case of its class (X11 says "Chromium")
+if [r["a"] for r in B.windows([{"address": "0xe", "class": "Chromium", "title": "x - Chromium", "workspace": {"id": 3}}], [])] != ["0xe"]:
+    fail("a window of class Chromium")
 os.environ["PATH"] = d + "/none"
 if B.browser() is not None or B.launch():
     fail("a browser where there is none")

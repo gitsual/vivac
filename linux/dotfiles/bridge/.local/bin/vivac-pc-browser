@@ -282,6 +282,11 @@ def pages(listing):
     return out[:TABS_MAX]
 
 
+def is_browser(cls):
+    """Whether a window of that class is a browser's: X11 names it "Chromium", Wayland "chromium"."""
+    return isinstance(cls, str) and cls.lower() in BROWSERS
+
+
 def windows(clients, tabs):
     """The browser windows on the desktops (Hyprland's clients) the phone may open, by desktop, each with the tab it
     shows when its title says which. Nothing when Chromium's port does not answer (tabs is None)."""
@@ -290,7 +295,7 @@ def windows(clients, tabs):
     out = []
     for c in clients or []:
         ws = (c.get("workspace") or {}).get("id")
-        if c.get("class") not in BROWSERS or not isinstance(ws, int) or ws < 1:
+        if not is_browser(c.get("class")) or not isinstance(ws, int) or ws < 1:
             continue
         title = TITLE_TAIL.sub("", str(c.get("title", "")))
         tab = next((t["id"] for t in tabs if t.get("title") == title), "")
@@ -308,10 +313,10 @@ def sessions(clients, tabs):
 
 # ------------------------------------------------------------------ Chromium
 
-def browser():
-    """The computer's browser: the first of BROWSERS on PATH, or None."""
+def browser(path=None):
+    """The computer's browser: the first of BROWSERS on PATH (or on that path), or None."""
     for name in BROWSERS:
-        found = shutil.which(name)
+        found = shutil.which(name, path=path)
         if found:
             return found
     return None
@@ -319,12 +324,14 @@ def browser():
 
 def launch(env=None):
     """A new window of the computer's browser, as an argv list (no shell): of the one already open, or a first one.
-    False when there is no browser or it does not start."""
-    binary = browser()
+    False when there is no browser or it does not start. Under Wayland it is told so: started from a service it would
+    fall back to X11, another kind of window than the one the user opens."""
+    binary = browser(None if env is None else env.get("PATH"))
     if not binary:
         return False
+    native = ["--ozone-platform=wayland"] if (os.environ if env is None else env).get("WAYLAND_DISPLAY") else []
     try:
-        subprocess.Popen([binary, "--new-window"], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+        subprocess.Popen([binary] + native + ["--new-window"], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
                          stderr=subprocess.DEVNULL, env=env, start_new_session=True)
     except OSError:
         return False

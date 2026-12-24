@@ -77,7 +77,8 @@ export XDG_RUNTIME_DIR="$sandbox/run" XDG_STATE_HOME="$sandbox/state" HYPRLAND_I
 export VIVAC_PAD_PORT="$port" VIVAC_PAD_BIND=127.0.0.1 VIVAC_PAD_SINK="$sandbox/sink" VIVAC_PAD_WATCH=30
 export PATH="$sandbox/bin:$PATH" VIVAC_PAD_LAUNCH_EVERY=1.5
 printf '#!/usr/bin/env bash\nprintf "%%s\\n" "$*" >>"%s/pcw.log"\n' "$sandbox" >"$sandbox/bin/pcw-fake"; chmod +x "$sandbox/bin/pcw-fake"
-export VIVAC_PC_WINDOWS="$sandbox/bin/pcw-fake"
+export VIVAC_PC_WINDOWS="$sandbox/bin/pcw-fake" VIVAC_PAD_NEW_WAIT=1.2
+unset WAYLAND_DISPLAY
 export VIVAC_PAD_STT="$sandbox/bin/stt" VIVAC_PAD_LISTEN_MAX=1.5
 export VIVAC_PAD_SESS_EVERY=0.4 VIVAC_PAD_SESS_FAST=0.15 VIVAC_PAD_TEXT_EVERY=0.3
 screen_port="$(python3 -c 'import socket; s=socket.socket(); s.bind(("127.0.0.1",0)); print(s.getsockname()[1])')"
@@ -176,7 +177,7 @@ caps = jn(a.lines[0])
 power = caps.pop("power", None)
 webat = caps.pop("webat", None)
 if not (isinstance(webat, str) and re.fullmatch(r"127\.0\.0\.1:\d{2,5}", webat)): fail("caps webat: %r" % webat)
-if caps != {"v": 1, "sess": 1, "send": 1, "dirs": 1, "edit": 1, "launch": ["claude", "codex"], "snaps": 1, "hist": 1, "mode": 1, "model": 1, "queue": 1, "move": 1, "media": 1, "close": 1, "files": 1, "agents": 1, "agstop": 1, "webnew": 1}: fail("caps: %r" % caps)
+if caps != {"v": 1, "sess": 1, "send": 1, "dirs": 1, "edit": 1, "launch": ["claude", "codex"], "snaps": 1, "hist": 1, "mode": 1, "model": 1, "queue": 1, "move": 1, "media": 1, "close": 1, "files": 1, "agents": 1, "agstop": 1, "webnew": 1, "newws": 1}: fail("caps: %r" % caps)
 if not isinstance(power, list) or not set(power) <= {"off", "reboot", "suspend"}: fail("caps power: %r" % power)
 sess = jn(a.kind("sess")[0])["s"]
 by = {x["w"]: x for x in sess}
@@ -465,6 +466,26 @@ if browsers(): fail("a refused s new web launched: %r" % browsers())
 a.send("s new web"); a.send("s new web"); time.sleep(0.6)
 if browsers() != ["chromium --new-window"]: fail("browser launch: %r" % browsers())
 time.sleep(1.6)
+# a launch says how it went (n new), and with a desktop named (caps.newws) the window that shows up is sent there
+def pcw(): return open(sb + "/pcw.log").read().split("\n")[:-1] if os.path.exists(sb + "/pcw.log") else []
+def news(since): a.pump(0.2); return [jn(l) for l in a.lines[since:] if l.startswith("n new ")]
+a.pump(0.3)  # the launches above have answered by now
+was, moved, n3 = json.load(open(sb + "/hypr/clients.json")), len(pcw()), len(a.lines)
+for line in ["s new web 0", "s new web 21", "s new web 07", "s new claude 0 21", "s new web 7 x"]:
+    a.send(line)
+time.sleep(0.5)
+if len(browsers()) != 1 or news(n3): fail("a launch to no desktop ran: %r %r" % (browsers(), news(n3)))
+a.send("s new web 7"); time.sleep(0.5)
+put(sb + "/hypr/clients.json", json.dumps(was + [{"address": "0xb7", "mapped": True, "workspace": {"id": 4, "name": "4"}, "class": "Chromium", "title": "x", "pid": 7100}]))
+time.sleep(1.0)
+if news(n3) != [{"agent": "web", "ok": 1, "ws": 7}]: fail("n new: %r" % news(n3))
+if pcw()[moved:] != ["send 0xb7 7"]: fail("the new window was not sent to its desktop: %r" % pcw()[moved:])
+put(sb + "/hypr/clients.json", json.dumps(was))
+time.sleep(1.0)
+a.pump(0.2); n3 = len(a.lines)
+a.send("s new web 5"); time.sleep(2.0)  # nothing shows up
+if news(n3) != [{"agent": "web", "ok": 0, "ws": 5}]: fail("n new without a window: %r" % news(n3))
+if pcw()[moved + 1:]: fail("a window was moved for a launch that showed none")
 n2 = len(a.lines)
 a.send("n dirs")
 d = jn(a.wait_after(n2, lambda l: l.startswith("n dirs ")))["d"]
