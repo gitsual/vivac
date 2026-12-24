@@ -550,7 +550,92 @@ def resolve(w, clients, kitty_socket, kitty=None, need_agent=True, term=False):
         agent = TERM
     elif need_agent and agent == "none":
         return None
-    return Target(addr, kid, path, agent, kitty, agent_pid(win))
+    target = Target(addr, kid, path, agent, kitty, agent_pid(win))
+    target.busy = agent != TERM or term_state(win) != ""  # a terminal whose shell does not wait takes no completion
+    return target
+
+
+SGR_RE = re.compile(r"\x1b\[[0-9;:]*m")
+TTY_LINES, TTY_COLS, TTY_BYTES = 300, 400, 44 * 1024
+COLOR_RE = re.compile(r"^#[0-9a-fA-F]{6}$")
+COMP_WAIT = float(os.environ.get("VIVAC_COMP_WAIT", "0.35"))  # seconds a shell gets to redraw its line after a key
+
+
+def tty_lines(raw, max_lines=TTY_LINES, max_cols=TTY_COLS, max_bytes=TTY_BYTES):
+    """Pure. A terminal's scrollback and screen as the phone draws them: the last lines, blank ones inside kept, with
+    their colour escapes (SGR) and no other control sequence or character, each cut to max_cols, under max_bytes
+    counted as JSON will carry them (an escape character takes six bytes there)."""
+    out = []
+    for line in (raw or "").splitlines():
+        line = ANSI_RE.sub(lambda m: m.group(0) if SGR_RE.fullmatch(m.group(0)) else "", line.replace("\t", " "))
+        line = "".join(ch for ch in line if ch == "\x1b" or ch.isprintable())[:max_cols]
+        line = re.sub(r"\x1b[^m]*$", "", line).rstrip()  # an escape the cut left without its end
+        out.append("" if not SGR_RE.sub("", line).strip() else line)
+    while out and not out[-1]:
+        out.pop()
+    out = out[-max_lines:]
+    while out and sum(len(l.encode("utf-8")) + 5 * l.count("\x1b") + 3 for l in out) > max_bytes:
+        out.pop(0)
+    return out
+
+
+def read_scroll(target):
+    """Everything that window holds, scrollback first, with its escapes; None when kitty does not answer."""
+    raw = _kitty(target.path, ["get-text", "--match", "id:%d" % target.kid, "--extent", "all", "--ansi"], target.kitty)
+    return None if raw is None else raw.decode("utf-8", "replace")
+
+
+def palette(target):
+    """That window's own colours: {"fg","bg","c":[the 16 ANSI colours]}, or None when kitty does not say them all."""
+    raw = _kitty(target.path, ["get-colors", "--match", "id:%d" % target.kid], target.kitty)
+    found = {}
+    for line in (raw or b"").decode("utf-8", "replace").splitlines():
+        name, _, value = line.partition(" ")
+        if COLOR_RE.match(value.strip()):
+            found[name] = value.strip().lower()
+    names = ["color%d" % i for i in range(16)]
+    if "foreground" not in found or "background" not in found or any(n not in found for n in names):
+        return None
+    return {"fg": found["foreground"], "bg": found["background"], "c": [found[n] for n in names]}
+
+
+def _prompt_line(target):
+    lines = _clean(read_screen(target) or "")
+    return lines[-1] if lines else ""
+
+
+def complete(target, key, text=""):
+    """What the shell of a terminal at rest would put on its line, for the phone's field: with "tab", TEXT as Tab
+    completes it (TEXT is typed, Tab pressed, the line read back; a second Tab when the first changed nothing, which
+    lists the candidates on the terminal); with "up" or "down", the earlier or later command of its history (the line
+    is taken to be empty: what it shows after the key, less what it showed before). The shell's own line is emptied
+    afterwards (Ctrl+U). None when it can not tell."""
+    def press_key(name):
+        return _kitty(target.path, ["send-key", "--match", "id:%d" % target.kid, name], target.kitty, timeout=SEND_TIMEOUT) is not None
+    if target.agent != TERM or getattr(target, "busy", True) or key not in ("tab", "up", "down"):
+        return None
+    got = None
+    if key == "tab":
+        line = clean_line(text)
+        if line is None or line != text or not send_text(target, text):
+            return None
+        for _ in range(2):
+            if not press_key("tab"):
+                break
+            time.sleep(COMP_WAIT)
+            shown = _prompt_line(target)
+            at = shown.rfind(text)
+            got = shown[at:].rstrip() if at >= 0 else got
+            if got != text:
+                break
+    else:
+        before = _prompt_line(target).rstrip()
+        if press_key(key):
+            time.sleep(COMP_WAIT)
+            shown = _prompt_line(target)
+            got = shown[len(before):].strip() if shown.startswith(before) else None
+    press_key("ctrl+u")
+    return got
 
 
 def read_screen(target):

@@ -121,6 +121,14 @@ Claude's own list is walked down to its row and "x" pressed there; the answer is
 While that list has the keys (someone pressed Down at the computer) its hint row takes the mode row's place and a
 typed "x" would stop an agent: the hint is never sent as a status row, "mode" stays the last one seen, and before
 anything is typed or pressed for the phone Esc gives the keys back to the prompt (refused when it does not).
+A pinned terminal (caps.tty) also gets "n tty {"w","l":[...],"pal":{"fg","bg","c":[16 colours]}}": its scrollback and
+screen, oldest first, at most 300 lines of 400 characters and 64 KiB, with their colour escapes (ESC [ … m) and no
+other control sequence, and the colours that window has here ("#rrggbb"; absent when kitty does not say them), whole
+whenever it changed and at most every VIVAC_PAD_TTY_EVERY seconds (0.5). "s c W tab TEXT" answers "n comp {"w","t"}"
+with TEXT as the shell's Tab completes it (TEXT is typed, Tab pressed, the line read back; a second Tab when the
+first changed nothing lists the candidates on the terminal); "s c W up" and "s c W down" answer with the earlier or
+later command of the shell's history. Either way the shell's own line is emptied afterwards (Ctrl+U): the line lives
+in the phone's field until it is sent. Only for a terminal whose shell waits; no answer when it can not tell.
 "s x W" (caps.close) closes that one kitty window, on any desktop, only while it still runs an agent (or is the
 terminal the phone was told of); with W = ADDR:0, a row of the browser's, vivac-pc-windows closes that window of
 the browser. The phone asks the person before it sends it.
@@ -199,6 +207,7 @@ TEXT_HOT = 3.0  # seconds the fast period lasts after a change or a key from the
 TEXT_READ_TIMEOUT = 0.8  # one kitty read; a window slower than this is skipped until it answers
 TEXT_LINES, TEXT_COLS, TEXT_BYTES, TEXT_WINDOWS = 14, 120, 2400, 6
 TERM_LINES, TERM_COLS, TERM_BYTES = 40, 320, 16384
+TTY_EVERY = float(os.environ.get("VIVAC_PAD_TTY_EVERY", "0.5"))  # seconds between two n tty lines to one phone
 SESS_EVERY = float(os.environ.get("VIVAC_PAD_SESS_EVERY", "5"))  # idle period of the session scan
 SESS_FAST = min(float(os.environ.get("VIVAC_PAD_SESS_FAST", "1")), SESS_EVERY)  # hot period
 REST_GAP = float(os.environ.get("VIVAC_PAD_REST_GAP", "1"))  # seconds between two n rest lines to one phone
@@ -398,7 +407,7 @@ def load_agents():
 AGENTS = load_agents()
 WEB = load_beside("vivac-pc-browser", "browser")  # the computer's browser on the phone; None: never offered
 AGENT_BIN = AGENTS.agent_bins() if AGENTS else {}  # the closed map of what "s new" may run
-CAPS = {"v": 1, "sess": 1, "send": 1, "dirs": 1, "edit": 1, "launch": sorted(AGENT_BIN), "term": 1, "snaps": 1, "hist": 1, "mode": 1, "model": 1, "queue": 1, "move": 1, "media": 1, "close": 1, "files": 1, "agents": 1, "agstop": 1, "rest": 1}
+CAPS = {"v": 1, "sess": 1, "send": 1, "dirs": 1, "edit": 1, "launch": sorted(AGENT_BIN), "term": 1, "tty": 1, "snaps": 1, "hist": 1, "mode": 1, "model": 1, "queue": 1, "move": 1, "media": 1, "close": 1, "files": 1, "agents": 1, "agstop": 1, "rest": 1}
 SESIONES = os.environ.get("VIVAC_SESIONES") or shutil.which("sesiones") or os.path.expanduser("~/bin/sesiones")
 SYSTEMCTL = os.environ.get("VIVAC_SYSTEMCTL") or "systemctl"
 BUSCTL = os.environ.get("VIVAC_BUSCTL") or "busctl"
@@ -495,6 +504,7 @@ class Client(threading.Thread):
         self.kinds = {}  # W -> the agent that n sess said it runs ("term" for a terminal)
         self.pin = None  # (W, Target) the phone pinned, or None
         self.term_sent = None  # the lines last sent as n term
+        self.tty_sent, self.tty_at = None, 0.0  # likewise for n tty, and when (monotonic) the last one left
         self.hist_sent = None  # (W, transcript path, ids) of the conversation last sent as n hist
         self.queue_sent = []  # the waiting prompts last sent as n queue for that conversation
         self.ags_sent = None  # the agents of the pinned session last sent as n ags
@@ -860,7 +870,7 @@ class Client(threading.Thread):
     def screen(self, rest, line):
         if rest in ("on", "off"):
             run_phone_screen(rest)
-        elif rest[:2] in ("k ", "t ", "e ", "m ", "a ", "x ") or rest.split(" ", 1)[0] in ("models", "model", "mv", "ax"):
+        elif rest[:2] in ("k ", "t ", "e ", "m ", "a ", "x ") or rest.split(" ", 1)[0] in ("models", "model", "mv", "ax", "c"):
             self.targeted(rest, line)
         elif rest.startswith("new "):
             self.launch_new(rest[4:], line)
@@ -909,6 +919,12 @@ class Client(threading.Thread):
                 self.warn("s", line)
                 return
             job = ("x", w, None, None)
+        elif verb == "c":
+            key, _, text = tail.partition(" ")
+            if key not in ("tab", "up", "down") or (key == "tab") != bool(text) or text and AGENTS.clean_line(text) != text:
+                self.warn("s", line)
+                return
+            job = ("c", w, (key, text), None)
         elif verb == "a":
             ids = tail.split(",")
             if not 1 <= len(ids) <= MEDIA_IDS or not all(AGENTS.MEDIA_ID.match(i) for i in ids):
@@ -965,6 +981,10 @@ class Client(threading.Thread):
                 elif kind == "x":
                     log("s x %s: closed from the phone" % w)
                     AGENTS.close(target)
+                elif kind == "c":
+                    done = AGENTS.complete(target, *arg)
+                    if done is not None:
+                        self.send(encode_n("comp", {"w": w, "t": done[:AGENTS.TEXT_MAX]}))
                 elif target.agent == AGENTS.TERM and kind not in ("k", "e", "mv", "t"):
                     log("refused %s for %s: a terminal, not an agent" % (kind, w))
                 elif kind == "ax":
@@ -1168,12 +1188,14 @@ class Client(threading.Thread):
             return
         if w == "-":
             self.pin, self.term_sent, self.hist_sent, self.ags_sent, self.ag = None, None, None, None, None
+            self.tty_sent, self.tty_at = None, 0.0
             return
         target = AGENTS.resolve(w, hypr_json("clients"), kitty_socket, KITTY, need_agent=False) if AGENTS.W_RE.match(w) else None
         if target is None:
             self.warn("n", line)
             return
         self.pin, self.term_sent, self.hist_sent, self.ags_sent, self.ag = (w, target), None, None, None, None
+        self.tty_sent, self.tty_at = None, 0.0
         FEED.touch()
         FEED.wake.set()
 
@@ -1458,6 +1480,7 @@ class HyprFeed:
         self.subs = []
         self.hist_cache = {}  # transcript path -> ((size, mtime), entries, queue)
         self.modes = {}  # W -> the last permission mode read from that Claude's footer
+        self.palettes = {}  # W -> (monotonic, the colours kitty said that window has)
         self.unlisted = set()  # W whose list of agents was asked once to give the keys back
         self.model = None
         self.trust = None  # (folder, monotonic deadline): a session the phone opened there may stop at Claude's trust dialog
@@ -1689,7 +1712,7 @@ class HyprFeed:
     def term_tick(self):
         with self.lock:
             pinned = [(c, c.pin) for c in self.subs if c.pin]
-        seen = {}
+        seen, ttys = {}, {}
         for client, (w, target) in pinned:
             if w not in seen:
                 raw = AGENTS.read_screen(target)
@@ -1729,7 +1752,28 @@ class HyprFeed:
                     client.term_sent = frame
                     self.write(client, [encode_n("term", frame)])
                     self.hot_until = time.monotonic() + TEXT_HOT
+            # (a window pinned without asking for an agent says "none": a kitty window that runs none is a terminal)
+            if target.agent in ("none", AGENTS.TERM) and time.monotonic() - client.tty_at >= TTY_EVERY:
+                # A terminal's scrollback with its colours, and the colours it has here: whole, when it changed.
+                if w not in ttys:
+                    raw = AGENTS.read_scroll(target)
+                    ttys[w] = None if raw is None else {"w": w, "l": AGENTS.tty_lines(raw), "pal": self.palette(w, target)}
+                    if ttys[w] and ttys[w]["pal"] is None:
+                        del ttys[w]["pal"]
+                with self.lock:
+                    if ttys[w] and client in self.subs and client.pin and client.pin[0] == w and client.tty_sent != ttys[w] and not link_is_off():
+                        client.tty_sent, client.tty_at = ttys[w], time.monotonic()
+                        self.write(client, [encode_n("tty", ttys[w])])
         self.hist_tick(pinned)
+
+    def palette(self, w, target):
+        """That window's colours, asked of kitty once a minute at most (again each time while it does not say)."""
+        hit = self.palettes.get(w)
+        if hit is None or hit[1] is None or time.monotonic() - hit[0] > 60:
+            if len(self.palettes) > 64:
+                self.palettes.clear()
+            hit = self.palettes[w] = (time.monotonic(), AGENTS.palette(target))
+        return hit[1]
 
     def hist_tick(self, pinned):
         """n hist for each pinned claude window whose transcript changed: all of it the first time (or after the

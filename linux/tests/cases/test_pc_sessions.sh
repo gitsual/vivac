@@ -50,11 +50,28 @@ get-text)
 	all="$*"
 	id="${all##*--match id:}"
 	id="${id%% *}"
+	# the whole scrollback with its colours (--extent all --ansi) is another file, when there is one
+	if [[ "$all" == *"--extent all"* && -f "$FK/$name.$id.all" ]]; then
+		cat "$FK/$name.$id.all"
+		exit 0
+	fi
 	[[ -f "$FK/$name.$id.txt" ]] || exit 1
 	cat "$FK/$name.$id.txt"
 	;;
+get-colors)
+	[[ -f "$FK/$name.colors" ]] || exit 1
+	cat "$FK/$name.colors"
+	;;
 send-text) printf 'stdin %s\n' "$(base64 -w0)" >>"$CALLS" ;;
-send-key | close-window) ;;
+send-key)
+	# a key may change what the window shows: "$FK/NAME.ID.after-KEY", when there is one, becomes its screen
+	all="$*"
+	id="${all##*--match id:}"
+	key="${id#* }"
+	id="${id%% *}"
+	[[ -f "$FK/$name.$id.after-$key" ]] && cp "$FK/$name.$id.after-$key" "$FK/$name.$id.txt"
+	;;
+close-window) ;;
 *) exit 2 ;;
 esac
 FAKE
@@ -177,7 +194,7 @@ caps = jn(a.lines[0])
 power = caps.pop("power", None)
 webat = caps.pop("webat", None)
 if not (isinstance(webat, str) and re.fullmatch(r"127\.0\.0\.1:\d{2,5}", webat)): fail("caps webat: %r" % webat)
-if caps != {"v": 1, "sess": 1, "send": 1, "dirs": 1, "edit": 1, "launch": ["claude", "codex"], "term": 1, "snaps": 1, "hist": 1, "mode": 1, "model": 1, "queue": 1, "move": 1, "media": 1, "close": 1, "files": 1, "agents": 1, "agstop": 1, "rest": 1, "webnew": 1, "newws": 1}: fail("caps: %r" % caps)
+if caps != {"v": 1, "sess": 1, "send": 1, "dirs": 1, "edit": 1, "launch": ["claude", "codex"], "term": 1, "tty": 1, "snaps": 1, "hist": 1, "mode": 1, "model": 1, "queue": 1, "move": 1, "media": 1, "close": 1, "files": 1, "agents": 1, "agstop": 1, "rest": 1, "webnew": 1, "newws": 1}: fail("caps: %r" % caps)
 if not isinstance(power, list) or not set(power) <= {"off", "reboot", "suspend"}: fail("caps power: %r" % power)
 sess = jn(a.kind("sess")[0])["s"]
 by = {x["w"]: x for x in sess}
@@ -536,6 +553,50 @@ if d != [{"i": 0, "label": "~/other"}, {"i": 1, "label": "~/proj"}, {"i": 2, "la
 if len(a.kind("dirs")) != 2: fail("one n dirs per request: %d" % len(a.kind("dirs")))
 put(cfg, "")
 
+# 6c2. a pinned terminal also sends n tty: its scrollback and screen with their colours (only colour escapes are
+# left), and the colours the terminal has on the computer
+E = "\x1b"
+put("%s/fk/kitty-7004.1.all" % sb, "old line\n" + E + "[32mgreen" + E + "[0m and " + E + "[1;38;5;208mbold" + E + "[m" + E + "[2K" + E + "]0;title\x07\n\n$ ls\n" + E + "[34mdir" + E + "[0m\n$ \n\n")
+put("%s/fk/kitty-7004.colors" % sb, "background #101010\nforeground #eeeeee\n" + "".join("color%d #0000%02x\n" % (i, i) for i in range(16)) + "cursor #ffffff\ncolor200 #123456\n")
+a.send("n pin 0xa4:1")
+ty = jn(a.wait(lambda l: l.startswith("n tty ") and "old line" in l))
+if ty["w"] != "0xa4:1" or ty["l"] != ["old line", E + "[32mgreen" + E + "[0m and " + E + "[1;38;5;208mbold" + E + "[m", "", "$ ls", E + "[34mdir" + E + "[0m", "$"]: fail("n tty lines: %r" % ty)
+if ty["pal"] != {"fg": "#eeeeee", "bg": "#101010", "c": ["#0000%02x" % i for i in range(16)]}: fail("n tty palette: %r" % ty.get("pal"))
+n_tty = len(a.kind("tty")); a.pump(1.2)
+if len(a.kind("tty")) != n_tty: fail("an unchanged terminal sent n tty again")
+big = "\n".join("line %d %s" % (i, "x" * 500) for i in range(900))
+put("%s/fk/kitty-7004.1.all" % sb, big + "\n")
+ty = jn(a.wait(lambda l: l.startswith("n tty ") and "line 899" in l))
+if len(ty["l"]) > 300 or any(len(x) > 400 for x in ty["l"]) or not ty["l"][-1].startswith("line 899"): fail("n tty limits: %d lines" % len(ty["l"]))
+if len(a.kind("tty")[-1].encode()) > 64 * 1024: fail("n tty over 64 KiB")
+a.send("n pin 0xa1:1"); a.pump(0.8); n_tty = len(a.kind("tty")); a.pump(0.8)
+if len(a.kind("tty")) != n_tty: fail("an agent's window sent n tty")
+a.send("n pin -"); a.pump(0.4)
+
+# 6c3. s c: what Tab would complete, or the shell's earlier command, comes back for the phone's field (n comp), and
+# the shell's own line is left empty (Ctrl+U)
+open(sb + "/calls", "w").close()
+screen(7004, 1, "$ ls\nfile\n$ ")
+put("%s/fk/kitty-7004.1.after-tab" % sb, "$ ls\nfile\n$ git status")
+a.send("s c 0xa4:1 tab git sta")
+c = jn(a.wait(lambda l: l.startswith("n comp ")))
+if c != {"w": "0xa4:1", "t": "git status"}: fail("n comp for tab: %r" % c)
+if [base64.b64decode(l.split(" ", 1)[1]).decode() for l in calls() if l.startswith("stdin ")] != ["git sta"]: fail("the text to complete was not typed: %r" % calls())
+if [x.rsplit(" ", 1)[1] for x in kcalls("send-key")] != ["tab", "ctrl+u"]: fail("keys for tab: %r" % kcalls("send-key"))
+os.remove("%s/fk/kitty-7004.1.after-tab" % sb)
+open(sb + "/calls", "w").close(); screen(7004, 1, "$ ls\nfile\n$ "); n_c = len(a.kind("comp"))
+put("%s/fk/kitty-7004.1.after-up" % sb, "$ ls\nfile\n$ make test")
+n0 = len(a.lines); a.send("s c 0xa4:1 up")
+c = jn(a.wait_after(n0, lambda l: l.startswith("n comp ")))
+if c != {"w": "0xa4:1", "t": "make test"}: fail("n comp for up: %r" % c)
+if [x.rsplit(" ", 1)[1] for x in kcalls("send-key")] != ["up", "ctrl+u"]: fail("keys for up: %r" % kcalls("send-key"))
+os.remove("%s/fk/kitty-7004.1.after-up" % sb)
+# refused: an agent's window, a key that is not one of the three, text with up, no text with tab, a busy terminal
+open(sb + "/calls", "w").close(); screen(7004, 1, "$ ls\nfile\n$ "); n_c = len(a.kind("comp"))
+for line in ["s c 0xa1:1 tab git", "s c 0xa4:1 enter", "s c 0xa4:1 up x", "s c 0xa4:1 tab", "s c 0xa4:1"]: a.send(line)
+ls(7004, win(1, ["sleep", "9"])); time.sleep(0.2); a.send("s c 0xa4:1 tab git"); time.sleep(1.2); ls(7004, win(1, ["-bash"]))
+if kcalls("send-key") or kcalls("send-text") or len(a.kind("comp")) != n_c: fail("a refused s c did something: %r" % calls())
+
 # 6d. s new term: a terminal in that folder (kitty with its own shell, nothing else in the argv)
 time.sleep(1.6); open(sb + "/calls", "w").close()
 a.send("n dirs"); a.pump(0.5)
@@ -551,7 +612,7 @@ if len(shut) != 1 or "kitty-7004" not in shut[0] or not shut[0].endswith("--matc
 if pcw()[shut0:] != ["close 0xa6"]: fail("closing the browser's window: %r" % pcw()[shut0:])
 
 # 7. n off: no more reads; the same for a pad that never said n on
-a.send("n off"); a.pump(0.6); open(sb + "/calls", "w").close()
+a.send("n off"); a.pump(0.6); open(sb + "/calls", "w").close(); n = len(a.kind("term"))
 a.pump(1.2)
 if [c for c in calls() if " get-text " in c or " ls" in c]: fail("kitty polled after n off: %r" % calls()[:3])
 a.send("n pin 0xa1:2"); a.pump(0.8)
