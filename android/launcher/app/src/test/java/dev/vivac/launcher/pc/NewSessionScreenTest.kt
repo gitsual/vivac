@@ -125,6 +125,30 @@ class NewSessionScreenTest {
         assertEquals(1, backs)
     }
 
+    private fun textColor(text: String): androidx.compose.ui.graphics.Color {
+        val out = mutableListOf<androidx.compose.ui.text.TextLayoutResult>()
+        compose.onNodeWithText(text, useUnmergedTree = true).fetchSemanticsNode().config[androidx.compose.ui.semantics.SemanticsActions.GetTextLayoutResult].action!!(out)
+        return out.single().layoutInput.style.color
+    }
+
+    @Test
+    fun `a desktop with windows or sessions is told apart from a free one, and is still there to choose`() {
+        show(caps = placed)
+        session.hear("""snap {"set":11,"shown":11,"focus":"","ws":[{"id":11,"windows":[]},{"id":12,"windows":[{"a":"0x1","c":"mpv","t":"x"}]}]}""")
+        session.hear("""rest {"ws":[{"id":3,"windows":[{"a":"0x2","c":"mpv","t":"y"}]},{"id":4,"windows":[]}]}""")
+        session.hear("""sess {"s":[{"w":"0xabc:7","a":"0xabc","ws":5,"agent":"codex","state":"","title":"t","last":"","dir":""}]}""")
+        compose.waitForIdle()
+        for (n in listOf(3, 5, 12)) compose.onNodeWithContentDescription("Escritorio $n, ocupado").performScrollTo().assertHeightIsAtLeast(48.dp)
+        for (n in listOf(4, 11, 20)) compose.onNodeWithContentDescription("Escritorio $n").assertExists()
+        assertEquals(dev.vivac.launcher.theme.Ink.text, textColor("3 •"))
+        assertEquals(dev.vivac.launcher.theme.Ink.textMuted, textColor("4"))
+        sent.clear()
+        compose.onNodeWithContentDescription("Escritorio 3, ocupado").performClick()
+        assertEquals("the chosen one is the papel block, busy or not", dev.vivac.launcher.theme.Brand.noche900, textColor("3 •"))
+        compose.onNodeWithText("Abrir Claude Code en el ordenador").performScrollTo().performClick()
+        assertEquals(listOf("s new claude 0 3"), sent)
+    }
+
     @Test
     fun `a launch that shows no window says so and can be tried again, without leaving`() {
         show(caps = placed)

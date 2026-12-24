@@ -19,6 +19,8 @@ data class Workspaces(
     val shown: Int = 0,
     val focus: String = "",
     val ws: List<NativeWorkspace> = emptyList(),
+    /** The ten desktops that are not the phone's, when the computer tells of them (`caps.rest`); else none. */
+    val rest: List<NativeWorkspace> = emptyList(),
     /** What each terminal window shows, its last lines by address; a window the computer sent none for is not here. */
     val text: Map<String, List<String>> = emptyMap(),
     /** What the computer says it can do on this connection; null until it says (an old computer never does). */
@@ -54,14 +56,22 @@ data class Workspaces(
     /** The sessions the page lists: the computer's own with `caps.sess`, else the kitty windows. */
     fun shownSessions(): List<PcSession> = if (fallback) fallbackSessions() else sessions
 
-    /** The windows of the phone's set that are not kitty: listed by name only. */
-    fun otherWindows(): List<NativeWindow> = ws.flatMap { w -> w.windows.filterNot { it.cls.lowercase().contains("kitty") } }
+    /** Every desktop the computer told of: the phone's ten, then the others. A desktop in both is the snapshot's. */
+    private fun desks(): List<NativeWorkspace> = ws + rest.filter { r -> ws.none { it.id == r.id } }
 
+    /** The windows that are not kitty, on every desktop the computer told of: listed by name only. */
+    fun otherWindows(): List<NativeWindow> = desks().flatMap { w -> w.windows.filterNot { it.cls.lowercase().contains("kitty") } }
 
-    fun windows(id: Int): List<NativeWindow> = ws.firstOrNull { it.id == id }?.windows.orEmpty()
+    fun windows(id: Int): List<NativeWindow> = desks().firstOrNull { it.id == id }?.windows.orEmpty()
 
     /** The workspaces with something in them. */
-    fun occupied(): List<Int> = ws.filter { it.windows.isNotEmpty() }.map { it.id }
+    fun occupied(): List<Int> = desks().filter { it.windows.isNotEmpty() }.map { it.id }
+
+    /** The desktop a window is on, when the computer told of it. */
+    fun deskOf(addr: String): Int? = desks().firstOrNull { d -> d.windows.any { it.addr == addr } }?.id
+
+    /** The desktops that are taken: a window on them, or a session. */
+    fun busy(): Set<Int> = occupied().toSet() + shownSessions().map { it.ws }
 
     /** Applies one `n` message: `snap` (everything), `ws` (one workspace replaced), `meta` (shown and focus) or `text`. */
     fun after(kind: String, json: String): Workspaces = try {
@@ -81,6 +91,7 @@ data class Workspaces(
             "new" -> SessionModel.launched(json)?.let { copy(launched = it.copy(n = (launched?.n ?: 0) + 1)) } ?: this
             "agx" -> SessionModel.agx(json)?.let { copy(agx = it.copy(n = (agx?.n ?: 0) + 1)) } ?: this
             "ags" -> SessionModel.agents(json)?.let { copy(agents = it) } ?: this
+            "rest" -> others(JSONObject(json)) ?: this
             "queue" -> SessionModel.queue(json)?.let { (w, waiting) -> queued(w, waiting) } ?: this
             else -> this
         }
@@ -122,6 +133,12 @@ data class Workspaces(
         val list = o.optJSONArray("ws") ?: return null
         val spaces = (0 until list.length()).map { workspace(list.optJSONObject(it) ?: return null) ?: return null }
         return copy(set = o.getInt("set"), shown = o.optInt("shown", 0), focus = o.optString("focus", ""), ws = spaces).keepingText(text)
+    }
+
+    /** `{"ws":[{"id","windows":[…]}]}`: the other ten desktops, all replaced. */
+    private fun others(o: JSONObject): Workspaces? {
+        val list = o.optJSONArray("ws") ?: return null
+        return copy(rest = (0 until list.length()).map { workspace(list.optJSONObject(it) ?: return null) ?: return null })
     }
 
     /** The text of the windows that are still here: a closed window's text goes with it. */

@@ -49,7 +49,8 @@ private enum class Choice(val wire: String, val named: String, val launchable: B
 /**
  * Starts an agent on the computer: pick one the computer says it can launch and one of the folders it listed, then open.
  * Opening the screen asks for the folders. The button sends `s new AGENT IDX` for the choice and nothing else; without
- * `caps.launch`, folders or a link it is disabled. A computer with `caps.webnew` also offers its browser, which takes no
+ * `caps.launch`, folders or a link it is disabled. A desktop that already has a window or a session is the lighter block
+ * with a dot by its number; a free one is dim. A computer with `caps.webnew` also offers its browser, which takes no
  * folder and opens with `s new web`. A computer with `caps.newws` is also told the desktop the window goes to, and
  * answers whether a window showed up: the screen waits for that, goes back when one did and says so when none did. What is not built (the phone mode, Hermes with qwen4, the GPU) says «Pendiente».
  */
@@ -66,6 +67,7 @@ fun NewSessionScreen(model: Workspaces, session: NativeSession, online: Boolean,
     val browser = agent == Choice.WEB
     val places = model.caps?.newws == true
     var desk by remember { mutableStateOf<Int?>(null) }
+    val busy = model.busy()
     var asked by remember { mutableStateOf<Int?>(null) }  // how many answers there were when this launch was sent
     val answer = model.launched?.takeIf { a -> asked?.let { a.n > it } == true }
     val waiting = asked != null && answer == null
@@ -99,7 +101,7 @@ fun NewSessionScreen(model: Workspaces, session: NativeSession, online: Boolean,
             Option("El que esté a la vista", Glyph.PC, desk == null, enabled = true, pending = false) { desk = null }
             (1..20).chunked(5).forEach { row ->
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    row.forEach { n -> Desk(n, desk == n, Modifier.weight(1f)) { desk = n } }
+                    row.forEach { n -> Desk(n, desk == n, n in busy, Modifier.weight(1f)) { desk = n } }
                 }
             }
         }
@@ -128,19 +130,22 @@ fun NewSessionScreen(model: Workspaces, session: NativeSession, online: Boolean,
     }
 }
 
-/** One desktop of the computer's twenty, by its number: the chosen one is the inverted block. */
+/**
+ * One desktop of the computer's twenty, by its number: the chosen one is the inverted block. A [busy] one (a window or a
+ * session is on it) is the lighter block with a dot by its number, as in «Otras ventanas»; a free one is dim.
+ */
 @Composable
-private fun Desk(n: Int, on: Boolean, modifier: Modifier, onClick: () -> Unit) {
+private fun Desk(n: Int, on: Boolean, busy: Boolean, modifier: Modifier, onClick: () -> Unit) {
     Box(
         modifier
             .heightIn(min = 48.dp)
             .clip(Round)
-            .background(if (on) Brand.papel100 else Ink.surface)
+            .background(if (on) Brand.papel100 else if (busy) Ink.field else Ink.surface)
             .border(1.dp, if (on) Brand.papel100 else Ink.borderControl, Round)
             .selectable(selected = on, role = Role.RadioButton, onClick = onClick)
-            .semantics { contentDescription = "Escritorio $n" },
+            .semantics { contentDescription = "Escritorio $n" + if (busy) ", ocupado" else "" },
         contentAlignment = Alignment.Center,
-    ) { Text("$n", style = Type.body.copy(color = if (on) Brand.noche900 else Ink.text)) }
+    ) { Text("$n" + if (busy) " •" else "", style = Type.body.copy(color = if (on) Brand.noche900 else if (busy) Ink.text else Ink.textMuted), maxLines = 1) }
 }
 
 /** A choice in a group: the chosen one is the inverted block. A pending choice can be looked at but its button stays off. */

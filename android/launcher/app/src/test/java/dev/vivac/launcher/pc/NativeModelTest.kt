@@ -136,6 +136,37 @@ class NativeModelTest {
         assertTrue(Workspaces().after("caps", """{"v":1}""").fallback)
     }
 
+    private val twelve = """{"set":11,"shown":11,"focus":"","ws":[{"id":11,"windows":[]},{"id":12,"windows":[{"a":"0x1","c":"kitty","t":"x"}]}]}"""
+
+    @Test
+    fun `the other ten desktops come apart, and answer for their windows like the phone's own`() {
+        val m = Workspaces().after("snap", twelve).after("rest", """{"ws":[{"id":3,"windows":[{"a":"0x9","c":"mpv","t":"film"},{"a":"nope"}]},{"id":4,"windows":[]}]}""")
+        assertEquals(listOf("film"), m.windows(3).map { it.title })
+        assertEquals(emptyList<NativeWindow>(), m.windows(4))
+        assertEquals(listOf(3, 12), m.occupied().sorted())
+        assertEquals(3, m.deskOf("0x9"))
+        assertEquals(12, m.deskOf("0x1"))
+        assertEquals(null, m.deskOf("0xff"))
+        for (bad in listOf("not json", "[]", """{"ws":7}""", """{"ws":[{"id":"x","windows":[]}]}""", """{"ws":[{"id":3}]}""")) assertEquals(bad, m, m.after("rest", bad))
+        assertEquals("a new snapshot keeps the other ten", m.rest, m.after("snap", twelve).rest)
+    }
+
+    @Test
+    fun `a desktop the snapshot has is answered by the snapshot, whatever an older rest says of it`() {
+        val m = Workspaces().after("snap", twelve).after("rest", """{"ws":[{"id":11,"windows":[{"a":"0x9","c":"mpv","t":"old"}]},{"id":12,"windows":[]}]}""")
+        assertEquals(emptyList<NativeWindow>(), m.windows(11))
+        assertEquals(listOf(12), m.occupied())
+        assertEquals(null, m.deskOf("0x9"))
+    }
+
+    @Test
+    fun `a desktop is busy with a window or with a session, on any of the twenty`() {
+        val m = Workspaces().after("snap", twelve).after("rest", """{"ws":[{"id":3,"windows":[{"a":"0x9","c":"mpv","t":"film"}]}]}""")
+            .after("caps", """{"sess":1}""").after("sess", """{"s":[{"w":"0xabc:7","a":"0xabc","ws":5,"agent":"codex","state":"","title":"t","last":"","dir":""}]}""")
+        assertEquals(setOf(3, 5, 12), m.busy())
+        assertEquals(emptySet<Int>(), Workspaces().busy())
+    }
+
     @Test
     fun `other windows are the ones that are not kitty`() {
         val m = Workspaces().after("snap", """{"set":11,"shown":11,"focus":"","ws":[{"id":12,"windows":[{"a":"0x1","c":"kitty","t":"x"},{"a":"0x2","c":"firefox","t":"Home"}]}]}""")

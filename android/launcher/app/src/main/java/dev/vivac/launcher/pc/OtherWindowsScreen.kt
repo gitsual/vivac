@@ -56,7 +56,9 @@ private fun NativeWindow.name() = title.ifEmpty { cls }
 
 /**
  * The computer's windows by desktop, behind the «Otras ventanas» button of page -3: ten pills for the ten desktops of the
- * set in view (the one open is the inverted block, one that needs you is lit) and under them its windows as cards. A card shows the window's title and
+ * set in view (the one open is the inverted block, one that needs you is lit) and under them its windows as cards. A
+ * computer that tells of the other ten too (`caps.rest`) gets all twenty, in four rows of five, and no button to trade
+ * the sets: every desktop is already there. A card shows the window's title and
  * class, never terminal text (the one terminal of the phone is the session screen's). A tap on a card focuses the window on
  * the computer, the cross closes it, the dots handle is carried to a pill to move it there. "Ver 1–10" swaps the two sets,
  * also while a window is held over it. Looking at a pill sends nothing.
@@ -74,7 +76,9 @@ fun OtherWindowsScreen(
 ) {
     val base = model.set
     var picked by remember(base) { mutableStateOf<Int?>(null) }
-    val viewing = picked ?: model.shown.takeIf { it in base until base + 10 } ?: base
+    val all = model.caps?.rest == true
+    val desks = if (all) (1..20).toList() else (base until base + 10).toList()
+    val viewing = picked ?: model.shown.takeIf { it in desks } ?: base
     val occupied = model.occupied()
     val sessions = if (online) model.shownSessions().groupBy { it.ws } else emptyMap()
 
@@ -106,9 +110,9 @@ fun OtherWindowsScreen(
                 ) { LineIcon(Glyph.BACK, Ink.text, 24.dp) }
                 Column(Modifier.weight(1f)) {
                     Text("Otras ventanas", style = Type.section)
-                    Text(if (carry != null) "SUELTA EN UN ESCRITORIO" else "escritorios $base–${base + 9}", style = Type.cota.copy(color = if (carry != null) Ink.accentText else Ink.textMuted))
+                    Text(if (carry != null) "SUELTA EN UN ESCRITORIO" else "escritorios ${desks.first()}–${desks.last()}", style = Type.cota.copy(color = if (carry != null) Ink.accentText else Ink.textMuted))
                 }
-                Row(
+                if (!all) Row(
                     Modifier
                         .heightIn(min = 48.dp)
                         .onGloballyPositioned { swap = it.boundsInRoot() }
@@ -124,7 +128,7 @@ fun OtherWindowsScreen(
                     Text("Ver $other", style = Type.label)
                 }
             }
-            for (row in listOf(base until base + 5, base + 5 until base + 10)) {
+            for (row in desks.chunked(5)) {
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     for (id in row) key(id) {
                         val target = carry != null && hover == id
@@ -197,7 +201,7 @@ fun OtherWindowsScreen(
                                         onDragEnd = {
                                             val c = carry
                                             val to = hover
-                                            val from = model.ws.firstOrNull { s -> s.windows.any { it.addr == c?.win?.addr } }?.id
+                                            val from = c?.let { model.deskOf(it.win.addr) }
                                             if (c != null && to != null && to != from) onMove(c.win.addr, to)
                                             letGo()
                                         },

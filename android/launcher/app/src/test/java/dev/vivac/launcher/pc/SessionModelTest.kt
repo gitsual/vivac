@@ -21,6 +21,8 @@ class SessionModelTest {
         assertEquals(Caps(v = 1, sess = true, send = true, dirs = true, launch = listOf("claude", "codex")), c)
         assertEquals(true, SessionModel.caps("""{"v":1,"send":1,"edit":1}""")!!.edit)
         assertEquals(false, c.edit)
+        assertEquals(true, SessionModel.caps("""{"v":1,"rest":1}""")!!.rest)
+        assertEquals(false, c.rest)
         assertEquals(Caps(v = 1), SessionModel.caps("""{"v":1}"""))
         assertEquals(Caps(), SessionModel.caps("{}"))
         assertNull(SessionModel.caps("not json"))

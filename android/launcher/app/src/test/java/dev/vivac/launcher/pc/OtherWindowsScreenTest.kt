@@ -181,6 +181,57 @@ class OtherWindowsScreenTest {
         assertEquals(listOf("swap", "move 0xa1 5"), calls)
     }
 
+    /** A computer that also tells of the other ten desktops (`caps.rest`): a film on 3. */
+    private fun twenty() = snap().after("caps", """{"v":1,"rest":1}""").after("rest", """{"ws":[{"id":3,"windows":[{"a":"0xe5","c":"mpv","t":"film"}]},{"id":4,"windows":[]}]}""")
+
+    @Test
+    fun `a computer that tells of all twenty gets twenty pills in four rows of five, and no button to trade the sets`() {
+        live = twenty()
+        show()
+        val at = { id: Int -> compose.onNodeWithContentDescription("Escritorio $id").assertHeightIsAtLeast(48.dp).fetchSemanticsNode().boundsInRoot }
+        for (row in (1..20).chunked(5)) {
+            assertEquals("one row: $row", 1, row.map { at(it).top }.distinct().size)
+            assertEquals("left to right: $row", row, row.sortedBy { at(it).left })
+        }
+        assertEquals("rows top to bottom", listOf(1, 6, 11, 16), listOf(16, 11, 6, 1).sortedBy { at(it).top })
+        compose.onNodeWithContentDescription("Escritorio 11").assertIsSelected()
+        compose.onNodeWithText("escritorios 1–20").assertIsDisplayed()
+        compose.onAllNodesWithText("Ver 1–10").assertCountEquals(0)
+        assertEquals("a taken desktop of the other ten keeps the dot by its number", Ink.text, textColor("3 •"))
+        assertEquals(Ink.textMuted, textColor("4"))
+    }
+
+    @Test
+    fun `a desktop of the other ten shows its windows, and they are focused and closed like any other`() {
+        live = twenty()
+        show()
+        compose.onNodeWithContentDescription("Escritorio 3").performClick()
+        compose.onNodeWithContentDescription("Escritorio 3").assertIsSelected()
+        compose.onNodeWithContentDescription("Ir a film").assertIsDisplayed().performClick()
+        compose.onNodeWithContentDescription("Cerrar film").performClick()
+        compose.onNodeWithContentDescription("Escritorio 4").performClick()
+        compose.onNodeWithText("Escritorio 4 vacío").assertIsDisplayed()
+        assertEquals(listOf("focus 0xe5", "close 0xe5"), calls)
+    }
+
+    private fun carry(name: String, to: String) {
+        val handle = compose.onNodeWithContentDescription("Llevar $name a otro escritorio")
+        val from = handle.fetchSemanticsNode().boundsInRoot.center
+        val pill = compose.onNodeWithContentDescription(to).fetchSemanticsNode().boundsInRoot.center
+        handle.performTouchInput { down(center); repeat(10) { moveBy(Offset((pill.x - from.x) / 10, (pill.y - from.y) / 10)) }; up() }
+    }
+
+    @Test
+    fun `a window is carried between the two tens either way, and dropped on its own desktop it stays`() {
+        live = twenty()
+        show()
+        carry("claude", "Escritorio 3")
+        compose.onNodeWithContentDescription("Escritorio 3").performClick()
+        carry("film", "Escritorio 15")
+        carry("film", "Escritorio 3")
+        assertEquals(listOf("move 0xa1 3", "move 0xe5 15"), calls)
+    }
+
     @Test
     fun `back goes back`() {
         show()
