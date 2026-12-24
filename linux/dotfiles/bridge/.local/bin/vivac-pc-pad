@@ -402,6 +402,9 @@ CAPS = {"v": 1, "sess": 1, "send": 1, "dirs": 1, "edit": 1, "launch": sorted(AGE
 SESIONES = os.environ.get("VIVAC_SESIONES") or shutil.which("sesiones") or os.path.expanduser("~/bin/sesiones")
 SYSTEMCTL = os.environ.get("VIVAC_SYSTEMCTL") or "systemctl"
 BUSCTL = os.environ.get("VIVAC_BUSCTL") or "busctl"
+# The TV mode (Sunshine and its headless screen); None: this computer has none and the verb is never offered.
+MODO_TELE = os.environ.get("VIVAC_MODO_TELE") or shutil.which("modo-tele")
+TELE_LOCK = threading.Lock()  # one modo-tele at a time: two clients asking together must not race it
 # The phone's word -> (logind's Can* method, systemctl verb, whether the session is saved first)
 POWER = {"off": ("CanPowerOff", "poweroff", True), "reboot": ("CanReboot", "reboot", True), "suspend": ("CanSuspend", "suspend", False)}
 SNAPS_MAX = 20
@@ -444,6 +447,8 @@ def caps(client=None):
         out["webnew"] = 1
     if AGENTS:
         out["newws"] = 1
+    if MODO_TELE:
+        out["tele"] = 1
     return out
 NEW_WAIT = float(os.environ.get("VIVAC_PAD_NEW_WAIT", "12"))  # how long a launch may take to show its window
 LAUNCH_EVERY = float(os.environ.get("VIVAC_PAD_LAUNCH_EVERY", "5"))  # at most one launch per client in this time
@@ -1031,8 +1036,9 @@ class Client(threading.Thread):
         self.send(encode_n("dirs", {"d": [{"i": i, "label": label} for i, (_, label) in enumerate(found)]}))
 
     def host(self, rest, line):
-        """h snaps | h save | h load N | h power off|reboot|suspend: the saved sessions (sesiones) and the power of
-        this computer. The phone names a photo by its index in the last list it got, never by path."""
+        """h snaps | h save | h load N | h power off|reboot|suspend | h tele [on|off]: the saved sessions (sesiones),
+        the power of this computer and its TV mode. The phone names a photo by its index in the last list it got,
+        never by path."""
         if link_is_off():
             return
         f = rest.split(" ")
@@ -1045,6 +1051,8 @@ class Client(threading.Thread):
             threading.Thread(target=self.run_host, args=([SESIONES, "restaurar", "--foto", path], 300), daemon=True).start()
         elif len(f) == 2 and f[0] == "power" and f[1] in POWER:
             threading.Thread(target=self.power, args=(f[1],), daemon=True).start()
+        elif MODO_TELE and f in (["tele"], ["tele", "on"], ["tele", "off"]):
+            threading.Thread(target=self.tele, args=(f[1] if len(f) == 2 else None,), daemon=True).start()
         else:
             self.warn("h", line)
 
@@ -1080,6 +1088,20 @@ class Client(threading.Thread):
             self.run_host([SESIONES, "guardar"], 30)  # the photo restores after the boot; not saved, it goes on anyway
         log("h power %s from the phone" % word)
         self.run_host([SYSTEMCTL, verb], 30)
+
+    def tele(self, word):
+        """h tele [on|off]: the TV mode from another house. on is "modo-tele fuera": whoever asks is not in the
+        living room, so the TV is not checked. Answers n tele {"on": bool} with what modo-tele says afterwards."""
+        with TELE_LOCK:
+            if word:
+                log("h tele %s from %s" % (word, self.addr[0]))
+                self.run_host([MODO_TELE, "fuera" if word == "on" else "off"], 120)
+            try:
+                out = subprocess.run([MODO_TELE, "status"], stdin=subprocess.DEVNULL, capture_output=True, text=True,
+                                     timeout=15, env=hypr_env()).stdout
+            except (OSError, subprocess.SubprocessError):
+                out = ""
+        self.send(encode_n("tele", {"on": out.strip() == "on"}))
 
     def launch_new(self, rest, line):
         """s new AGENT IDX [WS]: kitty --detach --directory <frozen dirs[IDX]> <agent binary>, once per LAUNCH_EVERY.

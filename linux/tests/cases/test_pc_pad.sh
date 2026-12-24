@@ -1154,5 +1154,60 @@ if [l for l in calls() if not l.startswith("busctl")]: fail("link off: nothing m
 print("sessions and power ok")
 PY
 
+# TV mode from another house: h tele asks modo-tele whether it is on, h tele on runs "modo-tele fuera" (no TV
+# check: nobody is in the living room), h tele off undoes it; each answers n tele {"on": bool}. Fakes only.
+python3 - "$tool" "$sandbox" <<'PY' || fail "tv mode scenario failed"
+import importlib.machinery, importlib.util, json, os, socket, sys, time
+loader = importlib.machinery.SourceFileLoader("pad", sys.argv[1])
+spec = importlib.util.spec_from_loader("pad", loader)
+pad = importlib.util.module_from_spec(spec); loader.exec_module(pad)
+def fail(m): print("FAIL: " + m); sys.exit(1)
+sb = sys.argv[2]; log = os.path.join(sb, "tele-calls"); flag = os.path.join(sb, "tele-on"); open(log, "w").close()
+tele = os.path.join(sb, "bin", "modo-tele")
+open(tele, "w").write("""#!/usr/bin/env bash
+printf 'modo-tele %%s\\n' "$*" >>%s
+case "$1" in
+fuera) touch %s ;;
+off) rm -f %s ;;
+status) [[ -e %s ]] && echo on || echo off ;;
+*) exit 2 ;;
+esac
+""" % (log, flag, flag, flag))
+os.chmod(tele, 0o755)
+pad.BUSCTL = "/bin/false"
+pad.link_is_off = lambda: False
+pad.MODO_TELE = None
+if "tele" in pad.caps(): fail("no modo-tele here: caps must not offer it: %r" % pad.caps())
+a, b = socket.socketpair(); b.settimeout(5)
+c = pad.Client(a, ("x", 0), "t", None)
+f = b.makefile("rb")
+def calls(): return open(log).read().splitlines()
+def answer(what):
+    line = f.readline()
+    if not line.startswith(b"n tele "): fail("%s: no n tele: %r" % (what, line))
+    return json.loads(line[7:])
+c.handle("h tele on")
+time.sleep(0.3)
+if calls(): fail("without modo-tele nothing may run: %r" % calls())
+pad.MODO_TELE = tele
+if pad.caps().get("tele") != 1: fail("caps must offer tele: %r" % pad.caps())
+c.handle("h tele")
+if answer("status") != {"on": False}: fail("h tele must say it is off")
+c.handle("h tele on")
+if answer("on") != {"on": True}: fail("h tele on must turn it on")
+if "modo-tele fuera" not in calls(): fail("h tele on must run modo-tele fuera: %r" % calls())
+c.handle("h tele off")
+if answer("off") != {"on": False}: fail("h tele off must turn it off")
+if "modo-tele off" not in calls(): fail("h tele off must run modo-tele off: %r" % calls())
+open(log, "w").close()
+for bad in ("h tele play", "h tele on now", "h tele fuera", "h tele status"):
+    c.handle(bad)
+pad.link_is_off = lambda: True
+c.handle("h tele on"); c.handle("h tele")
+time.sleep(0.5)
+if calls(): fail("refused lines or a closed link ran something: %r" % calls())
+print("tv mode ok")
+PY
+
 kill -0 "$server" 2>/dev/null || fail "server died"
 echo "ok: vivac-pc-pad"
