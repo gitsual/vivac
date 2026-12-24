@@ -55,6 +55,9 @@ object Pad {
     /** Asks the computer to trade the two sets of desktops; the answer is a fresh snapshot of the new set. */
     fun swap() = "n swap"
 
+    /** This phone now shows file [id] of the computer's viewers: the computer closes its own window. */
+    fun viewTaken(id: String) = "n vt $id"
+
     /** Does something to a window of the computer, by address; no answer comes, only the news that follows. */
     fun focus(addr: String) = "a f $addr"
     fun close(addr: String) = "a x $addr"
@@ -212,7 +215,7 @@ object Pad {
     fun imageRequest(addr: String) = "i? $addr"
 
     private val ADDRESS = Regex("0x[0-9a-f]{1,16}")
-    private val NATIVE_KINDS = setOf("snap", "ws", "meta", "text", "caps", "sess", "term", "dirs", "snaps", "hist", "models", "queue", "att", "new", "agx", "ags", "rest", "tty", "comp")
+    private val NATIVE_KINDS = setOf("snap", "ws", "meta", "text", "caps", "sess", "term", "dirs", "snaps", "hist", "models", "queue", "att", "new", "agx", "ags", "rest", "tty", "comp", "view")
 
     /** Tells a line from the computer apart. Anything it does not know is [Inbound.Unknown], never an error. */
     fun inbound(line: String): Inbound = when {

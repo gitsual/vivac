@@ -12,6 +12,8 @@ sealed interface OrdenadorScreen {
     data class Web(val w: String) : OrdenadorScreen
     /** The computer's touchpad and keyboard, opened from the page instead of being a page of its own. */
     data object Touchpad : OrdenadorScreen
+    /** A file of the computer ([name], fetched from [url]) shown on the phone, above whatever asked for it. */
+    data class View(val name: String, val url: String) : OrdenadorScreen
 }
 
 /**
@@ -47,6 +49,9 @@ data class OrdenadorNav(val stack: List<OrdenadorScreen> = listOf(OrdenadorScree
 
     /** The touchpad, from the list only. */
     fun touchpad(): OrdenadorNav = if (isHome) OrdenadorNav(stack + OrdenadorScreen.Touchpad) else this
+
+    /** A file to look at, above the screen it came from; another file takes the place of the one shown. */
+    fun view(name: String, url: String): OrdenadorNav = OrdenadorNav(stack.filter { it !is OrdenadorScreen.View } + OrdenadorScreen.View(name, url))
 
     fun back(): OrdenadorNav = if (isHome) this else OrdenadorNav(stack.dropLast(1))
 

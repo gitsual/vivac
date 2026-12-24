@@ -2055,6 +2055,36 @@ class LauncherAppTest {
     }
 
     @Test
+    fun `a file a viewer shows on the computer opens above the page by itself, the computer is told, and Back closes it`() {
+        val id = "Zm9vYmFyYmF6cXV4MTIzNA"
+        val caps = """n caps {"v":1,"sess":1,"view":1,"webat":"192.0.2.10:8225"}"""
+        val snap = """n snap {"set":11,"shown":11,"focus":"","ws":[""" + (11..20).joinToString(",") { """{"id":$it,"windows":[]}""" } + "]}"
+        val view = """n view {"v":[{"id":"$id","kind":"image","name":"a photo.png","w":"0xabc:7"}]}"""
+        val conn = dev.vivac.launcher.pc.FakeConn("OK arch").apply { onNativeOn = listOf(caps, snap, view) }
+        val link = dev.vivac.launcher.pc.PcLink(
+            object : dev.vivac.launcher.pc.PairingStore {
+                override fun load() = dev.vivac.launcher.pc.Pairing("t0k", "arch", null, 8223)
+                override fun save(p: dev.vivac.launcher.pc.Pairing) = Unit
+            },
+            { _, _, _ -> conn },
+            backoff = dev.vivac.launcher.pc.Backoff(unitMs = 1), keepAliveMs = 50,
+        )
+        launcher = Launcher(FakeSource(listOf(termux, maps, settings)), store, actions, widgets).also { it.refresh() }
+        compose.setContent { LauncherApp(launcher, "mar 17 nov · 15:48", facts, actions, views, pc = link) }
+        compose.waitUntil(5000) { launcher.pcPage }
+        compose.runOnUiThread { launcher.showPage(Launcher.NATIVE_PAGE) }
+        compose.mainClock.advanceTimeBy(2_000)
+        compose.waitForIdle()
+        compose.waitUntil(5000) { "n vt $id" in conn.written }
+        compose.waitUntil(5000) { compose.onAllNodesWithText("a photo.png").fetchSemanticsNodes().isNotEmpty() }
+        compose.onNodeWithTag("pushed-screen").assertIsDisplayed()
+        compose.onNodeWithContentDescription("Volver").performClick()
+        compose.waitForIdle()
+        compose.onNodeWithTag("pushed-screen").assertDoesNotExist()
+        assertEquals("the file opened once", 1, conn.written.count { it == "n vt $id" })
+    }
+
+    @Test
     fun `a session row pins its window above the page, Back pops that first and unpins, then the page is still there`() {
         val caps = """n caps {"v":1,"sess":1,"send":1}"""
         val snap = """n snap {"set":11,"shown":11,"focus":"","ws":[""" + (11..20).joinToString(",") { """{"id":$it,"windows":[]}""" } + "]}"

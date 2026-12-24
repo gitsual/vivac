@@ -21,6 +21,8 @@ data class Workspaces(
     val ws: List<NativeWorkspace> = emptyList(),
     /** The ten desktops that are not the phone's, when the computer tells of them (`caps.rest`); else none. */
     val rest: List<NativeWorkspace> = emptyList(),
+    /** The files that viewers started from the pinned terminal show on the computer (`caps.view`). */
+    val views: List<PcView> = emptyList(),
     /** What each terminal window shows, its last lines by address; a window the computer sent none for is not here. */
     val text: Map<String, List<String>> = emptyMap(),
     /** What the computer says it can do on this connection; null until it says (an old computer never does). */
@@ -98,6 +100,7 @@ data class Workspaces(
             "agx" -> SessionModel.agx(json)?.let { copy(agx = it.copy(n = (agx?.n ?: 0) + 1)) } ?: this
             "ags" -> SessionModel.agents(json)?.let { copy(agents = it) } ?: this
             "rest" -> others(JSONObject(json)) ?: this
+            "view" -> ViewerLink.parse(json)?.let { copy(views = it) } ?: this
             "queue" -> SessionModel.queue(json)?.let { (w, waiting) -> queued(w, waiting) } ?: this
             else -> this
         }
