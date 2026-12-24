@@ -1266,6 +1266,20 @@ if got.get("host") != "Arch Box" or len(got["g"]) != 2: fail("games with the hos
 open(pad.SUNSHINE_CONF, "w").write("sunshine_name = " + "x" * 200 + "\n")
 c.handle("h games")
 if "host" in answer(b"games"): fail("a name that long is no name")
+# a game that can not be played now goes with what blocks it ("b") and the detail ("w"), both cut to size;
+# a reason that is no text blocks nothing, and a detail alone is not sent
+BLOCKED = [dict(LIST[0], blocked=7, why="no reason"), dict(LIST[1], blocked="Falta aceptar la licencia", why="Steam espera."),
+           {"title": "Largo", "id": "900005", "image": "/covers/5.png", "blocked": "b" * 200, "why": "w" * 2000},
+           {"title": "Sin detalle", "id": "900006", "image": "/covers/6.png", "blocked": "El disco no está enchufado"}]
+fake("modo-tele-games", "printf '%s\\n' '" + json.dumps(BLOCKED) + "'\n")
+open(pad.SUNSHINE_CONF, "w").write("")
+c.handle("h games")
+got = answer(b"games")
+want = [{"t": "Pantalla TELE", "id": "1863710297"},
+        {"t": "NieR Replicant", "id": "1141555438", "b": "Falta aceptar la licencia", "w": "Steam espera."},
+        {"t": "Largo", "id": "900005", "b": "b" * 60, "w": "w" * 400},
+        {"t": "Sin detalle", "id": "900006", "b": "El disco no está enchufado"}]
+if got != {"g": want}: fail("blocked games: %r" % got)
 open(log, "w").close()
 for bad in ("h cover 5", "h cover ../x", "h cover", "h cover 1141555438 x", "h games all"):
     c.handle(bad)

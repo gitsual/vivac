@@ -1137,7 +1137,8 @@ class Client(threading.Thread):
         self.run_host([SYSTEMCTL, verb], 30)
 
     def send_games(self):
-        """h games: n games {"g": [{"t": title, "id": the number Moonlight starts it by}]}, with "host" (the name
+        """h games: n games {"g": [{"t": title, "id": the number Moonlight starts it by, "b": what blocks it,
+        "w": the detail}]} ("b" and "w" only for a game that can not be played now), with "host" (the name
         Sunshine goes by, which is what Moonlight knows this computer as) when its settings say one. The covers'
         paths stay here: h cover names a game by that number, and only one of the last list sent."""
         try:
@@ -1149,7 +1150,7 @@ class Client(threading.Thread):
             found = []
         found = found[:GAMES_MAX]
         self.games_frozen = {x["id"]: x["image"] for x in found}
-        msg = {"g": [{"t": x["title"][:120], "id": x["id"]} for x in found]}
+        msg = {"g": [self.game(x) for x in found]}
         try:
             with open(SUNSHINE_CONF, encoding="utf-8") as conf:
                 named = re.search(r"^sunshine_name\s*=\s*(\S.{0,62}?)\s*$", conf.read(), re.M)
@@ -1161,6 +1162,17 @@ class Client(threading.Thread):
             self.send(encode_n("games", msg))
         except (OSError, ValueError):
             pass
+
+    @staticmethod
+    def game(x):
+        """One entry of n games: the title and the number, plus what blocks the game ("b") and the detail behind
+        it ("w") when modo-tele-games says it can not be played now."""
+        out = {"t": x["title"][:120], "id": x["id"]}
+        if isinstance(x.get("blocked"), str) and x["blocked"]:
+            out["b"] = x["blocked"][:60]
+            if isinstance(x.get("why"), str) and x["why"]:
+                out["w"] = x["why"][:400]
+        return out
 
     def send_cover(self, gid):
         """h cover ID: n cover {"id": ID, "d": base64 of the cover as a small WebP}; without "d" when it can not
