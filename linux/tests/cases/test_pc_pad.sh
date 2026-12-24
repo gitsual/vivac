@@ -1206,6 +1206,11 @@ pad.link_is_off = lambda: True
 c.handle("h tele on"); c.handle("h tele")
 time.sleep(0.5)
 if calls(): fail("refused lines or a closed link ran something: %r" % calls())
+# The box hangs up as soon as it sees Sunshine: the answer then has nobody to go to, and that is no error.
+pad.link_is_off = lambda: False
+a.close()
+try: c.tele(None)
+except Exception as e: fail("a client that left must not break the answer: %r" % e)
 print("tv mode ok")
 PY
 

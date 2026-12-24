@@ -1101,7 +1101,10 @@ class Client(threading.Thread):
                                      timeout=15, env=hypr_env()).stdout
             except (OSError, subprocess.SubprocessError):
                 out = ""
-        self.send(encode_n("tele", {"on": out.strip() == "on"}))
+        try:
+            self.send(encode_n("tele", {"on": out.strip() == "on"}))
+        except (OSError, ValueError):
+            pass  # the client left once it saw Sunshine come up: nobody to tell
 
     def launch_new(self, rest, line):
         """s new AGENT IDX [WS]: kitty --detach --directory <frozen dirs[IDX]> <agent binary>, once per LAUNCH_EVERY.
