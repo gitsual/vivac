@@ -154,6 +154,7 @@ import fcntl
 import concurrent.futures
 import hmac
 import ipaddress
+import base64
 import json
 import os
 import queue
@@ -413,6 +414,11 @@ SYSTEMCTL = os.environ.get("VIVAC_SYSTEMCTL") or "systemctl"
 BUSCTL = os.environ.get("VIVAC_BUSCTL") or "busctl"
 # The TV mode (Sunshine and its headless screen); None: this computer has none and the verb is never offered.
 MODO_TELE = os.environ.get("VIVAC_MODO_TELE") or shutil.which("modo-tele")
+# What this computer publishes for streaming, as modo-tele-games --catalogue prints it; None: never offered.
+MODO_TELE_GAMES = os.environ.get("VIVAC_MODO_TELE_GAMES") or shutil.which("modo-tele-games")
+MAGICK = os.environ.get("VIVAC_MAGICK") or "magick"
+GAMES_MAX = 60  # entries in one n games
+COVER_MAX = 300 * 1024  # bytes of one cover before base64: well inside a client's longest line
 TELE_LOCK = threading.Lock()  # one modo-tele at a time: two clients asking together must not race it
 # The phone's word -> (logind's Can* method, systemctl verb, whether the session is saved first)
 POWER = {"off": ("CanPowerOff", "poweroff", True), "reboot": ("CanReboot", "reboot", True), "suspend": ("CanSuspend", "suspend", False)}
@@ -458,6 +464,8 @@ def caps(client=None):
         out["newws"] = 1
     if MODO_TELE:
         out["tele"] = 1
+    if MODO_TELE_GAMES:
+        out["games"] = 1
     return out
 NEW_WAIT = float(os.environ.get("VIVAC_PAD_NEW_WAIT", "12"))  # how long a launch may take to show its window
 LAUNCH_EVERY = float(os.environ.get("VIVAC_PAD_LAUNCH_EVERY", "5"))  # at most one launch per client in this time
@@ -1056,7 +1064,7 @@ class Client(threading.Thread):
         self.send(encode_n("dirs", {"d": [{"i": i, "label": label} for i, (_, label) in enumerate(found)]}))
 
     def host(self, rest, line):
-        """h snaps | h save | h load N | h power off|reboot|suspend | h tele [on|off]: the saved sessions (sesiones),
+        """h snaps | h save | h load N | h power off|reboot|suspend | h tele [on|off] | h games | h cover ID: the saved sessions (sesiones),
         the power of this computer and its TV mode. The phone names a photo by its index in the last list it got,
         never by path."""
         if link_is_off():
@@ -1071,6 +1079,10 @@ class Client(threading.Thread):
             threading.Thread(target=self.run_host, args=([SESIONES, "restaurar", "--foto", path], 300), daemon=True).start()
         elif len(f) == 2 and f[0] == "power" and f[1] in POWER:
             threading.Thread(target=self.power, args=(f[1],), daemon=True).start()
+        elif MODO_TELE_GAMES and f == ["games"]:
+            threading.Thread(target=self.send_games, daemon=True).start()
+        elif len(f) == 2 and f[0] == "cover" and f[1] in getattr(self, "games_frozen", {}):
+            threading.Thread(target=self.send_cover, args=(f[1],), daemon=True).start()
         elif MODO_TELE and f in (["tele"], ["tele", "on"], ["tele", "off"]):
             threading.Thread(target=self.tele, args=(f[1] if len(f) == 2 else None,), daemon=True).start()
         else:
@@ -1108,6 +1120,40 @@ class Client(threading.Thread):
             self.run_host([SESIONES, "guardar"], 30)  # the photo restores after the boot; not saved, it goes on anyway
         log("h power %s from the phone" % word)
         self.run_host([SYSTEMCTL, verb], 30)
+
+    def send_games(self):
+        """h games: n games {"g": [{"t": title, "id": the number Moonlight starts it by}]}. The covers' paths stay
+        here: h cover names a game by that number, and only one of the last list sent."""
+        try:
+            out = subprocess.run([MODO_TELE_GAMES, "--catalogue"], stdin=subprocess.DEVNULL, capture_output=True,
+                                 text=True, timeout=30).stdout
+            found = [x for x in json.loads(out or "[]") if isinstance(x, dict) and isinstance(x.get("title"), str)
+                     and isinstance(x.get("image"), str) and re.fullmatch(r"[0-9]{1,10}", str(x.get("id", "")))]
+        except (OSError, subprocess.SubprocessError, ValueError):
+            found = []
+        found = found[:GAMES_MAX]
+        self.games_frozen = {x["id"]: x["image"] for x in found}
+        try:
+            self.send(encode_n("games", {"g": [{"t": x["title"][:120], "id": x["id"]} for x in found]}))
+        except (OSError, ValueError):
+            pass
+
+    def send_cover(self, gid):
+        """h cover ID: n cover {"id": ID, "d": base64 of the cover as a small WebP}; without "d" when it can not
+        be made."""
+        msg = {"id": gid}
+        try:
+            r = subprocess.run([MAGICK, self.games_frozen[gid], "-resize", "400x534^", "-gravity", "center",
+                                "-extent", "400x534", "-quality", "80", "webp:-"], stdin=subprocess.DEVNULL,
+                               capture_output=True, timeout=30)
+            if r.returncode == 0 and 0 < len(r.stdout) <= COVER_MAX:
+                msg["d"] = base64.b64encode(r.stdout).decode("ascii")
+        except (OSError, subprocess.SubprocessError):
+            pass
+        try:
+            self.send(encode_n("cover", msg))
+        except (OSError, ValueError):
+            pass
 
     def tele(self, word):
         """h tele [on|off]: the TV mode from another house. on is "modo-tele fuera": whoever asks is not in the

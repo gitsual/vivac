@@ -1214,5 +1214,57 @@ except Exception as e: fail("a client that left must not break the answer: %r" %
 print("tv mode ok")
 PY
 
+# The games this computer publishes, for the box: h games lists them (title and the number Moonlight starts each
+# by, never a path), h cover N sends that one's cover, made small, as base64. Fakes only.
+python3 - "$tool" "$sandbox" <<'PY' || fail "games scenario failed"
+import base64, importlib.machinery, importlib.util, json, os, socket, sys, time
+loader = importlib.machinery.SourceFileLoader("pad", sys.argv[1])
+spec = importlib.util.spec_from_loader("pad", loader)
+pad = importlib.util.module_from_spec(spec); loader.exec_module(pad)
+def fail(m): print("FAIL: " + m); sys.exit(1)
+sb = sys.argv[2]; log = os.path.join(sb, "games-calls"); open(log, "w").close()
+def fake(name, body):
+    path = os.path.join(sb, "bin", name)
+    open(path, "w").write("#!/usr/bin/env bash\nprintf '%s %s\\n' " + name + " \"$*\" >>" + log + "\n" + body)
+    os.chmod(path, 0o755); return path
+LIST = [{"title": "Pantalla TELE", "id": "1863710297", "image": "/covers/vivac.png"},
+        {"title": "NieR Replicant", "id": "1141555438", "image": "/covers/steam-1113560.png"}]
+games = fake("modo-tele-games", "printf '%s\\n' '" + json.dumps(LIST) + "'\n")
+pad.MAGICK = fake("magick", "printf 'WEBP-of-%s' \"$1\"\n")
+pad.BUSCTL = "/bin/false"
+pad.link_is_off = lambda: False
+pad.MODO_TELE_GAMES = None
+if "games" in pad.caps(): fail("no modo-tele-games here: caps must not offer it")
+pad.MODO_TELE_GAMES = games
+if pad.caps().get("games") != 1: fail("caps must offer games: %r" % pad.caps())
+a, b = socket.socketpair(); b.settimeout(5)
+c = pad.Client(a, ("x", 0), "t", None)
+f = b.makefile("rb")
+def calls(): return open(log).read().splitlines()
+def answer(kind):
+    line = f.readline()
+    if not line.startswith(b"n " + kind + b" "): fail("no n %s: %r" % (kind.decode(), line[:80]))
+    return json.loads(line[len(kind) + 3:])
+c.handle("h cover 1863710297")
+time.sleep(0.3)
+if any(l.startswith("magick") for l in calls()): fail("a cover nobody was offered must not be made: %r" % calls())
+c.handle("h games")
+got = answer(b"games")
+if got != {"g": [{"t": "Pantalla TELE", "id": "1863710297"}, {"t": "NieR Replicant", "id": "1141555438"}]}:
+    fail("games: %r" % got)
+c.handle("h cover 1141555438")
+got = answer(b"cover")
+if got.get("id") != "1141555438" or base64.b64decode(got.get("d", "")) != b"WEBP-of-/covers/steam-1113560.png":
+    fail("cover: %r" % got)
+open(log, "w").close()
+for bad in ("h cover 5", "h cover ../x", "h cover", "h cover 1141555438 x", "h games all"):
+    c.handle(bad)
+pad.link_is_off = lambda: True
+c.handle("h games"); c.handle("h cover 1141555438")
+time.sleep(0.5)
+if calls(): fail("refused lines or a closed link ran something: %r" % calls())
+print("games ok")
+PY
+
 kill -0 "$server" 2>/dev/null || fail "server died"
 echo "ok: vivac-pc-pad"
