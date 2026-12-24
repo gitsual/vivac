@@ -155,6 +155,7 @@ fun PcSessionScreen(
                 val swiped = { step: Int -> tabs.getOrNull(at + step)?.takeIf { at >= 0 }?.let(onSelect); Unit }
                 if (hist != null) Conversation(hist.entries, Modifier.weight(1f), swiped, hist.queue, canSend, onCopy) { session.key(w, "up") }
                 else Terminal(term?.lines, Modifier.weight(1f), swiped, onCopy)
+                if (current?.agent == "term") TermKeys(canSend) { session.key(w, it) }
                 current?.ask?.let {
                     Box(Modifier.heightIn(max = askMax).verticalScroll(rememberScrollState())) {
                         AskCard(it, canSend, model.caps?.send == true) { k -> session.key(w, k, it.id) }
@@ -168,6 +169,26 @@ fun PcSessionScreen(
             attach = attach?.takeIf { model.caps?.media == true && current?.agent in MEDIA_AGENTS }, att = model.att?.takeIf { it.w == w }, files = model.caps?.files == true)
     }
 }
+
+/**
+ * The keys a terminal needs that the phone's keyboard does not have: stop the command, complete, the earlier and the
+ * later command, and Esc. Each is its own 48 dp button, sharing the row alike.
+ */
+@Composable
+private fun TermKeys(enabled: Boolean, press: (String) -> Unit) {
+    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        TERM_KEYS.forEach { (label, name, key) ->
+            Box(
+                Modifier.weight(1f).heightIn(min = 48.dp).clip(Round).background(Brand.noche800).border(1.dp, Ink.borderControl, Round)
+                    .clickable(enabled = enabled, role = Role.Button) { press(key) }.semantics { contentDescription = "Tecla $name" },
+                contentAlignment = Alignment.Center,
+            ) { Text(label, style = Type.label.copy(color = if (enabled) Ink.text else Ink.textMuted), maxLines = 1) }
+        }
+    }
+}
+
+/** What each terminal key shows, how it is read aloud, and the key it presses. */
+private val TERM_KEYS = listOf(Triple("Ctrl+C", "Ctrl+C", "ctrl+c"), Triple("Tab", "Tab", "tab"), Triple("↑", "Subir", "up"), Triple("↓", "Bajar", "down"), Triple("Esc", "Esc", "esc"))
 
 /** The agents whose prompt takes a pasted file. */
 private val MEDIA_AGENTS = setOf("claude", "codex")

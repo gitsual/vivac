@@ -64,6 +64,10 @@ class SessionModelTest {
 
     @Test
     fun `unknown agent and state become none and unknown, a bad key drops the entry`() {
+        // a terminal is a session of its own kind, and a computer that opens them is one more thing to launch
+        assertEquals("term", SessionModel.sessions(sess(entry(agent = "term", state = "")))!!.single().agent)
+        assertEquals(listOf("claude", "term"), SessionModel.caps("""{"v":1,"launch":["claude","bash"],"term":1}""")!!.launch)
+        assertEquals(listOf("claude"), SessionModel.caps("""{"v":1,"launch":["claude","term"]}""")!!.launch)
         val got = SessionModel.sessions(sess(entry(agent = "emacs", state = "dancing"), entry(w = "nope"), entry(w = "0xABC:7"), entry(w = "0xabc:"), entry(w = "0xabc:1234567890")))!!
         assertEquals(1, got.size)
         assertEquals("none", got[0].agent)

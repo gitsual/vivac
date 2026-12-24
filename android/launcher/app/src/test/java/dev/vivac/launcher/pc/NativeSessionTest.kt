@@ -144,7 +144,7 @@ class NativeSessionTest {
         session.key(w, "3", "a1b2c3d4"); session.text(w, "ls"); session.launch("codex", 1); session.requestDirs()
         assertEquals(listOf("s k $w 3 a1b2c3d4", "s t $w ls", "s new codex 1", "n dirs"), sent)
         sent.clear()
-        session.launch("hermes", 1); session.launch("bash", 1); session.key(w, "ctrl+c")
+        session.launch("hermes", 1); session.launch("bash", 1); session.key(w, "ctrl+q")
         assertEquals(emptyList<String>(), sent)
         session.setOnline(false)
         sent.clear()

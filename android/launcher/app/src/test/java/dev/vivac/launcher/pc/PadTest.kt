@@ -115,7 +115,7 @@ class PadTest {
             assertNull(it, Pad.text(it, "x"))
             assertNull(it, Pad.voiceTo(it, 5))
         }
-        listOf("ctrl+c", "super+q", "alt+tab", "", "ESC", "10", "a b").forEach { assertNull(it, Pad.key(w, it)) }
+        listOf("ctrl+q", "ctrl+cc", "super+q", "alt+tab", "", "ESC", "10", "a b").forEach { assertNull(it, Pad.key(w, it)) }
         assertNull(Pad.key(w, "1", "not hex!"))
         assertNull(Pad.key(w, "1", ""))
         assertNull(Pad.voiceTo(w, 0))

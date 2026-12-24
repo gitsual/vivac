@@ -106,6 +106,22 @@ class NewSessionScreenTest {
         assertEquals(emptyList<String>(), sent)
     }
 
+    @Test
+    fun `a computer that opens terminals offers one, in a folder like an agent`() {
+        show(caps = """{"v":1,"sess":1,"send":1,"dirs":1,"launch":["claude"],"term":1}""")
+        compose.onNodeWithText("Terminal").assertHeightIsAtLeast(48.dp).performClick()
+        compose.onNodeWithText("~/m2/b").performClick()
+        sent.clear()
+        compose.onNodeWithText("Abrir Terminal en el ordenador").assertHeightIsAtLeast(48.dp).performClick()
+        assertEquals(listOf("s new term 1"), sent)
+    }
+
+    @Test
+    fun `a computer that does not say it opens terminals offers none`() {
+        show()
+        compose.onAllNodesWithText("Terminal").assertCountEquals(0)
+    }
+
     private val placed = """{"v":1,"sess":1,"send":1,"dirs":1,"launch":["claude","codex"],"webnew":1,"newws":1}"""
 
     @Test

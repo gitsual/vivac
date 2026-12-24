@@ -20,6 +20,7 @@ import androidx.compose.ui.test.assertHeightIsEqualTo
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
@@ -735,6 +736,32 @@ class PcSessionScreenTest {
     }
 
     private val all = """{"v":1,"sess":1,"send":1,"hist":1,"mode":1,"model":1}"""
+
+    private fun showTerminal() {
+        session.setOnline(true); session.setVisible(true)
+        session.hear("caps $all")
+        session.hear("""sess {"s":[{"w":"$w","a":"0xabc","ws":12,"agent":"term","state":"","title":"bash","last":"$","dir":"~/proj"}]}""")
+        session.hear("""term {"w":"$w","l":["$ ls","file","$"]}""")
+        model = session.model.value
+        sent.clear()
+        compose.setContent { PcSessionScreen(model, w, session, online, onSelect = {}, onBack = {}, voice = null) }
+    }
+
+    @Test
+    fun `a terminal has its own keys under what it shows, each at least 48 dp, and each presses that key there`() {
+        showTerminal()
+        compose.onNodeWithText("file", substring = true).assertIsDisplayed()
+        for ((name, key) in listOf("Ctrl+C" to "ctrl+c", "Tab" to "tab", "Subir" to "up", "Bajar" to "down", "Esc" to "esc")) {
+            compose.onNodeWithContentDescription("Tecla $name").assertHeightIsAtLeast(48.dp).assertWidthIsAtLeast(48.dp).performClick()
+            assertEquals("s k $w $key", sent.last())
+        }
+    }
+
+    @Test
+    fun `an agent's session has no terminal keys`() {
+        showShort()
+        compose.onAllNodesWithContentDescription("Tecla Ctrl+C").assertCountEquals(0)
+    }
     private val status = """{"w":"$w","l":["make"],"in":"","foot":["Opus 5.5 │ launcher ██░░░░ 29%","⏵⏵ bypass permissions on"],"mode":"bypass","model":"Opus 5.5","ctx":29}"""
 
     @Test

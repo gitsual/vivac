@@ -87,7 +87,9 @@ class WireSamplesTest {
             assertEquals(it, "s k 0xa1:1 $it", Pad.key("0xa1:1", it))
             assertTrue(it in pcCombos)
         }
-        listOf("ctrl+c", "super+q", "f5", "1+1", "A", "").forEach { assertNull(it, Pad.key("0xa1:1", it)) }
+        // what a terminal takes on top: stop a command, end its input, clear the screen; no other chord
+        listOf("ctrl+c", "ctrl+d", "ctrl+l").forEach { assertEquals(it, "s k 0xa1:1 $it", Pad.key("0xa1:1", it)) }
+        listOf("ctrl+q", "ctrl+", "super+q", "f5", "1+1", "A", "").forEach { assertNull(it, Pad.key("0xa1:1", it)) }
         // the PC takes exactly 8 hex digits for an ASKID and drops the line otherwise
         listOf("deadbeef0", "dead", "XYZ", "DEADBEEF").forEach { assertNull(it, Pad.key("0xa1:2", "1", it)) }
     }
@@ -111,6 +113,8 @@ class WireSamplesTest {
         assertEquals("s new codex 0", Pad.launch("codex", 0))
         assertEquals("s new claude 2", Pad.launch("claude", 2))
         assertNull(Pad.launch("bash", 0))
+        assertEquals("s new term 1", Pad.launch("term", 1))
+        assertEquals("s new term 0 7", Pad.launch("term", 0, 7))
         assertEquals("n pin 0xa4:1", Pad.pin("0xa4:1"))
         assertEquals("n pin -", Pad.pin(null))
         assertEquals("n dirs", Pad.dirsRequest())

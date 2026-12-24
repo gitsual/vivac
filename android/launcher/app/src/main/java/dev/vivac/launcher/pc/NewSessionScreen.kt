@@ -42,6 +42,7 @@ import dev.vivac.launcher.ui.agentGlyph
 private enum class Choice(val wire: String, val named: String, val launchable: Boolean) {
     CLAUDE("claude", "Claude Code", true),
     CODEX("codex", "Codex", true),
+    TERM("term", "Terminal", true),
     WEB("web", "Navegador", true),
     HERMES("hermes", "Hermes", false),
 }
@@ -86,7 +87,8 @@ fun NewSessionScreen(model: Workspaces, session: NativeSession, online: Boolean,
         PendingButton("En el móvil", Glyph.PHONE)
         Option("En el ordenador", Glyph.PC, on = true, enabled = true, pending = false) { }
         Text("Con qué", style = Type.cota)
-        Choice.entries.filter { it != Choice.WEB || web }.forEach { c ->
+        // the browser and the terminal only where the computer opens them
+        Choice.entries.filter { (it != Choice.WEB || web) && (it != Choice.TERM || "term" in launch) }.forEach { c ->
             Option(c.named, agentGlyph(c.wire), c == agent, enabled = c == Choice.WEB || !c.launchable || c.wire in launch, pending = !c.launchable) { chosen = c }
         }
         PendingButton("Hermes + qwen4-35b-a3b", Glyph.HERMES)

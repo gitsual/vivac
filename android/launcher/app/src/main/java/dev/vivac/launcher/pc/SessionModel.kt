@@ -152,7 +152,7 @@ object SessionModel {
     private val WINDOW = Regex("^0x[0-9a-f]{1,16}:[0-9]{1,9}$")
     private val KEY = Regex("^([0-9a-z]|esc|enter)$")
     private val ASK_ID = Regex("^[0-9a-f]{8}$")
-    private val AGENTS = setOf("claude", "codex", "hermes", "web")
+    private val AGENTS = setOf("claude", "codex", "hermes", "web", "term")
     private val WEBAT = Regex("""^\d{1,3}(\.\d{1,3}){3}:\d{2,5}$""")
     private val STATES = setOf("needs", "turn", "working", "listen")
     private val LAUNCHABLE = setOf("claude", "codex")
@@ -172,7 +172,9 @@ object SessionModel {
 
     fun caps(json: String): Caps? = guarded {
         val o = JSONObject(json)
-        val launch = o.optJSONArray("launch")?.let { a -> (0 until a.length()).mapNotNull { (a.opt(it) as? String)?.takeIf { n -> n in LAUNCHABLE } } }.orEmpty()
+        val launch = o.optJSONArray("launch")?.let { a -> (0 until a.length()).mapNotNull { (a.opt(it) as? String)?.takeIf { n -> n in LAUNCHABLE } } }.orEmpty() +
+            // a computer that opens terminals says so apart (`caps.term`): one more thing it can launch
+            if (o.optInt("term", 0) == 1) listOf("term") else emptyList()
         Caps(o.optInt("v", 0), o.optInt("sess", 0) == 1, o.optInt("send", 0) == 1, o.optInt("dirs", 0) == 1, launch, o.optInt("edit", 0) == 1, o.optInt("hist", 0) == 1, o.optInt("mode", 0) == 1, o.optInt("model", 0) == 1, o.optInt("queue", 0) == 1, o.optInt("move", 0) == 1, o.optInt("media", 0) == 1, o.optInt("close", 0) == 1, o.optInt("files", 0) == 1, o.optInt("agents", 0) == 1, o.optInt("agstop", 0) == 1, o.optString("webat", "").takeIf { WEBAT.matches(it) }, o.optInt("webnew", 0) == 1, o.optInt("newws", 0) == 1, o.optInt("rest", 0) == 1)
     }
 
