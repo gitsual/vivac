@@ -51,6 +51,9 @@ and the one in focus) and then, as Hyprland's socket2 reports changes, "n ws
 {json}" (one workspace replaced) and "n meta {"shown":N,"focus":"0x.."}". At most
 four n lines a second per client (changes are merged; many at once become one
 snapshot). The phone's set is 11-20, or 1-10 while the sets are swapped.
+The other ten (caps.rest) come apart, with the session scan, only when they change and at most once a second
+on top of those four: "n rest {"ws":[{"id","windows":[{a,c,t}]}]}", so the phone can list all twenty; "a f|x|m"
+reach those too.
 n ws N (1-20) tells which workspace the phone's page shows (default: the one the phone's
 monitor shows). While subscribed, for the kitty windows of that workspace that have a remote-control
 socket ($XDG_RUNTIME_DIR/kitty-<window pid>; kitty runs with allow_remote_control socket-only and
@@ -118,7 +121,8 @@ anything is typed or pressed for the phone Esc gives the keys back to the prompt
 asks the person before it sends it.
 
 a f|x|m ADDR [N] focuses, closes or moves a window (vivac-pc-windows checks it is
-one of the phone's); no reply, the result arrives as a delta. "i? ADDR" asks for
+on one of the twenty workspaces, and N one of them); no reply, the result arrives as a delta
+(n ws for the phone's ten, n rest for the others). "i? ADDR" asks for
 a picture: "i ADDR <nbytes>\\n" + a JPEG (at most 2 MiB), or "i ADDR none\\n".
 
 The computer's browser (vivac-pc-browser, whose docstring is the protocol): its windows are rows of n sess with
@@ -192,6 +196,7 @@ TEXT_LINES, TEXT_COLS, TEXT_BYTES, TEXT_WINDOWS = 14, 120, 2400, 6
 TERM_LINES, TERM_COLS, TERM_BYTES = 40, 320, 16384
 SESS_EVERY = float(os.environ.get("VIVAC_PAD_SESS_EVERY", "5"))  # idle period of the session scan
 SESS_FAST = min(float(os.environ.get("VIVAC_PAD_SESS_FAST", "1")), SESS_EVERY)  # hot period
+REST_GAP = float(os.environ.get("VIVAC_PAD_REST_GAP", "1"))  # seconds between two n rest lines to one phone
 SESS_HOT = 10.0  # seconds the fast period lasts after a change, an s verb or a pin
 TRUST_WAIT = 60.0  # seconds a session the phone opened may wait at Claude's trust dialog to be answered for it
 LISTEN_MAX = float(os.environ.get("VIVAC_PAD_LISTEN_MAX", "60"))  # a window is "listen" this long at most per dictation
@@ -388,7 +393,7 @@ def load_agents():
 AGENTS = load_agents()
 WEB = load_beside("vivac-pc-browser", "browser")  # the computer's browser on the phone; None: never offered
 AGENT_BIN = AGENTS.agent_bins() if AGENTS else {}  # the closed map of what "s new" may run
-CAPS = {"v": 1, "sess": 1, "send": 1, "dirs": 1, "edit": 1, "launch": sorted(AGENT_BIN), "snaps": 1, "hist": 1, "mode": 1, "model": 1, "queue": 1, "move": 1, "media": 1, "close": 1, "files": 1, "agents": 1, "agstop": 1}
+CAPS = {"v": 1, "sess": 1, "send": 1, "dirs": 1, "edit": 1, "launch": sorted(AGENT_BIN), "snaps": 1, "hist": 1, "mode": 1, "model": 1, "queue": 1, "move": 1, "media": 1, "close": 1, "files": 1, "agents": 1, "agstop": 1, "rest": 1}
 SESIONES = os.environ.get("VIVAC_SESIONES") or shutil.which("sesiones") or os.path.expanduser("~/bin/sesiones")
 SYSTEMCTL = os.environ.get("VIVAC_SYSTEMCTL") or "systemctl"
 BUSCTL = os.environ.get("VIVAC_BUSCTL") or "busctl"
@@ -475,6 +480,8 @@ class Client(threading.Thread):
         self.sendq = queue.Queue(maxsize=16)  # "s k|t" jobs for one window, run in order off the reader thread
         self.send_thread = None
         self.sess_sent = None  # the n sess text last queued for this client
+        self.rest_sent = None  # likewise for n rest
+        self.rest_at = 0.0  # monotonic: when that one left
         self.pin = None  # (W, Target) the phone pinned, or None
         self.term_sent = None  # the lines last sent as n term
         self.hist_sent = None  # (W, transcript path, ids) of the conversation last sent as n hist
@@ -789,7 +796,7 @@ class Client(threading.Thread):
         self.send(b"uv none\n" if version is None else ("uv %d\n" % version).encode())
 
     def action(self, rest, line):
-        """a f|x|m ADDR [N]: vivac-pc-windows does it, after checking it is the phone's."""
+        """a f|x|m ADDR [N]: vivac-pc-windows does it, after checking it is on one of the twenty workspaces."""
         f = rest.split(" ")
         verbs = {"f": "focus", "x": "close", "m": "move"}
         if not (f and f[0] in verbs and len(f) == (3 if f[0] == "m" else 2) and ADDR_RE.match(f[1])
@@ -1295,6 +1302,20 @@ def build_model(clients, monitors, active, first, title_max=120):
     return {"set": first, "shown": shown, "focus": focus, "ws": [{"id": i, "windows": slots[i]} for i in sorted(slots)]}
 
 
+def build_rest(clients, first, title_max=120):
+    """Pure. The ten workspaces that are not the phone's, as {"ws":[{"id","windows":[{a,c,t}]}]}."""
+    return {"ws": build_model(clients, None, None, 1 if first == 11 else 11, title_max)["ws"]}
+
+
+def encode_rest(clients, first):
+    """The n rest line, its titles cut as far as it takes to fit a line."""
+    for title_max in (120, 40, 0):
+        line = encode_n("rest", build_rest(clients, first, title_max))
+        if len(line) <= N_LINE_MAX:
+            break
+    return line
+
+
 def encode_n(kind, obj):
     return ("n %s %s\n" % (kind, json.dumps(obj, separators=(",", ":"), ensure_ascii=False))).encode()
 
@@ -1401,6 +1422,7 @@ class HyprFeed:
         self.sess_wake = threading.Event()  # a subscriber, a pin, an event, a stop: scan now
         self.sess_hot_until = 0.0  # monotonic: the fast session period lasts until then
         self.sess_key = None  # the n sess text of the last scan
+        self.rest_due = None  # monotonic: when an n rest held back by REST_GAP may leave
 
     def touch(self):
         """The phone is typing (a t or k line): the text is about to change, so read it at the fast period."""
@@ -1432,6 +1454,7 @@ class HyprFeed:
             client.feed_clear()
             client.text_sent = {}
             client.sess_sent, client.pin, client.term_sent, client.hist_sent, client.ags_sent, client.ag = None, None, None, None, None, None
+            client.rest_sent, client.rest_at = None, 0.0
             client.feed = self
             client.feed_on = True
             if AGENTS is not None:
@@ -1544,6 +1567,8 @@ class HyprFeed:
                     self.sess_wake.clear()
                     self.sess_tick()
                     next_sess = time.monotonic() + (SESS_FAST if time.monotonic() < self.sess_hot_until else SESS_EVERY)
+                    if self.rest_due is not None:
+                        next_sess, self.rest_due = min(next_sess, self.rest_due), None
             except Exception as e:  # the workspaces feed goes on whatever happens here
                 log("session scan failed: %s" % e)
                 next_sess = next_term = time.monotonic() + 1.0
@@ -1591,6 +1616,7 @@ class HyprFeed:
             # The browser's windows, after the agents': the phone opens them in the viewer (vivac-pc-browser).
             records = records + WEB.sessions(clients, WEB.tabs())
         line = encode_n("sess", {"s": records})
+        rest = encode_rest(clients, phone_set_first())
         with self.lock:
             if not self.subs or link_is_off():
                 return
@@ -1601,6 +1627,13 @@ class HyprFeed:
                 if client.sess_sent != line:
                     client.sess_sent = line
                     self.write(client, [line])
+                if client.rest_sent != rest:
+                    due = client.rest_at + REST_GAP
+                    if time.monotonic() >= due:
+                        client.rest_sent, client.rest_at = rest, time.monotonic()
+                        self.write(client, [rest])
+                    else:  # too soon after the last one: the loop comes back for it
+                        self.rest_due = due if self.rest_due is None else min(self.rest_due, due)
 
     def term_tick(self):
         with self.lock:

@@ -621,10 +621,14 @@ for i in range(12):
     event("openwindow>>c%d,%d,k,x" % (i, 15 + i % 5))
     time.sleep(0.08)
 a.pump(2.5)
-times = [t for t, l in a.lines[mark:] if l.startswith("n ")]
+times = [t for t, l in a.lines[mark:] if l.startswith(("n snap ", "n ws ", "n meta "))]
 if not times: fail("a burst produced nothing")
 for t in times:
     if sum(1 for u in times if t <= u < t + 1.0) > 4: fail("more than 4 n lines in a second: %r" % [round(u - times[0], 2) for u in times])
+# ... and the other ten desktops (n rest) come at most once a second on top of those, however many events there are
+rests = [t for t, l in a.lines if l.startswith("n rest ")]
+for t in rests:
+    if sum(1 for u in rests if t <= u < t + 0.9) > 1: fail("more than one n rest in a second: %r" % [round(u - rests[0], 2) for u in rests])
 # ... and the merged result equals a fresh snapshot.
 fresh = Pad(); fresh.send("n on")
 fs = jn(fresh.wait(lambda l: l.startswith("n snap ")))
@@ -1069,7 +1073,7 @@ pad.AGENTS.resolve = lambda w, clients, sock, kitty=None, need_agent=True: w
 pad.AGENTS.accept_trust = lambda target, folder: calls.append((target, folder)) or target == "0xa1:3"
 feed = pad.HyprFeed()
 feed.scanner = Scan()
-feed.subs.append(type("C", (), {"sess_sent": None})())
+feed.subs.append(type("C", (), {"sess_sent": None, "rest_sent": None, "rest_at": 0.0})())
 feed.write = lambda c, lines: None
 feed.sess_tick()
 if calls: fail("nothing expected, nothing accepted: %r" % calls)

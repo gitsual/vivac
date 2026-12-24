@@ -177,7 +177,7 @@ caps = jn(a.lines[0])
 power = caps.pop("power", None)
 webat = caps.pop("webat", None)
 if not (isinstance(webat, str) and re.fullmatch(r"127\.0\.0\.1:\d{2,5}", webat)): fail("caps webat: %r" % webat)
-if caps != {"v": 1, "sess": 1, "send": 1, "dirs": 1, "edit": 1, "launch": ["claude", "codex"], "snaps": 1, "hist": 1, "mode": 1, "model": 1, "queue": 1, "move": 1, "media": 1, "close": 1, "files": 1, "agents": 1, "agstop": 1, "webnew": 1, "newws": 1}: fail("caps: %r" % caps)
+if caps != {"v": 1, "sess": 1, "send": 1, "dirs": 1, "edit": 1, "launch": ["claude", "codex"], "snaps": 1, "hist": 1, "mode": 1, "model": 1, "queue": 1, "move": 1, "media": 1, "close": 1, "files": 1, "agents": 1, "agstop": 1, "rest": 1, "webnew": 1, "newws": 1}: fail("caps: %r" % caps)
 if not isinstance(power, list) or not set(power) <= {"off", "reboot", "suspend"}: fail("caps power: %r" % power)
 sess = jn(a.kind("sess")[0])["s"]
 by = {x["w"]: x for x in sess}
@@ -189,9 +189,33 @@ ask = by["0xa1:2"]["ask"]
 if [o["k"] for o in ask["opts"]] != ["1", "2", "3"] or "ask" in by["0xa1:1"]: fail("ask: %r" % ask)
 if len(a.kind("sess")[0].encode()) > 16 * 1024: fail("n sess over 16 KB")
 
+# 2b. n rest (caps.rest): the ten desktops that are not the phone's with their windows, after the sessions
+first_rest = a.wait(lambda l: l.startswith("n rest "))
+if a.lines.index(first_rest) < a.lines.index(a.kind("sess")[0]): fail("n rest came before n sess")
+rest = jn(first_rest)
+if list(rest) != ["ws"] or [w["id"] for w in rest["ws"]] != list(range(1, 11)): fail("n rest desktops: %r" % rest)
+there = {w["id"]: w["windows"] for w in rest["ws"] if w["windows"]}
+if there != {1: [{"a": "0xa4", "c": "kitty", "t": "x"}], 3: [{"a": "0xa3", "c": "kitty", "t": "x"}]}: fail("n rest windows: %r" % there)
+
 # 3. a second identical tick sends nothing; a change sends one line
 a.pump(1.5)
 if len(a.kind("sess")) != 1: fail("an unchanged tick sent %d sess lines" % len(a.kind("sess")))
+if len(a.kind("rest")) != 1: fail("an unchanged tick sent %d rest lines" % len(a.kind("rest")))
+# a window showing up on one of the other ten is one new n rest; a special workspace is nobody's
+was_clients = open(sb + "/hypr/clients.json").read()
+put(sb + "/hypr/clients.json", json.dumps(json.loads(was_clients) + [
+    {"address": "0xc9", "mapped": True, "workspace": {"id": 7, "name": "7"}, "class": "mpv", "title": "film", "pid": 7900},
+    {"address": "0xca", "mapped": True, "workspace": {"id": -98, "name": "special:magic"}, "class": "mpv", "title": "aside", "pid": 7901}]))
+r = jn(a.wait(lambda l: l.startswith("n rest ") and "0xc9" in l))
+if [w["windows"] for w in r["ws"] if w["id"] == 7] != [[{"a": "0xc9", "c": "mpv", "t": "film"}]] or "0xca" in json.dumps(r): fail("n rest after a new window: %r" % r)
+# while the sets are swapped the other ten are 11-20
+put(sb + "/run/vivac-phone-screen.swapped", "")
+r = jn(a.wait(lambda l: l.startswith("n rest ") and '"id":11' in l))
+if [w["id"] for w in r["ws"]] != list(range(11, 21)) or {w["id"] for w in r["ws"] if w["windows"]} != {11, 12}: fail("n rest while swapped: %r" % r)
+os.remove(sb + "/run/vivac-phone-screen.swapped")
+n0 = len(a.lines)
+put(sb + "/hypr/clients.json", was_clients)
+if a.wait_after(n0, lambda l: l.startswith("n rest ") and "0xc9" not in l and '"id":1,' in l) != first_rest: fail("n rest did not come back to what it was")
 screen(7001, 1, fixture("claude-working"))
 a.wait(lambda l: l.startswith("n sess ") and l != a.kind("sess")[0])
 if {x["w"]: x["state"] for x in jn(a.kind("sess")[-1])["s"]}["0xa1:1"] != "working": fail("the change did not reach the phone")

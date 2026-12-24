@@ -5,8 +5,8 @@ set -Eeuo pipefail
 
 # vivac-pc-windows: the closed set of window actions the phone may ask for
 # (focus, close, move, capture), against fake hyprctl and grim. An address the
-# compositor does not list, or one outside the phone's set of workspaces, never
-# reaches a dispatcher (S5).
+# compositor does not list, or one outside the twenty workspaces, never reaches
+# a dispatcher (S5); a capture stays within the phone's set of ten.
 
 repo_root="${REPO_ROOT:-$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../.." && pwd -P)}"
 tool="$repo_root/dotfiles/bridge/.local/bin/vivac-pc-windows"
@@ -42,7 +42,8 @@ mkdir -p "$STATE_DIR"
 cat >"$STATE_DIR/clients.json" <<'JSON'
 [{"address":"0xa1","mapped":true,"workspace":{"id":11,"name":"11"},"at":[10,20],"size":[300,200],"class":"kitty","title":"one"},
  {"address":"0xa2","mapped":true,"workspace":{"id":13,"name":"13"},"at":[100,200],"size":[800,600],"class":"firefox","title":"two"},
- {"address":"0xb1","mapped":true,"workspace":{"id":3,"name":"3"},"at":[0,0],"size":[100,100],"class":"kitty","title":"mine"}]
+ {"address":"0xb1","mapped":true,"workspace":{"id":3,"name":"3"},"at":[0,0],"size":[100,100],"class":"kitty","title":"mine"},
+ {"address":"0xc1","mapped":true,"workspace":{"id":-98,"name":"special:magic"},"at":[0,0],"size":[100,100],"class":"kitty","title":"aside"}]
 JSON
 cat >"$STATE_DIR/monitors.json" <<'JSON'
 [{"name":"HDMI-A-1","activeWorkspace":{"id":3}},{"name":"VIVAC-PHONE","activeWorkspace":{"id":13}}]
@@ -87,13 +88,27 @@ refused "send to a non-number" send 0xa2 x
 refused "send an unknown address" send 0xff 3
 refused "send with no workspace" send 0xa2
 
-# Unknown, foreign, malformed: no dispatch at all.
+# The other ten workspaces are within reach too: the phone lists all twenty (n rest).
+: >"$CALLS"
+run focus 0xb1 || fail "focus on the other set refused"
+expect_call 'hl.dsp.focus({ window = "address:0xb1" })' "focus on the other set"
+: >"$CALLS"
+run close 0xb1 || fail "close on the other set refused"
+expect_call 'hl.dsp.window.close({ window = "address:0xb1" })' "close on the other set"
+: >"$CALLS"
+run move 0xb1 12 || fail "move from the other set refused"
+expect_call 'hl.dsp.window.move({ workspace = 12, follow = false, window = "address:0xb1" })' "move from the other set"
+: >"$CALLS"
+run move 0xa2 3 || fail "move to the other set refused"
+expect_call 'hl.dsp.window.move({ workspace = 3, follow = false, window = "address:0xa2" })' "move to the other set"
+
+# Unknown, outside the twenty, malformed: no dispatch at all.
 refused "unknown address" close 0xff
-refused "a window of the computer's own workspaces" close 0xb1
-refused "a window of the computer's own workspaces (focus)" focus 0xb1
-refused "move a window of the computer" move 0xb1 12
-refused "move out of the set (down)" move 0xa2 3
-refused "move out of the set (up)" move 0xa2 21
+refused "a window on a special workspace" close 0xc1
+refused "a window on a special workspace (focus)" focus 0xc1
+refused "move a window on a special workspace" move 0xc1 12
+refused "move to workspace 0" move 0xa2 0
+refused "move past the twenty" move 0xa2 21
 refused "move to a non-number" move 0xa2 x
 refused "uppercase address" close 0xA2
 refused "address with a command" close '0xa2; rm -rf x'
@@ -102,13 +117,12 @@ refused "no workspace" move 0xa2
 refused "unknown verb" kill 0xa2
 refused "unknown verb (none)"
 
-# The phone's set follows the swap (Super+Alt+Tab): 1-10 are the phone's then.
+# The phone's set follows the swap (Super+Alt+Tab): 1-10 are the phone's then, and the only ones it captures.
 : >"$XDG_RUNTIME_DIR/vivac-phone-screen.swapped"
-refused "a window of the swapped-out set" close 0xa2
+refused "capture of a window of the swapped-out set" capture 0xa2
 : >"$CALLS"
-run close 0xb1 || fail "swapped set: the phone's own window was refused"
-expect_call 'hl.dsp.window.close({ window = "address:0xb1" })' "swapped set close"
-refused "move out of the swapped set" move 0xb1 12
+run close 0xa2 || fail "swapped set: a window of the other ten was refused"
+expect_call 'hl.dsp.window.close({ window = "address:0xa2" })' "swapped set close"
 rm -f "$XDG_RUNTIME_DIR/vivac-phone-screen.swapped"
 
 # capture: a window already shown is framed as it is.
@@ -137,6 +151,6 @@ run close 0xa2 || fail "fallback close refused"
 : >"$CALLS"
 run move 0xa2 15 || fail "fallback move refused"
 [[ "$(tr '\n' '|' <"$CALLS")" == 'hyprctl dispatch hl.dsp.focus({ window = "address:0xa2" })|hyprctl dispatch hl.dsp.window.move({ workspace = 15 })|hyprctl dispatch hl.dsp.focus({ window = "address:0xb1" })|' ]] || fail "fallback move: $(tr '\n' '|' <"$CALLS")"
-refused "fallback: foreign window" close 0xb1
+refused "fallback: a window on a special workspace" close 0xc1
 unset VIVAC_WINDOWS_KEYED
 echo "ok: vivac-pc-windows"

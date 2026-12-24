@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# The windows of the phone's workspaces, as the phone may touch them
+# The windows of the twenty workspaces, as the phone may touch them
 # (vivac-pc-pad runs this for "a f|x|m" and "i?"; docs/bridge.md).
 #
 #   vivac-pc-windows focus ADDR      bring the window to the front
@@ -9,11 +9,13 @@
 #   vivac-pc-windows capture ADDR    a JPEG of the window on stdout
 #
 # A closed set: ADDR must look like 0x<hex>, be in a fresh `hyprctl -j clients`
-# AND sit on a workspace of the phone's set (11-20, or 1-10 while the sets are
-# swapped); N must be in that set too. Anything else exits 2 and dispatches
-# nothing. "send" alone leaves the set: the window may sit on any workspace and
-# go to any of the twenty. vivac-pc-pad asks for it only for a window it has
-# just resolved as a kitty running an agent ("s mv").
+# AND sit on one of the twenty workspaces (1-20: the phone lists them all, its
+# own ten in n snap and the other ten in n rest); N must be one of them too.
+# Anything else (a special workspace, a number past twenty) exits 2 and
+# dispatches nothing. A capture stays within the phone's set (11-20, or 1-10
+# while the sets are swapped). "send" takes a window from any workspace at all:
+# vivac-pc-pad asks for it only for a window it has just resolved as a kitty
+# running an agent ("s mv") or as the one it has just launched.
 #
 # Close and move are keyed by address through lib/hypr-ipc.sh. Lua silently
 # ignores keys it does not know and would close the ACTIVE window, so that was
@@ -39,29 +41,29 @@ die() {
 first=11
 [[ -e "$swapped" ]] && first=1
 in_set() { [[ "$1" =~ ^[0-9]{1,2}$ ]] && ((10#$1 >= first && 10#$1 < first + 10)); }
+in_twenty() { [[ "$1" =~ ^[0-9]{1,2}$ ]] && ((10#$1 >= 1 && 10#$1 <= 20)); }
 
 verb="${1:-}"
 addr="${2:-}"
 [[ "$verb" =~ ^(focus|close|move|send|capture)$ ]] || die "usage: vivac-pc-windows focus|close|move|send|capture ADDR [N]"
 [[ "$addr" =~ ^0x[0-9a-f]{1,16}$ ]] || die "bad address"
-if [[ "$verb" == move ]]; then
+if [[ "$verb" == move || "$verb" == send ]]; then
 	n="${3:-}"
-	in_set "$n" || die "workspace outside the phone's set"
-	n=$((10#$n))
-fi
-if [[ "$verb" == send ]]; then
-	n="${3:-}"
-	[[ "$n" =~ ^[0-9]{1,2}$ ]] && ((10#$n >= 1 && 10#$n <= 20)) || die "workspace outside 1-20"
+	in_twenty "$n" || die "workspace outside 1-20"
 	n=$((10#$n))
 fi
 
-# The window as the compositor lists it right now, and only if it is the phone's.
+# The window as the compositor lists it right now, and only if it is within reach.
 clients="$(hyprctl -j clients 2>/dev/null)" || die "no client list"
 line="$(jq -r --arg a "$addr" '.[] | select(.address == $a and .mapped != false) |
 	[.workspace.id, .at[0], .at[1], .size[0], .size[1]] | @tsv' <<<"$clients" | head -n 1)" || line=""
 [[ -n "$line" ]] || die "no such window"
 IFS=$'\t' read -r ws x y w h <<<"$line"
-[[ "$verb" == send ]] || in_set "$ws" || die "window is not on the phone's workspaces"
+case "$verb" in
+send) ;;
+capture) in_set "$ws" || die "window is not on the phone's workspaces" ;;
+*) in_twenty "$ws" || die "window is not on the twenty workspaces" ;;
+esac
 
 focus() { hypr_dispatch focuswindow "address:$1" >/dev/null; }
 
