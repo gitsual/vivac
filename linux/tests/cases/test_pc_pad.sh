@@ -1073,7 +1073,7 @@ pad.AGENTS.resolve = lambda w, clients, sock, kitty=None, need_agent=True: w
 pad.AGENTS.accept_trust = lambda target, folder: calls.append((target, folder)) or target == "0xa1:3"
 feed = pad.HyprFeed()
 feed.scanner = Scan()
-feed.subs.append(type("C", (), {"sess_sent": None, "rest_sent": None, "rest_at": 0.0})())
+feed.subs.append(type("C", (), {"sess_sent": None, "rest_sent": None, "rest_at": 0.0, "pin": None, "view_sent": None, "views": {}})())
 feed.write = lambda c, lines: None
 feed.sess_tick()
 if calls: fail("nothing expected, nothing accepted: %r" % calls)

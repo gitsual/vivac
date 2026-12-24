@@ -1,0 +1,228 @@
+#!/usr/bin/env python3
+"""What a viewer shows on this computer, on the phone instead (vivac-pc-pad loads this; docs/bridge.md).
+
+From a terminal the phone has open, `eog photo.jpg`, `mpv film.mkv` or `xpdf paper.pdf` opens a window here. The
+pad finds that window (find: a class from a closed list, whose process descends from that terminal), reads the
+file it was started with from /proc (file_of), puts it on a shelf under an id nobody can guess (Shelf) and tells
+the phone (n view). The phone then asks for the file itself over HTTP, on the browser viewer's port:
+
+  GET|HEAD /m/ID    the file, whole or the byte range asked for (Range: bytes=A-B | A- | -N), so a film plays
+                    and seeks without being copied first
+
+Only what is on the shelf leaves, only while its id is fresh (VIVAC_VIEW_TTL seconds, 6 h), only files of the
+kinds in KINDS, and nothing with the link off. An id is 128 random bits and is told only to the phone that has
+that terminal open, over the paired socket.
+
+  vivac-pc-view kinds    the endings the phone is handed, one per line with their kind
+"""
+import os
+import re
+import secrets
+import sys
+import threading
+import time
+
+# The windows that show one file: their class, lower case.
+VIEWERS = frozenset((
+    "eog", "org.gnome.eog", "loupe", "org.gnome.loupe", "imv", "feh", "swayimg", "gwenview", "org.kde.gwenview",
+    "mpv", "vlc", "celluloid", "io.github.celluloid_player.celluloid",
+    "xpdf", "zathura", "org.pwmt.zathura", "evince", "org.gnome.evince", "papers", "org.gnome.papers", "okular", "org.kde.okular",
+))
+# Ending -> (kind, media type): what the phone knows how to show.
+KINDS = {
+    "jpg": ("image", "image/jpeg"), "jpeg": ("image", "image/jpeg"), "png": ("image", "image/png"),
+    "gif": ("image", "image/gif"), "webp": ("image", "image/webp"), "bmp": ("image", "image/bmp"),
+    "heic": ("image", "image/heic"), "avif": ("image", "image/avif"),
+    "mp4": ("video", "video/mp4"), "m4v": ("video", "video/mp4"), "mkv": ("video", "video/x-matroska"),
+    "webm": ("video", "video/webm"), "mov": ("video", "video/quicktime"), "avi": ("video", "video/x-msvideo"),
+    "ts": ("video", "video/mp2t"), "3gp": ("video", "video/3gpp"),
+    "mp3": ("audio", "audio/mpeg"), "flac": ("audio", "audio/flac"), "ogg": ("audio", "audio/ogg"),
+    "opus": ("audio", "audio/ogg"), "m4a": ("audio", "audio/mp4"), "wav": ("audio", "audio/wav"), "aac": ("audio", "audio/aac"),
+    "pdf": ("pdf", "application/pdf"),
+}
+TTL = float(os.environ.get("VIVAC_VIEW_TTL", str(6 * 3600)))
+CAP = 32  # files on the shelf at once
+CHUNK = 256 * 1024
+DEPTH = 32  # how far up a process tree is followed
+ID_RE = re.compile(r"^/m/([A-Za-z0-9_-]{16,64})$")
+RANGE_RE = re.compile(r"^bytes=(\d*)-(\d*)$")
+
+
+def _ending(name):
+    base = os.path.basename(name)
+    return base.rpartition(".")[2].lower() if "." in base else ""
+
+
+def kind_of(name):
+    """image, video, audio or pdf by the name's ending; None for anything the phone is not handed."""
+    return KINDS.get(_ending(name), (None, None))[0]
+
+
+def mime_of(name):
+    return KINDS.get(_ending(name), (None, "application/octet-stream"))[1]
+
+
+def ancestors(pid, proc="/proc"):
+    """The parents of PID, nearest first, as far as the process tree is known."""
+    out = []
+    while isinstance(pid, int) and pid > 1 and len(out) < DEPTH:
+        try:
+            with open("%s/%d/stat" % (proc, pid)) as f:
+                pid = int(f.read().rpartition(")")[2].split()[1])
+        except (OSError, ValueError, IndexError):
+            break
+        if pid in out:
+            break
+        out.append(pid)
+    return out
+
+
+def file_of(pid, proc="/proc"):
+    """The file process PID was started with: its first argument that names an existing file of a kind the phone
+    shows, read relative to where the process runs. None when there is none."""
+    try:
+        with open("%s/%d/cmdline" % (proc, pid), "rb") as f:
+            argv = f.read().split(b"\0")[1:]
+        cwd = os.readlink("%s/%d/cwd" % (proc, pid))
+    except (OSError, TypeError):
+        return None
+    for raw in argv:
+        arg = raw.decode("utf-8", "surrogateescape")
+        if not arg or arg.startswith("-") or "://" in arg:
+            continue
+        path = os.path.realpath(os.path.join(cwd, arg))
+        if kind_of(path) and os.path.isfile(path):
+            return path
+    return None
+
+
+def find(clients, term_pid, proc="/proc"):
+    """Pure but for /proc. The viewer windows started from the terminal whose process is TERM_PID, as
+    [{"a": window address, "path", "kind", "name"}], in the compositor's order."""
+    out = []
+    if not isinstance(term_pid, int):
+        return out
+    for c in clients if isinstance(clients, list) else []:
+        if not isinstance(c, dict) or str(c.get("class", "")).lower() not in VIEWERS or c.get("mapped") is False:
+            continue
+        pid, addr = c.get("pid"), c.get("address")
+        if not isinstance(pid, int) or not isinstance(addr, str) or term_pid not in ancestors(pid, proc):
+            continue
+        path = file_of(pid, proc)
+        if path:
+            out.append({"a": addr, "path": path, "kind": kind_of(path), "name": os.path.basename(path)})
+    return out
+
+
+class Shelf:
+    """The files the phone may ask for, each under an id of its own."""
+
+    def __init__(self, ttl=TTL, cap=CAP, clock=time.monotonic):
+        self.ttl, self.cap, self.clock = ttl, cap, clock
+        self.lock = threading.Lock()
+        self.by_id = {}  # id -> (path, when it was put)
+        self.by_path = {}  # path -> id
+
+    def _sweep(self, now):
+        for i in [i for i, (_, at) in self.by_id.items() if now - at > self.ttl]:
+            self.by_path.pop(self.by_id.pop(i)[0], None)
+
+    def put(self, path):
+        """The id PATH leaves under: the one it has while that is fresh, else a new one. None for a path that is
+        not an existing file of a kind the phone shows."""
+        if not isinstance(path, str) or not kind_of(path) or not os.path.isfile(path):
+            return None
+        now = self.clock()
+        with self.lock:
+            self._sweep(now)
+            had = self.by_path.get(path)
+            if had:
+                return had
+            while len(self.by_id) >= self.cap:
+                oldest = min(self.by_id, key=lambda i: self.by_id[i][1])
+                self.by_path.pop(self.by_id.pop(oldest)[0], None)
+            new = secrets.token_urlsafe(16)
+            self.by_id[new], self.by_path[path] = (path, now), new
+            return new
+
+    def get(self, ident):
+        with self.lock:
+            self._sweep(self.clock())
+            entry = self.by_id.get(ident) if isinstance(ident, str) else None
+            return entry[0] if entry else None
+
+
+def _head(conn, status, headers):
+    lines = ["HTTP/1.1 " + status] + ["%s: %s" % kv for kv in headers] + ["Cache-Control: no-store", "Connection: close", "", ""]
+    conn.sendall("\r\n".join(lines).encode("latin-1"))
+
+
+def _span(text, size):
+    """(first, last) for a Range header over SIZE bytes; None when it can not be met."""
+    m = RANGE_RE.match(text.strip())
+    if not m or (not m.group(1) and not m.group(2)):
+        return None
+    if not m.group(1):  # the last N bytes
+        n = int(m.group(2))
+        return (max(0, size - n), size - 1) if n > 0 and size > 0 else None
+    first = int(m.group(1))
+    last = min(int(m.group(2)), size - 1) if m.group(2) else size - 1
+    return (first, last) if first <= last and first < size else None
+
+
+def serve(conn, method, path, headers, shelf, off=lambda: False):
+    """Answers a request for /m/...; False (and nothing sent) when the path is someone else's. The caller closes."""
+    if not path.startswith("/m/"):
+        return False
+    try:
+        if method not in ("GET", "HEAD"):
+            _head(conn, "405 Method Not Allowed", [("Content-Length", "0")])
+            return True
+        m = ID_RE.match(path)
+        name = shelf.get(m.group(1)) if m and not off() else None
+        try:
+            f = open(name, "rb") if name else None
+        except OSError:
+            f = None
+        if f is None:
+            _head(conn, "404 Not Found", [("Content-Length", "0")])
+            return True
+        with f:
+            size = os.fstat(f.fileno()).st_size
+            first, last, status = 0, size - 1, "200 OK"
+            common = [("Content-Type", mime_of(name)), ("Accept-Ranges", "bytes")]
+            if "range" in headers:
+                span = _span(headers["range"], size)
+                if span is None:
+                    _head(conn, "416 Range Not Satisfiable", [("Content-Range", "bytes */%d" % size), ("Content-Length", "0")])
+                    return True
+                first, last, status = span[0], span[1], "206 Partial Content"
+                common.append(("Content-Range", "bytes %d-%d/%d" % (first, last, size)))
+            left = last - first + 1
+            _head(conn, status, common + [("Content-Length", str(left))])
+            if method == "HEAD":
+                return True
+            conn.settimeout(60)
+            f.seek(first)
+            while left > 0 and not off():
+                chunk = f.read(min(CHUNK, left))
+                if not chunk:
+                    break
+                conn.sendall(chunk)
+                left -= len(chunk)
+    except OSError:
+        pass  # the phone went away mid-file: a seek does that every time
+    return True
+
+
+def main(argv):
+    if argv[1:] == ["kinds"]:
+        for ending in sorted(KINDS):
+            print(ending, KINDS[ending][0])
+        return 0
+    print(__doc__.strip(), file=sys.stderr)
+    return 2
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv))

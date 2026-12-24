@@ -11,7 +11,8 @@ talks to this server, on VIVAC_WEB_PORT (8225), and this server talks to Chromiu
 
 HTTP: "GET /" is the viewer page, the same for the phone's browser and for vivac's own web view; it holds no secret
 (the phone puts the pairing token after the #, which is never sent, and the page says it in its first message).
-"GET /f/NAME.ttf" is the page's font. "GET /ws" is a WebSocket; everything else is 404.
+"GET /f/NAME.ttf" is the page's font. "GET /ws" is a WebSocket; everything else is 404, but for what whoever serves
+this port answers itself (handle's `extra`: vivac-pc-pad hands out files under /m/, vivac-pc-view).
 
 WebSocket, JSON text messages with a "t"; pictures go to the phone as binary messages, each a whole JPEG.
 The phone opens with {"t":"hello","token","tab","w","h","dpr"} (the tab it wants, or "", and the size of its
@@ -759,8 +760,9 @@ CSP = ("Content-Security-Policy: default-src 'none'; style-src 'unsafe-inline'; 
        "connect-src 'self' ws: wss:; img-src blob:; font-src 'self'\r\n")
 
 
-def handle(conn, token, off=lambda: False):
-    """One connection to the viewer's port: the page, its font, or a viewer's socket. off() is the link switch."""
+def handle(conn, token, off=lambda: False, extra=None):
+    """One connection to the viewer's port: the page, its font, or a viewer's socket. off() is the link switch.
+    extra(conn, method, path, headers) is asked first, and answers the request itself when it returns true."""
     ws = None
     try:
         conn.settimeout(10)
@@ -769,7 +771,9 @@ def handle(conn, token, off=lambda: False):
             return
         method, path, headers = req
         path = path.split("?", 1)[0]
-        if method != "GET":
+        if extra and extra(conn, method, path, headers):
+            pass
+        elif method != "GET":
             reply(conn, "405 Method Not Allowed", "text/plain", b"")
         elif path == "/ws" and headers.get("upgrade", "").lower() == "websocket":
             ws = ws_accept(conn, headers)

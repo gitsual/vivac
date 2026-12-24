@@ -97,7 +97,7 @@ printf '#!/usr/bin/env bash\nprintf "%%s\\n" "$*" >>"%s/pcw.log"\n' "$sandbox" >
 export VIVAC_PC_WINDOWS="$sandbox/bin/pcw-fake" VIVAC_PAD_NEW_WAIT=1.2
 unset WAYLAND_DISPLAY
 export VIVAC_PAD_STT="$sandbox/bin/stt" VIVAC_PAD_LISTEN_MAX=1.5
-export VIVAC_PAD_SESS_EVERY=0.4 VIVAC_PAD_SESS_FAST=0.15 VIVAC_PAD_TEXT_EVERY=0.3
+export VIVAC_VIEW_PROC="$sandbox/proc" VIVAC_PAD_SESS_EVERY=0.4 VIVAC_PAD_SESS_FAST=0.15 VIVAC_PAD_TEXT_EVERY=0.3
 screen_port="$(python3 -c 'import socket; s=socket.socket(); s.bind(("127.0.0.1",0)); print(s.getsockname()[1])')"
 export VIVAC_SCREEN_PORT="$screen_port" VIVAC_SCREEN_BIND=127.0.0.1 VIVAC_PHONE_SCREEN=/bin/true
 : >"$CALLS"
@@ -196,7 +196,7 @@ webat = caps.pop("webat", None)
 caps.pop("tele", None)  # the TV mode's own capability has its own test
 caps.pop("games", None)  # and so do the games it publishes
 if not (isinstance(webat, str) and re.fullmatch(r"127\.0\.0\.1:\d{2,5}", webat)): fail("caps webat: %r" % webat)
-if caps != {"v": 1, "sess": 1, "send": 1, "dirs": 1, "edit": 1, "launch": ["claude", "codex"], "term": 1, "tty": 1, "snaps": 1, "hist": 1, "mode": 1, "model": 1, "queue": 1, "move": 1, "media": 1, "close": 1, "files": 1, "agents": 1, "agstop": 1, "rest": 1, "webnew": 1, "newws": 1}: fail("caps: %r" % caps)
+if caps != {"v": 1, "sess": 1, "send": 1, "dirs": 1, "edit": 1, "launch": ["claude", "codex"], "term": 1, "tty": 1, "snaps": 1, "hist": 1, "mode": 1, "model": 1, "queue": 1, "move": 1, "media": 1, "close": 1, "files": 1, "agents": 1, "agstop": 1, "rest": 1, "webnew": 1, "newws": 1, "view": 1}: fail("caps: %r" % caps)
 if not isinstance(power, list) or not set(power) <= {"off", "reboot", "suspend"}: fail("caps power: %r" % power)
 sess = jn(a.kind("sess")[0])["s"]
 by = {x["w"]: x for x in sess}
@@ -612,6 +612,38 @@ a.send("s x 0xa4:1"); a.send("s x 0xa6:0"); a.send("s x 0xa5:0"); a.send("s x 0x
 shut = [c for c in calls() if " close-window " in c]
 if len(shut) != 1 or "kitty-7004" not in shut[0] or not shut[0].endswith("--match id:1"): fail("closing a terminal: %r" % shut)
 if pcw()[shut0:] != ["close 0xa6"]: fail("closing the browser's window: %r" % pcw()[shut0:])
+
+# 6f. n view (caps.view): what a viewer started from the terminal the phone has open shows, handed to the phone
+def task(pid, ppid, cwd, *argv):
+    d = "%s/proc/%d" % (sb, pid); os.makedirs(d)
+    open(d + "/stat", "w").write("%d (x) S %d 1 1 0\n" % (pid, ppid))
+    open(d + "/cmdline", "wb").write(b"".join(x.encode() + b"\0" for x in argv))
+    os.symlink(cwd, d + "/cwd")
+os.makedirs(home + "/films", exist_ok=True); open(home + "/films/film.mp4", "wb").write(b"0123456789")
+task(7004, 1, home, "kitty"); task(7300, 7004, home + "/films", "mpv", "film.mp4"); task(7001, 1, home, "kitty"); task(7301, 7001, home + "/films", "mpv", "film.mp4")
+base = [("0xa1", 11, "kitty", 7001), ("0xa3", 3, "kitty", 7003), ("0xa4", 1, "kitty", 7004), ("0xa5", 12, "firefox", 7005)]
+clients(*base, ("0xb9", 1, "mpv", 7300), ("0xba", 11, "mpv", 7301))
+other = Pad(); other.send("n on"); other.wait(lambda l: l.startswith("n sess "))
+a.pump(1.0)
+if a.kind("view"): fail("a viewer was told of with no terminal open on the phone: %r" % a.kind("view"))
+a.send("n pin 0xa4:1")
+v = jn(a.wait(lambda l: l.startswith("n view ") and "film" in l))["v"]
+if len(v) != 1 or {k: v[0][k] for k in ("kind", "name", "w")} != {"kind": "video", "name": "film.mp4", "w": "0xa4:1"} or sorted(v[0]) != ["id", "kind", "name", "w"]:
+    fail("n view: %r" % v)
+vid = v[0]["id"]
+if not re.fullmatch(r"[A-Za-z0-9_-]{22,}", vid) or home in json.dumps(v): fail("n view gives the path away or a weak id: %r" % v)
+other.pump(0.6)
+if other.kind("view"): fail("a phone without that terminal open was told: %r" % other.kind("view"))
+# n vt ID: the phone shows it now, so the window here closes; only one of the ids that phone was given
+shut0 = len(pcw())
+other.send("n vt " + vid); a.send("n vt " + "A" * 22); a.send("n vt x y"); time.sleep(0.6)
+if pcw()[shut0:]: fail("a window closed for an id not given to that phone: %r" % pcw()[shut0:])
+a.send("n vt " + vid); time.sleep(0.6)
+if pcw()[shut0:] != ["close 0xb9"]: fail("n vt: %r" % pcw()[shut0:])
+# the window gone, the list is empty again (the file stays on the shelf: the phone is playing it; test_pc_view.sh)
+clients(*base)
+a.wait(lambda l: l == 'n view {"v":[]}')
+a.send("n pin -"); other.send("n off"); a.pump(0.5); n = len(a.kind("term"))
 
 # 7. n off: no more reads; the same for a pad that never said n on
 a.send("n off"); a.pump(0.6); open(sb + "/calls", "w").close(); n = len(a.kind("term"))

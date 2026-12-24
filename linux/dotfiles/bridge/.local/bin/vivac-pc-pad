@@ -51,6 +51,10 @@ and the one in focus) and then, as Hyprland's socket2 reports changes, "n ws
 {json}" (one workspace replaced) and "n meta {"shown":N,"focus":"0x.."}". At most
 four n lines a second per client (changes are merged; many at once become one
 snapshot). The phone's set is 11-20, or 1-10 while the sets are swapped.
+What a viewer started from the terminal the phone has pinned shows (caps.view; eog, mpv, xpdf and their like,
+vivac-pc-view) is told to that phone alone, with the session scan and when it changes:
+"n view {"v":[{"id","kind":"image"|"video"|"audio"|"pdf","name","w"}]}". The phone fetches the file from the
+viewer's port, GET /m/ID with byte ranges, and says "n vt ID" once it shows it: the window here closes then.
 The other ten (caps.rest) come apart, with the session scan, only when they change and at most once a second
 on top of those four: "n rest {"ws":[{"id","windows":[{a,c,t}]}]}", so the phone can list all twenty; "a f|x|m"
 reach those too.
@@ -407,6 +411,9 @@ def load_agents():
 
 AGENTS = load_agents()
 WEB = load_beside("vivac-pc-browser", "browser")  # the computer's browser on the phone; None: never offered
+VIEW = load_beside("vivac-pc-view", "file viewer")  # what eog, mpv or xpdf show here, on the phone; None: never offered
+SHELF = VIEW.Shelf() if VIEW else None
+VIEW_PROC = os.environ.get("VIVAC_VIEW_PROC") or "/proc"
 AGENT_BIN = AGENTS.agent_bins() if AGENTS else {}  # the closed map of what "s new" may run
 CAPS = {"v": 1, "sess": 1, "send": 1, "dirs": 1, "edit": 1, "launch": sorted(AGENT_BIN), "term": 1, "tty": 1, "snaps": 1, "hist": 1, "mode": 1, "model": 1, "queue": 1, "move": 1, "media": 1, "close": 1, "files": 1, "agents": 1, "agstop": 1, "rest": 1}
 SESIONES = os.environ.get("VIVAC_SESIONES") or shutil.which("sesiones") or os.path.expanduser("~/bin/sesiones")
@@ -460,6 +467,8 @@ def caps(client=None):
             out["webat"] = "%s:%d" % (name[0], WEB.PORT)
     if WEB and WEB.browser():
         out["webnew"] = 1
+    if WEB and VIEW:
+        out["view"] = 1
     if AGENTS:
         out["newws"] = 1
     if MODO_TELE:
@@ -509,6 +518,8 @@ class Client(threading.Thread):
         self.sess_sent = None  # the n sess text last queued for this client
         self.rest_sent = None  # likewise for n rest
         self.rest_at = 0.0  # monotonic: when that one left
+        self.view_sent = None  # the n view text last queued for this client
+        self.views = {}  # id -> window address, for the files of that n view
         self.kinds = {}  # W -> the agent that n sess said it runs ("term" for a terminal)
         self.pin = None  # (W, Target) the phone pinned, or None
         self.term_sent = None  # the lines last sent as n term
@@ -731,6 +742,8 @@ class Client(threading.Thread):
                 self.send_dirs()
             elif rest.startswith("pin "):
                 self.pin_window(rest[4:], line)
+            elif rest.startswith("vt "):
+                self.view_taken(rest[3:], line)
             elif rest.startswith("ag "):
                 self.pick_agent(rest[3:], line)
             elif rest == "swap":
@@ -1245,6 +1258,14 @@ class Client(threading.Thread):
         FEED.touch()
         FEED.wake.set()
 
+    def view_taken(self, ident, line):
+        """n vt ID: the phone shows that file now (one of its last n view), so the window that showed it here closes."""
+        addr = self.views.get(ident)
+        if addr is None:
+            self.warn("n", line)
+            return
+        self.action("x " + addr, line)
+
     def pick_agent(self, aid, line):
         """n ag ID | n ag -: the conversation sent as n hist for the pinned session is that agent's (one of the last
         n ags), or the session's own again."""
@@ -1575,6 +1596,7 @@ class HyprFeed:
             client.text_sent = {}
             client.sess_sent, client.pin, client.term_sent, client.hist_sent, client.ags_sent, client.ag = None, None, None, None, None, None
             client.rest_sent, client.rest_at = None, 0.0
+            client.view_sent, client.views = None, {}
             client.feed = self
             client.feed_on = True
             if AGENTS is not None:
@@ -1738,6 +1760,9 @@ class HyprFeed:
         line = encode_n("sess", {"s": records})
         rest = encode_rest(clients, phone_set_first())
         with self.lock:
+            pins = {c.pin[0] for c in self.subs if c.pin}
+        shown = {w: self.viewers(w, clients) for w in pins} if VIEW else {}
+        with self.lock:
             if not self.subs or link_is_off():
                 return
             if line != self.sess_key:
@@ -1754,6 +1779,22 @@ class HyprFeed:
                         self.write(client, [rest])
                     else:  # too soon after the last one: the loop comes back for it
                         self.rest_due = due if self.rest_due is None else min(self.rest_due, due)
+                found = shown.get(client.pin[0], []) if client.pin else []
+                view = encode_n("view", {"v": [{"id": i, "kind": f["kind"], "name": f["name"][:120], "w": client.pin[0]} for i, f in found]})
+                if client.view_sent != view and (found or client.view_sent is not None):
+                    client.view_sent, client.views = view, {i: f["a"] for i, f in found}
+                    self.write(client, [view])
+
+    def viewers(self, w, clients):
+        """[(id, {"a","path","kind","name"})]: the files that viewers started from terminal W show, each on the shelf."""
+        addr = w.partition(":")[0]
+        pid = next((c.get("pid") for c in clients if isinstance(c, dict) and c.get("address") == addr), None)
+        out = []
+        for f in VIEW.find(clients, pid, VIEW_PROC)[:8]:
+            ident = SHELF.put(f["path"])
+            if ident:
+                out.append((ident, f))
+        return out
 
     def term_tick(self):
         with self.lock:
@@ -2413,7 +2454,12 @@ def bind_one(addr, port, token, sink, handler=None):
 
 def web_conn(conn, token):
     """One connection to the browser viewer's port (vivac-pc-browser): same token, same link switch."""
-    WEB.handle(conn, token, link_is_off)
+    WEB.handle(conn, token, link_is_off, files_conn if VIEW else None)
+
+
+def files_conn(conn, method, path, headers):
+    """A request to that port for a file a viewer shows (vivac-pc-view): only what is on the shelf, by its id."""
+    return VIEW.serve(conn, method, path, headers, SHELF, link_is_off)
 
 
 def addr_list(text):
